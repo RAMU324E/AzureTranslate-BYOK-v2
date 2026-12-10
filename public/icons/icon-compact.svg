@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bgS" x1="12" y1="10" x2="116" y2="118" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="55%" stop-color="#2D62D1"/>
+      <stop offset="100%" stop-color="#1E46A8"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bgS)"/>
+  <rect x="7" y="7" width="114" height="114" rx="25" fill="none" stroke="#FFFFFF" stroke-opacity="0.2" stroke-width="3"/>
+  <text x="64" y="88" text-anchor="middle" font-family="'PingFang SC','Microsoft YaHei UI','Noto Sans SC',sans-serif" font-size="72" font-weight="700" fill="#F8FBFF">译</text>
+</svg>

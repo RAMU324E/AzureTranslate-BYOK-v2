@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-firefox/
+dist-userscript/
+.vite/
+playwright-report/
+test-results/
+native-asr/com.immersive.byok.asr.json
+native-asr/yt-asr-host.bat
+*.zip

@@ -1,0 +1,227 @@
+/**
+ * Sanitized BYOK Debug Log Ring Buffer + Optional Native Host Local File Sink.
+ * - Never persists API keys, Authorization headers, or relay URLs.
+ * - Keeps latest 200 entries in memory + chrome.storage.session.
+ * - Optionally flushes to %LOCALAPPDATA%\AzureTranslate-BYOK\debug.log via Native Host (2MB auto-rotation).
+ */
+
+export interface ByokLogEntry {
+  ts: number;
+  level: "info" | "warn" | "error";
+  tag: string;
+  msg: string;
+}
+
+export const BYOK_NATIVE_HOST_NAME = "com.immersive.byok.asr";
+const SESSION_LOG_KEY = "byok_debug_logs_v2";
+const FILE_SINK_STORAGE_KEY = "byok_debug_file_sink_enabled";
+const MAX_LOGS = 200;
+
+let ringBuffer: ByokLogEntry[] = [];
+let hydratePromise: Promise<void> | null = null;
+let fileSinkEnabled = false;
+let fileSinkInit = false;
+let pendingLines: string[] = [];
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Redact tokens, keys, and secrets before storing or displaying any log line. */
+export function sanitizeLogMessage(raw: unknown): string {
+  let s = String(raw ?? "")
+    .replace(/[\r\n\t]+/g, " ")
+    .trim();
+  // Redact Bearer / key patterns
+  s = s.replace(/Bearer\s+[A-Za-z0-9._~+/-]{8,}/gi, "Bearer ***");
+  s = s.replace(/\b(sk|zk|pk|rk|key|AIza)[-_]?[A-Za-z0-9]{12,}\b/g, "$1-***");
+  s = s.replace(
+    /((?:api[_-]?key|x-api-key|authorization|token|secret)\s*[:=]\s*["']?)[^\s"',;]+/gi,
+    "$1***",
+  );
+  // Redact query-string keys (?key=...)
+  s = s.replace(/([?&](?:key|api_key|token|access_token)=)[^&\s]+/gi, "$1***");
+  if (s.length > 420) s = s.slice(0, 420) + "…";
+  return s;
+}
+
+export function formatLogLine(entry: ByokLogEntry): string {
+  const d = new Date(entry.ts);
+  const pad = (n: number, w = 2) => String(n).padStart(w, "0");
+  const stamp = `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
+  return `[${stamp}] [${entry.level.toUpperCase()}] [${entry.tag}] ${entry.msg}`;
+}
+
+function ensureHydrated(): Promise<void> {
+  if (!hydratePromise) {
+    hydratePromise = (async () => {
+      try {
+        const sess = await chrome.storage?.session?.get?.(SESSION_LOG_KEY);
+        const saved = sess?.[SESSION_LOG_KEY];
+        if (Array.isArray(saved) && saved.length > 0) {
+          ringBuffer = [...saved, ...ringBuffer].slice(-MAX_LOGS);
+        }
+      } catch {
+        // ignore storage.session unavailable in tests
+      }
+    })();
+  }
+  return hydratePromise;
+}
+
+async function ensureFileSinkState(): Promise<boolean> {
+  if (fileSinkInit) return fileSinkEnabled;
+  fileSinkInit = true;
+  try {
+    const res = await chrome.storage?.local?.get?.(FILE_SINK_STORAGE_KEY);
+    fileSinkEnabled = res?.[FILE_SINK_STORAGE_KEY] === true;
+  } catch {
+    fileSinkEnabled = false;
+  }
+  return fileSinkEnabled;
+}
+
+function scheduleFileFlush(): void {
+  if (!fileSinkEnabled || !pendingLines.length || flushTimer) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    if (!fileSinkEnabled || !pendingLines.length) return;
+    const lines = pendingLines.splice(0, 60);
+    try {
+      chrome.runtime?.sendNativeMessage?.(
+        BYOK_NATIVE_HOST_NAME,
+        { action: "debug_log_append", lines },
+        () => {
+          void chrome.runtime?.lastError;
+        },
+      );
+    } catch {
+      // ignore if native host not installed
+    }
+    if (pendingLines.length > 0) {
+      scheduleFileFlush();
+    }
+  }, 500);
+}
+
+export async function appendByokLog(
+  level: "info" | "warn" | "error",
+  tag: string,
+  msg: string,
+): Promise<void> {
+  await ensureHydrated();
+  const entry: ByokLogEntry = {
+    ts: Date.now(),
+    level: level === "error" || level === "warn" ? level : "info",
+    tag: String(tag || "byok").slice(0, 28),
+    msg: sanitizeLogMessage(msg),
+  };
+  ringBuffer.push(entry);
+  if (ringBuffer.length > MAX_LOGS) {
+    ringBuffer = ringBuffer.slice(-MAX_LOGS);
+  }
+  try {
+    void chrome.storage?.session?.set?.({ [SESSION_LOG_KEY]: ringBuffer });
+  } catch {
+    // ignore
+  }
+  if (await ensureFileSinkState()) {
+    pendingLines.push(formatLogLine(entry));
+    if (pendingLines.length > 200) pendingLines = pendingLines.slice(-200);
+    scheduleFileFlush();
+  }
+}
+
+export async function getByokLogs(): Promise<{
+  entries: ByokLogEntry[];
+  text: string;
+  fileSinkEnabled: boolean;
+}> {
+  await ensureHydrated();
+  const sink = await ensureFileSinkState();
+  return {
+    entries: [...ringBuffer],
+    text: ringBuffer.map(formatLogLine).join("\n"),
+    fileSinkEnabled: sink,
+  };
+}
+
+export async function clearByokLogs(): Promise<void> {
+  ringBuffer = [];
+  pendingLines = [];
+  hydratePromise = Promise.resolve();
+  try {
+    await chrome.storage?.session?.remove?.(SESSION_LOG_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export async function setByokFileSink(enabled: boolean): Promise<{
+  ok: boolean;
+  fileSinkEnabled: boolean;
+  logPath?: string;
+  error?: string;
+}> {
+  fileSinkEnabled = Boolean(enabled);
+  fileSinkInit = true;
+  try {
+    await chrome.storage?.local?.set?.({
+      [FILE_SINK_STORAGE_KEY]: fileSinkEnabled,
+    });
+  } catch {
+    // ignore
+  }
+  if (!fileSinkEnabled) {
+    pendingLines = [];
+    return { ok: true, fileSinkEnabled: false };
+  }
+  const probe = await probeByokFileSink();
+  if (!probe.ok) {
+    fileSinkEnabled = false;
+    try {
+      await chrome.storage?.local?.set?.({ [FILE_SINK_STORAGE_KEY]: false });
+    } catch {
+      // ignore
+    }
+  }
+  return {
+    ok: probe.ok,
+    fileSinkEnabled,
+    logPath: probe.logPath,
+    error: probe.error,
+  };
+}
+
+export async function probeByokFileSink(): Promise<{
+  ok: boolean;
+  logPath?: string;
+  error?: string;
+}> {
+  if (!chrome.runtime?.sendNativeMessage) {
+    return { ok: false, error: "nativeMessaging unavailable" };
+  }
+  return new Promise((resolve) => {
+    try {
+      chrome.runtime.sendNativeMessage(
+        BYOK_NATIVE_HOST_NAME,
+        { action: "debug_log_info" },
+        (resp: unknown) => {
+          const err = chrome.runtime?.lastError;
+          if (err) {
+            resolve({ ok: false, error: err.message || "Native host unreachable" });
+            return;
+          }
+          const data = resp as { ok?: boolean; logPath?: string; error?: string } | undefined;
+          if (data?.ok) {
+            resolve({ ok: true, logPath: data.logPath });
+          } else {
+            resolve({ ok: false, error: data?.error || "Probe failed" });
+          }
+        },
+      );
+    } catch (e) {
+      resolve({
+        ok: false,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  });
+}

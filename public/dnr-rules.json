@@ -1,0 +1,114 @@
+[
+  {
+    "id": 9001,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "Referer", "operation": "set", "value": "https://www.pixiv.net/" }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||pximg.net/",
+      "resourceTypes": ["xmlhttprequest", "image", "other"]
+    }
+  },
+  {
+    "id": 9002,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "Referer", "operation": "set", "value": "https://comic.naver.com/" }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||pstatic.net/",
+      "resourceTypes": ["xmlhttprequest", "image", "other"]
+    }
+  },
+  {
+    "id": 9003,
+    "priority": 2,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "Referer", "operation": "set", "value": "https://www.webtoons.com/" }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||webtoon-phinf.pstatic.net/",
+      "resourceTypes": ["xmlhttprequest", "image", "other"]
+    }
+  },
+  {
+    "id": 9004,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "Referer", "operation": "set", "value": "https://mangadex.org/" }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||mangadex.network/",
+      "resourceTypes": ["xmlhttprequest", "image", "other"]
+    }
+  },
+  {
+    "id": 9005,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "Referer", "operation": "set", "value": "https://www.manhuagui.com/" }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||hamreus.com/",
+      "resourceTypes": ["xmlhttprequest", "image", "other"]
+    }
+  },
+  {
+    "id": 9006,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "Referer", "operation": "set", "value": "https://hitomi.la/" }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||gold-usergeneratedcontent.net/",
+      "resourceTypes": ["xmlhttprequest", "image", "other"]
+    }
+  },
+  {
+    "id": 9007,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "Referer", "operation": "set", "value": "https://manganato.com/" }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||mkklcdnv6temp",
+      "resourceTypes": ["xmlhttprequest", "image", "other"]
+    }
+  },
+  {
+    "id": 9008,
+    "priority": 1,
+    "action": {
+      "type": "modifyHeaders",
+      "requestHeaders": [
+        { "header": "Referer", "operation": "set", "value": "https://www.bilibili.com/" }
+      ]
+    },
+    "condition": {
+      "urlFilter": "||hdslb.com/",
+      "resourceTypes": ["xmlhttprequest", "image", "other"]
+    }
+  }
+]
