@@ -13,6 +13,7 @@ import { sanitizeLogMessage } from "../../src/shared/byok-debug";
 import { DEFAULT_CONFIG } from "../../src/shared/config";
 import { detectLang, normalizeLang } from "../../src/shared/lang";
 import { matchMangaHost } from "../../src/shared/manga-sites";
+import "../../src/manga/manga-renderer.js";
 
 describe("v2 BYOK manga sites, debug sanitization, and detector NMS", () => {
   it("matches built-in manga domains, custom wildcards, and exclusions", () => {
@@ -211,5 +212,78 @@ describe("v2 base bug fixes (lang, reddit rules, same_text cache guard)", () => 
     });
 
     expect(store.size).toBe(0);
+  });
+
+  it("sanitizes stray dialogue slashes while preserving numeric/date slashes and obeys box orientation", () => {
+    const renderer = (
+      globalThis as unknown as {
+        BYOKMangaRenderer: {
+          sanitizeNormalDialogueText(text: string): string;
+          decideBoxVertical(
+            box: {
+              bounding: [number, number, number, number];
+              originalText?: string;
+              orientation?: string;
+              _pixelOrientation?: string;
+            },
+            text: string,
+            dir?: string,
+            consensus?: boolean,
+          ): boolean;
+        };
+      }
+    ).BYOKMangaRenderer;
+
+    expect(renderer.sanitizeNormalDialogueText("本来 / 就是这么计划的呢")).toBe(
+      "本来就是这么计划的呢",
+    );
+    expect(renderer.sanitizeNormalDialogueText("当然/会来依赖我")).toBe(
+      "当然会来依赖我",
+    );
+    expect(renderer.sanitizeNormalDialogueText("24/7全天候营业")).toBe(
+      "24/7全天候营业",
+    );
+
+    // Tall phone SMS box explicitly tagged horizontal must render horizontally
+    expect(
+      renderer.decideBoxVertical(
+        {
+          bounding: [0, 0, 320, 460],
+          originalText: "昨夜の配信の34分12秒でスマホ通知がありましたね。",
+          orientation: "horizontal",
+        },
+        "昨晚直播的34分12秒有手机通知吧。",
+        "vertical",
+        true,
+      ),
+    ).toBe(false);
+
+    // 1:1 circular vertical speech bubble tagged vertical must render vertically
+    expect(
+      renderer.decideBoxVertical(
+        {
+          bounding: [0, 0, 180, 170],
+          originalText: "彼と私が力を合わせ問題は解決し",
+          orientation: "vertical",
+        },
+        "他和我携手合作问题就会解决",
+        "vertical",
+        true,
+      ),
+    ).toBe(true);
+
+    // Pixel projection fallback when VLM tag is absent
+    expect(
+      renderer.decideBoxVertical(
+        {
+          bounding: [0, 0, 320, 460],
+          originalText: "昨夜の配信で通知がありました。",
+          _pixelOrientation: "horizontal",
+        },
+        "昨晚直播里有通知。",
+        "vertical",
+        true,
+      ),
+    ).toBe(false);
   });
 });

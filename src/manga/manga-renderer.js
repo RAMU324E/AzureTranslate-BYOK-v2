@@ -1736,16 +1736,148 @@
     return (latinCount + hangulCount + cyrillicCount) / s.length >= 0.45;
   }
 
+  /**
+   * 基于原图像素行列投影检测文字真实排版方向（在擦除原文前调用）。
+   * - 横排多行正文/短信（如手机邮件）：行间存在连续水平留白通道，列间几乎无贯通竖白通道 -> "horizontal"
+   * - 竖排多列对白（如日漫正圆气泡）：列间存在连续竖直留白通道，行间几乎无贯通横白通道 -> "vertical"
+   * 仅在统计信号显著时返回方向，否则返回 "" 交由模型标注或宽高比策略处理。
+   */
+  function detectInkOrientation(ctx, box, colors) {
+    try {
+      if (!ctx || !ctx.canvas || typeof ctx.getImageData !== "function" || !box || !Array.isArray(box.bounding)) {
+        return "";
+      }
+      const cw = ctx.canvas.width || 0;
+      const ch = ctx.canvas.height || 0;
+      const [bx, by, bw, bh] = box.bounding;
+      if (bw < 36 || bh < 36) return "";
+
+      const padX = Math.max(2, Math.min(12, Math.floor(bw * 0.08)));
+      const padY = Math.max(2, Math.min(12, Math.floor(bh * 0.08)));
+      const rx = Math.max(0, Math.round(bx + padX));
+      const ry = Math.max(0, Math.round(by + padY));
+      const rw = Math.min(cw - rx, Math.round(bw - padX * 2));
+      const rh = Math.min(ch - ry, Math.round(bh - padY * 2));
+      if (rw < 24 || rh < 24) return "";
+
+      const data = ctx.getImageData(rx, ry, rw, rh).data;
+      // Estimate background luminance from perimeter or sampled primary color
+      let bgLuma = 240;
+      if (colors && typeof colors.primary === "string") {
+        const hm = colors.primary.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
+        if (hm) {
+          bgLuma = 0.299 * parseInt(hm[1], 16) + 0.587 * parseInt(hm[2], 16) + 0.114 * parseInt(hm[3], 16);
+        }
+      }
+
+      const rowInk = new Float32Array(rh);
+      const colInk = new Float32Array(rw);
+      let ix0 = rw, ix1 = -1, iy0 = rh, iy1 = -1;
+      for (let y = 0; y < rh; y++) {
+        for (let x = 0; x < rw; x++) {
+          const o = (y * rw + x) * 4;
+          const lum = 0.299 * data[o] + 0.587 * data[o + 1] + 0.114 * data[o + 2];
+          if (Math.abs(lum - bgLuma) >= 44) {
+            rowInk[y]++;
+            colInk[x]++;
+            if (x < ix0) ix0 = x;
+            if (x > ix1) ix1 = x;
+            if (y < iy0) iy0 = y;
+            if (y > iy1) iy1 = y;
+          }
+        }
+      }
+      const inkW = ix1 - ix0 + 1;
+      const inkH = iy1 - iy0 + 1;
+      if (inkW < 20 || inkH < 20) return "";
+
+      // Measure contiguous ink bands and white valleys inside the tight ink bbox
+      const analyzeAxis = (arr, start, end, crossSpan) => {
+        const thr = Math.max(1, crossSpan * 0.025);
+        let bands = 0;
+        let valleys = 0;
+        let valleyLen = 0;
+        let inBand = false;
+        let bandRun = 0;
+        let gapRun = 0;
+        for (let i = start; i <= end; i++) {
+          const hasInk = arr[i] > thr;
+          if (hasInk) {
+            if (!inBand) {
+              if (bands > 0 && gapRun >= 2) {
+                valleys++;
+                valleyLen += gapRun;
+              }
+              inBand = true;
+              bandRun = 1;
+              gapRun = 0;
+            } else {
+              bandRun++;
+            }
+          } else {
+            if (inBand) {
+              if (bandRun >= 4) bands++;
+              inBand = false;
+              gapRun = 1;
+              bandRun = 0;
+            } else {
+              gapRun++;
+            }
+          }
+        }
+        if (inBand && bandRun >= 4) bands++;
+        return { bands, valleys, valleyRatio: valleyLen / Math.max(1, end - start + 1) };
+      };
+
+      const hAxis = analyzeAxis(rowInk, iy0, iy1, inkW);
+      const vAxis = analyzeAxis(colInk, ix0, ix1, inkH);
+
+      if (hAxis.bands >= 3 && vAxis.bands <= 1) return "horizontal";
+      if (vAxis.bands >= 2 && hAxis.bands <= 1) return "vertical";
+      if (hAxis.bands >= 2 && hAxis.bands >= vAxis.bands * 2 && hAxis.valleyRatio > vAxis.valleyRatio * 1.5) {
+        return "horizontal";
+      }
+      if (vAxis.bands >= 2 && vAxis.bands >= hAxis.bands * 2 && vAxis.valleyRatio > hAxis.valleyRatio * 1.5) {
+        return "vertical";
+      }
+      return "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  /**
+   * 清洗普通对白/旁白中误输出的分隔斜杠或 <br>，保留数字/日期/URL 中的合法斜杠（如 24/7、1/2）。
+   */
+  function sanitizeNormalDialogueText(text) {
+    let s = String(text || "").trim();
+    if (!s) return s;
+    s = s.replace(/\s*<br\s*\/?>\s*/gi, (m, offset, str) => {
+      const prev = str[offset - 1] || "";
+      const next = str[offset + m.length] || "";
+      const cjk = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af，。！？；：、…」』）】]/;
+      return cjk.test(prev) || cjk.test(next) ? "" : " ";
+    });
+    // Strip accidental decorative " / " between CJK dialogue clauses (e.g. "本来 / 就是这么计划的呢")
+    s = s.replace(
+      /([\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af，。！？；：、…」』）】])\s*[/／]\s*([\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af「『（【])/g,
+      "$1$2"
+    );
+    return s.trim();
+  }
+
   function isMultiLineChatOrList(text, orig = "") {
     const t = String(text || "").trim();
     const o = String(orig || "").trim();
     if (!t) return false;
-    const slashParts = t.split(/\s*[\/／|｜]\s*/).filter(Boolean);
-    if (slashParts.length >= 3) return true;
-    const colonCount = (t.match(/[:：]/g) || []).length + (o.match(/[:：]/g) || []).length;
-    if (colonCount >= 4 && (slashParts.length >= 2 || t.includes("\n") || o.includes("\n"))) return true;
+    // Explicit <br> list delimiter from upgraded VLM prompt
+    if (/<br\s*\/?>/i.test(t) && t.split(/<br\s*\/?>/i).filter((s) => s.trim()).length >= 2) {
+      return true;
+    }
     if (t.split(/\r?\n/).filter((s) => s.trim()).length >= 3) return true;
-    // Detect space-joined livestream chat / danmaku streams (e.g., repeated "www" / "草" or many CJK space-separated chunks)
+    const colonCount = (t.match(/[:：]/g) || []).length + (o.match(/[:：]/g) || []).length;
+    if (colonCount >= 4 && (t.includes("\n") || o.includes("\n") || /<br\s*\/?>/i.test(t))) return true;
+    // Detect livestream chat / danmaku streams (e.g., repeated "www" / "草")
     const laughMatches = ((t + " " + o).match(/(?:w{2,}|ｗ{2,}|草{2,}|哈哈{2,})/gi) || []).length;
     if (laughMatches >= 3 && (t.length >= 16 || o.length >= 16)) return true;
     const nonSpaceT = t.replace(/\s+/g, "");
@@ -1762,8 +1894,12 @@
   function formatChatListToLines(text) {
     const raw = String(text || "").trim();
     if (!raw) return raw;
-    if (raw.split(/\s*[\/／|｜]\s*/).filter(Boolean).length >= 3) {
-      return raw.replace(/\s*[\/／|｜]\s*/g, "\n");
+    if (/<br\s*\/?>/i.test(raw)) {
+      return raw
+        .split(/\s*<br\s*\/?>\s*/i)
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .join("\n");
     }
     if (raw.split(/\r?\n/).filter((s) => s.trim()).length >= 3) {
       return raw;
@@ -1794,9 +1930,20 @@
   function decideBoxVertical(box, text, dir = "vertical", pageVerticalConsensus = false) {
     const [, , bw, bh] = box.bounding;
     const orig = box.originalText || "";
-    if (isMultiLineChatOrList(text, orig)) return false;
-    if (isHorizontalOnlyScript(orig) || isHorizontalOnlyScript(text)) return false;
     if (dir === "horizontal") return false;
+    if (isHorizontalOnlyScript(orig) || isHorizontalOnlyScript(text)) return false;
+
+    // Priority 1: explicit VLM orientation tag ([H] / [V]) observed directly on zoomed crop
+    if (box.orientation === "horizontal") return false;
+    if (box.orientation === "vertical") return true;
+
+    if (isMultiLineChatOrList(text, orig)) return false;
+
+    // Priority 2: pixel-level ink projection orientation on original image
+    if (box._pixelOrientation === "horizontal") return false;
+    if (box._pixelOrientation === "vertical") return true;
+
+    // Priority 3: geometric aspect-ratio heuristic
     if (dir === "vertical") {
       const ratioThreshold =
         pageVerticalConsensus && !box.isExtra && hasJapaneseKana(orig) ? 0.78 : 0.95;
@@ -1951,10 +2098,16 @@
         ? Object.assign({}, box, { bounding: snapExtraBoxToInk(ctx, box, rawColors) })
         : box;
       const colors = refineInteriorTextColor(ctx, snappedBox, rawColors);
-      const textRect = probeSafeBubbleTextRect(ctx, snappedBox, colors);
-      const isChatList = isMultiLineChatOrList(text, snappedBox.originalText);
-      const finalText = isChatList ? formatChatListToLines(text) : text;
-      entries.push({ box: snappedBox, text: finalText, colors, textRect, isChatList });
+      const pixelOrientation = detectInkOrientation(ctx, snappedBox, colors);
+      const enrichedBox = pixelOrientation
+        ? Object.assign({}, snappedBox, { _pixelOrientation: pixelOrientation })
+        : snappedBox;
+      const textRect = probeSafeBubbleTextRect(ctx, enrichedBox, colors);
+      const isChatList =
+        enrichedBox.orientation !== "vertical" &&
+        isMultiLineChatOrList(text, enrichedBox.originalText);
+      const finalText = isChatList ? formatChatListToLines(text) : sanitizeNormalDialogueText(text);
+      entries.push({ box: enrichedBox, text: finalText, colors, textRect, isChatList });
     }
     if (!entries.length) return;
     resolveAdjacentTextRectCollisions(entries);
@@ -2017,7 +2170,7 @@
     for (const e of entries) {
       const [bx, , bw, bh] = e.box.bounding;
       const cleanLen = e.text.replace(/\s+/g, "").length;
-      e.isWideProse = !e.useVertical && bw >= pageW * 0.45 && bh >= 55 && cleanLen >= 28;
+      e.isWideProse = !e.useVertical && bw >= pageW * 0.35 && bh >= 55 && cleanLen >= 28;
       if (e.isWideProse) wideProseLeftXs.push(bx);
     }
 
@@ -2275,6 +2428,9 @@
     eraseSolidBubbleContourAware,
     probeSafeBubbleTextRect,
     refineInteriorTextColor,
+    detectInkOrientation,
+    sanitizeNormalDialogueText,
+    decideBoxVertical,
     bindAltOriginalPeek,
   };
 })(globalThis);

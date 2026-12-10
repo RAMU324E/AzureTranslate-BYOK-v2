@@ -214,7 +214,7 @@
       }
       const eff = String(reasoningEffort || "medium");
       const gHash = hashGlossaryText(glossaryRaw);
-      return `v7:${cw}x${ch}:${boxCount}:${boxHash.toString(36)}:${visionModel}:${targetLang}:${eff}:${gHash}:${h1.toString(36)}_${h2.toString(36)}`;
+      return `v8:${cw}x${ch}:${boxCount}:${boxHash.toString(36)}:${visionModel}:${targetLang}:${eff}:${gHash}:${h1.toString(36)}_${h2.toString(36)}`;
     } catch (_) {
       return "";
     }
@@ -398,30 +398,31 @@
   function buildMangaVisionPrompt(count, targetLang, glossaryHint = "", allowExtra = true, meta = null) {
     const memoryHint = formatRecentMemoryHint(meta);
     const extraRule = allowExtra
-      ? `\n3. 若图1完整画面中还存在【未被任何红框标出的重要大字标题/徽章/无框台词】（不含纯装饰背景拟声词），才以 @EXTRA [x,y,w,h]: 原文 ||| 译文 格式补充输出，其中 x,y,w,h 必须严格对应图1完整原图的千分比整数坐标(0~1000)，且绝对不要重复输出已被红框标出的内容。`
+      ? `\n3. 若图1完整画面中还存在【未被任何红框标出的重要大字标题/徽章/无框台词】（不含纯装饰背景拟声词），才以 @EXTRA [x,y,w,h] [H或V]: 原文 ||| 译文 格式补充输出，其中 x,y,w,h 必须严格对应图1完整原图的千分比整数坐标(0~1000)，且绝对不要重复输出已被红框标出的内容。`
       : `\n3. 本次仅处理当前编号 #1 ~ #${count}，不要输出 @EXTRA。`;
     const extraFmt = allowExtra
-      ? `\n@EXTRA [x,y,w,h]: 原文 ||| 译文（仅在图1确有未标框的重要文字时输出）`
+      ? `\n@EXTRA [x,y,w,h] [H]: 原文 ||| 译文（仅在图1确有未标框的重要文字时输出）`
       : "";
     return `你是专业漫画、插画与网页图片视觉翻译专家。下面提供两张图：
 - 图1：标有红框编号 #1 ~ #${count} 的完整原图（用于理解人物关系、画面上下文与坐标位置）；
 - 图2：严格对应编号 #1 ~ #${count} 的放大特写网格（请优先以图2的清晰笔划辨认细小文字，切勿凭空脑补或把不同编号的台词串行）。
 请结合两张图完成识别与翻译（目标语言：${targetLang}）：
-1. 必须逐一核对图2每个编号框内的真实文字，宁可忠实直译也绝不臆造未出现的句子；若某个编号框内实际只有背景画面/建筑线条而没有任何可读文字，必须输出 #编号: NONE ||| NONE，不要强行填省略号「……」。日语竖排按【先右列、后左列，每列从上到下】读取，横排/英文/韩文从左到右读取。注意日语促音「ッ」在句尾表示语气停顿或呐喊（如「ッッ」），不要误认成名字「ツ君」。
-2. 结合画面与上下句问答关系翻译为自然、地道、口语化的目标语言。若某框内是横向逐行排列的多条直播弹幕、评论区、聊天记录或清单条目，请保留每条之间的分隔，在单行输出内用 " / " 隔开每一条（切勿无分隔粘连成一整段）。${extraRule}${glossaryHint}${memoryHint}
+1. 必须逐一核对图2每个编号框内的真实文字，宁可忠实直译也绝不臆造未出现的句子；若某编号框内只有背景画面、建筑线条，或被刻意涂糊/马赛克/乱码笔触省略的不可辨认假字（如资料卡正文小字），必须输出 #编号 [H]: NONE ||| NONE，严禁凭空编造省略号句子。
+2. 必须准确标注每个框原文的排版方向：原文竖排（从上到下、先右列后左列）标 [V]，原文横排（从左到右、从上到下，如手机短信/邮件/网页文章/新闻标题/招牌/英文/韩文）标 [H]。注意日语促音「ッ」在句尾表示语气停顿或呐喊（如「ッッ」），不要误认成名字「ツ君」。
+3. 结合画面与上下句问答关系翻译为自然、地道、口语化的目标语言。普通对话、旁白或连续段落必须合并为自然连贯的一句，【严禁】为了模仿原图换行而在句子中间插入“/”、“／”或“|”。只有当某框内是相互独立的多条横向列表、直播弹幕、评论区或聊天条目时，才用 <br> 隔开每一条。${extraRule}${glossaryHint}${memoryHint}
 4. 严格按以下格式逐行输出（不要输出任何多余解释或代码块）：
-#1: 原文 ||| 译文
-#2: 原文 ||| 译文${extraFmt}`;
+#1 [V]: 原文 ||| 译文
+#2 [H]: 原文 ||| 译文${extraFmt}`;
   }
 
   /**
-   * 构造无 YOLO 候选框（无气泡漫画 / 通用图文 / 梗图）时的多模态提示词
+   * 构造无检测框（无气泡漫画 / 通用图文 / 梗图）时的多模态提示词
    */
   function buildFullPageExtraPrompt(targetLang, glossaryHint = "") {
     return `你是专业漫画、插画与网页图片视觉翻译专家。请识别这张图片中的所有主要文字、台词、旁白或标题，并结合画面语境翻译为自然地道的译文（目标语言：${targetLang}）。${glossaryHint}
-注意：如果图片中没有任何可读文字（例如纯风景照、纯插画、纯照片），请只输出一行 NONE，绝对不要编造文字或输出 @EXTRA 坐标。若某框内是横向逐行排列的多条直播弹幕、评论列表或聊天记录，请在单行输出内用 " / " 隔开每一条。
-请严格按以下格式逐行输出每处文字区域的千分比整数坐标 [x,y,w,h]（范围 0~1000，对应左上角x,y与宽高w,h）、原文与译文（不要输出多余解释或代码块）：
-@EXTRA [x,y,w,h]: 原文 ||| 译文`;
+注意：如果图片中没有任何可读文字（或仅为刻意涂糊的不可辨认假字），请只输出一行 NONE，绝对不要编造文字。普通对话与连续段落请合并为自然连贯的一句，严禁插入“/”代表换行；仅当某框内是相互独立的多条横向弹幕/评论/清单时用 <br> 隔开每一条，并在坐标后标明原文方向 [V]（竖排）或 [H]（横排）。
+请严格按以下格式逐行输出每处文字区域的千分比整数坐标 [x,y,w,h]（范围 0~1000）、方向标签、原文与译文（不要输出多余解释或代码块）：
+@EXTRA [x,y,w,h] [H]: 原文 ||| 译文`;
   }
 
   function calcBoxOverlap(boxA, boxB) {
@@ -928,17 +929,25 @@
     const batchExtras = [];
     if (!content) return { batchOut, batchExtras, failed: batchOrdered.length > 0 };
 
+    const parseOrientTag = (raw) => {
+      const c = String(raw || "").trim().toUpperCase();
+      if (c === "H" || c === "HORIZONTAL") return "horizontal";
+      if (c === "V" || c === "VERTICAL") return "vertical";
+      return "";
+    };
+
     for (const rawLine of content.split(/\r?\n/)) {
       const line = rawLine.replace(/^[\s>*\-•]+|\*\*+/g, "").trim();
       if (!line) continue;
 
       const ex = line.match(
-        /^@?EXTRA\s*\[\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\]\s*[:：.]?\s*(.+?)\s*(?:\|\|\||\|\||[｜|])\s*(.+)$/i
+        /^@?EXTRA\s*\[\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\](?:\s*[\[(]?\s*([HV]|horizontal|vertical)\s*[\])]?)?\s*[:：.]?\s*(.+?)\s*(?:\|\|\||\|\||[｜|])\s*(.+)$/i
       );
       if (ex) {
         if (!allowExtra && batchOrdered.length > 0) continue;
-        const exOrig = ex[5].trim();
-        const exZh = ex[6].trim();
+        const exOrient = parseOrientTag(ex[5]);
+        const exOrig = ex[6].trim();
+        const exZh = ex[7].trim();
         if (!exOrig || !exZh || NO_TEXT_REGEX.test(exOrig) || NO_TEXT_REGEX.test(exZh)) continue;
         if (isMemoryEchoTerm(exOrig, exZh, meta)) continue;
         const rx = Math.max(4, Math.min(Math.max(4, cw - 24), Math.round((parseInt(ex[1], 10) / 1000) * cw)));
@@ -954,33 +963,47 @@
         const hasStrokes =
           allRegionBoxes.length === 0 || hasVisibleTextStrokes(regionCtx, box);
         if (!isOverlapping && hasStrokes) {
-          batchExtras.push({ text: exOrig, zh: exZh, bounding: box });
+          batchExtras.push({ text: exOrig, zh: exZh, orientation: exOrient, bounding: box });
         }
         continue;
       }
 
-      const m = line.match(/^\[?#?(\d+)\]?\s*[:：.]\s*(.+?)\s*(?:\|\|\||\|\||[｜|])\s*(.+)$/);
+      const m = line.match(
+        /^\[?#?(\d+)\]?(?:\s*[\[(]\s*([HV]|horizontal|vertical)\s*[\])])?\s*[:：.]\s*(.+?)\s*(?:\|\|\||\|\||[｜|])\s*(.+)$/i
+      );
       if (m) {
         const seq = parseInt(m[1], 10) - 1;
         if (seq >= 0 && seq < batchOrdered.length) {
-          const tOrig = m[2].trim();
-          const tZh = m[3].trim();
+          const orient = parseOrientTag(m[2]);
+          const tOrig = m[3].trim();
+          const tZh = m[4].trim();
           if (!NO_TEXT_REGEX.test(tOrig) && !NO_TEXT_REGEX.test(tZh)) {
-            batchOut.push({ idx: batchOrdered[seq].idx, val: { text: tOrig, zh: tZh } });
+            batchOut.push({
+              idx: batchOrdered[seq].idx,
+              val: { text: tOrig, zh: tZh, ...(orient ? { orientation: orient } : {}) },
+            });
           }
         }
         continue;
       }
 
-      const m2 = line.match(/^\[?#?(\d+)\]?\s*[:：.]\s*(.+)$/);
+      const m2 = line.match(
+        /^\[?#?(\d+)\]?(?:\s*[\[(]\s*([HV]|horizontal|vertical)\s*[\])])?\s*[:：.]\s*(.+)$/i
+      );
       if (m2) {
         const seq = parseInt(m2[1], 10) - 1;
         if (seq >= 0 && seq < batchOrdered.length) {
-          const v = m2[2].trim();
+          const orient = parseOrientTag(m2[2]);
+          const v = m2[3].trim();
           if (!NO_TEXT_REGEX.test(v)) {
             batchOut.push({
               idx: batchOrdered[seq].idx,
-              val: { text: v, zh: v, _untranslatedFallback: true },
+              val: {
+                text: v,
+                zh: v,
+                ...(orient ? { orientation: orient } : {}),
+                _untranslatedFallback: true,
+              },
               fallback: true,
             });
           }
@@ -1245,7 +1268,12 @@
               boxList.some((b) => overlapCheck(b.bounding, shiftedBox) > 0.15) ||
               extras.some((e2) => overlapCheck(e2.bounding, shiftedBox) > 0.25);
             if (!dup) {
-              extras.push({ text: ex.text, zh: ex.zh, bounding: shiftedBox });
+              extras.push({
+                text: ex.text,
+                zh: ex.zh,
+                ...(ex.orientation ? { orientation: ex.orientation } : {}),
+                bounding: shiftedBox,
+              });
             }
           }
           pushPageMemory(res.out.filter(Boolean), task.sliceMeta);
@@ -1260,7 +1288,9 @@
       const validTranslatedCount = out.filter(
         (it) => it && !it._untranslatedFallback && it.zh && !NO_TEXT_REGEX.test(it.zh)
       ).length;
-      const cacheItems = out.map((it) => (it ? { text: it.text, zh: it.zh } : null));
+      const cacheItems = out.map((it) =>
+        it ? { text: it.text, zh: it.zh, ...(it.orientation ? { orientation: it.orientation } : {}) } : null
+      );
       const shouldCache =
         !hadFailedBatch &&
         (boxList.length > 0
@@ -1319,6 +1349,7 @@
         boxesWithText.push({
           originalText: cleanCjkSpaces(rawTxt),
           translatedText: zhTxt,
+          orientation: typeof vItem === "object" && vItem.orientation ? vItem.orientation : "",
           bounding: boxObj.bounding,
           label: boxObj.label,
         });
@@ -1333,6 +1364,7 @@
         boxesWithText.push({
           originalText: ex.text || ex.zh,
           translatedText: ex.zh,
+          orientation: ex.orientation || "",
           bounding: ex.bounding,
           isExtra: true,
         });
