@@ -58,15 +58,16 @@ interface MangaRendererGlobal {
     getColorsFn: (box: { bounding: [number, number, number, number] }) => {
       primary: string;
       secondary: string;
+      isComplexBg?: boolean;
     },
     options: Record<string, unknown>,
   ): void;
 }
 
-function sampleEdgeBgColor(
+function analyzeBoxColors(
   ctx: CanvasRenderingContext2D,
   box: { bounding: [number, number, number, number] },
-): { primary: string; secondary: string } {
+): { primary: string; secondary: string; isComplexBg: boolean } {
   try {
     const cw = ctx.canvas.width;
     const ch = ctx.canvas.height;
@@ -77,40 +78,80 @@ function sampleEdgeBgColor(
     const rh = Math.min(ch - y0, Math.max(2, Math.ceil(bh)));
     const data = ctx.getImageData(x0, y0, rw, rh).data;
 
-    let rSum = 0;
-    let gSum = 0;
-    let bSum = 0;
-    let count = 0;
-    const samplePx = (px: number, py: number) => {
-      const o = (py * rw + px) * 4;
-      rSum += data[o]!;
-      gSum += data[o + 1]!;
-      bSum += data[o + 2]!;
-      count++;
+    const totalPixels = rw * rh;
+    const stride = totalPixels > 36000 ? 3 : totalPixels > 12000 ? 2 : 1;
+    const counts = new Map<string, number>();
+    let sampled = 0;
+
+    for (let py = 0; py < rh; py += stride) {
+      const rowOff = py * rw;
+      for (let px = 0; px < rw; px += stride) {
+        const o = (rowOff + px) * 4;
+        const r0 = data[o]!;
+        const g0 = data[o + 1]!;
+        const b0 = data[o + 2]!;
+        let qr: number;
+        let qg: number;
+        let qb: number;
+        if (r0 >= 238 && g0 >= 238 && b0 >= 238) {
+          qr = 255;
+          qg = 255;
+          qb = 255;
+        } else if (r0 <= 24 && g0 <= 24 && b0 <= 24) {
+          qr = 0;
+          qg = 0;
+          qb = 0;
+        } else {
+          qr = Math.min(255, Math.round(r0 / 16) * 16);
+          qg = Math.min(255, Math.round(g0 / 16) * 16);
+          qb = Math.min(255, Math.round(b0 / 16) * 16);
+        }
+        const key = `rgb(${qr},${qg},${qb})`;
+        counts.set(key, (counts.get(key) || 0) + 1);
+        sampled++;
+      }
+    }
+
+    if (!sampled) {
+      return { primary: "rgb(255,255,255)", secondary: "rgb(18,18,18)", isComplexBg: false };
+    }
+
+    let firstKey = "rgb(255,255,255)";
+    let firstCount = -1;
+    let secondKey = "rgb(18,18,18)";
+    let secondCount = -1;
+    for (const [k, c] of counts.entries()) {
+      if (c > firstCount) {
+        secondKey = firstKey;
+        secondCount = firstCount;
+        firstKey = k;
+        firstCount = c;
+      } else if (c > secondCount) {
+        secondKey = k;
+        secondCount = c;
+      }
+    }
+
+    const domRatio = firstCount / sampled;
+    const parseLum = (rgb: string) => {
+      const m = rgb.match(/\d+/g);
+      return m ? (Number(m[0]) * 299 + Number(m[1]) * 587 + Number(m[2]) * 114) / 1000 : 255;
     };
-
-    const stepX = Math.max(1, Math.floor(rw / 16));
-    const stepY = Math.max(1, Math.floor(rh / 16));
-    for (let x = 0; x < rw; x += stepX) {
-      samplePx(x, 0);
-      samplePx(x, rh - 1);
-    }
-    for (let y = 1; y < rh - 1; y += stepY) {
-      samplePx(0, y);
-      samplePx(rw - 1, y);
+    const pLum = parseLum(firstKey);
+    const sLum = secondCount > 0 ? parseLum(secondKey) : pLum > 128 ? 0 : 255;
+    let secondary =
+      secondCount > 0 ? secondKey : pLum > 128 ? "rgb(18,18,18)" : "rgb(255,255,255)";
+    if (Math.abs(pLum - sLum) < 55) {
+      secondary = pLum > 128 ? "rgb(18,18,18)" : "rgb(255,255,255)";
     }
 
-    if (!count) return { primary: "#ffffff", secondary: "#111111" };
-    const r = Math.round(rSum / count);
-    const g = Math.round(gSum / count);
-    const b = Math.round(bSum / count);
-    const lum = 0.299 * r + 0.587 * g + 0.114 * b;
-    const toHex = (n: number) => n.toString(16).padStart(2, "0");
-    const primary = `#${toHex(r)}${toHex(g)}${toHex(b)}`;
-    const secondary = lum < 128 ? "#f8fafc" : "#111111";
-    return { primary, secondary };
+    return {
+      primary: firstKey,
+      secondary,
+      isComplexBg: domRatio < 0.45,
+    };
   } catch {
-    return { primary: "#ffffff", secondary: "#111111" };
+    return { primary: "rgb(255,255,255)", secondary: "rgb(18,18,18)", isComplexBg: false };
   }
 }
 
@@ -158,7 +199,7 @@ async function handleTranslateManga(req: TranslateMangaRequest) {
       renderer.renderPageBoxes(
         ctx,
         boxesWithText,
-        (b) => sampleEdgeBgColor(ctx, b),
+        (b) => analyzeBoxColors(ctx, b),
         {
           dir: req.renderOpts.dir || "vertical",
           fontFamily: req.renderOpts.fontFamily || "source-han",

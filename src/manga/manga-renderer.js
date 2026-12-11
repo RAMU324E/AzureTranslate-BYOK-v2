@@ -406,7 +406,7 @@
    * 从外扩 3px 框四边非底色像素做连通域 BFS，保护气泡外部画面与弧形黑边，
    * 仅填充被黑边包裹的气泡内部白底与原文字区域。
    */
-  function eraseSolidBubbleContourAware(ctx, x, y, w, h, primaryColor) {
+  function eraseSolidBubbleContourAware(ctx, x, y, w, h, primaryColor, maxProtectedRatio = 0.78) {
     if (!ctx || typeof ctx.putImageData !== "function") return false;
     const m = computeBubbleProtectedMask(ctx, x, y, w, h, primaryColor);
     if (!m) return false;
@@ -421,7 +421,7 @@
         if (protectedMask[rowOff + px]) innerProtected++;
       }
     }
-    if (innerTotal === 0 || innerProtected / innerTotal > 0.78) {
+    if (innerTotal === 0 || innerProtected / innerTotal > maxProtectedRatio) {
       return false;
     }
 
@@ -814,45 +814,56 @@
   }
 
   /**
-   * 判定是否为「画面/网点上的白描边漂浮字」（如人物头发或网点背景上的无框台词）：
-   * 框内因白描边被采样成近白 primary，但框外 3px 环像素实际是暗/灰画面而非纯白底。
+   * 判定是否为「画面/网点/线稿上的无框漂浮字」（如人物头发、网点、背景线或石墙上的无框台词）：
+   * - 框内为白描边采样成近白，但框外 3px 环实际为较暗/纹理画面；或
+   * - 无框自由文本 (label === 2) / 复杂灰度背景框，其框外 3px 环并非纯色平底（存在网点、线稿、明暗交界）。
+   * 返回 { avgPerimLum } 以指示边缘融合擦除及对应的反差描边字色，否则返回 null。
    */
-  function isFloatingOutlineArtBox(ctx, box, colors) {
-    if (!box || box.isExtra || !Array.isArray(box.bounding)) return false;
-    if (box.label !== 2 && !colors?.isComplexBg) return false;
-    if (!ctx || !ctx.canvas || typeof ctx.getImageData !== "function") return false;
+  function analyzeFloatingOutlineArtBox(ctx, box, colors) {
+    if (!box || box.isExtra || !Array.isArray(box.bounding)) return null;
+    if (box.label !== 2 && !colors?.isComplexBg) return null;
+    if (!ctx || !ctx.canvas || typeof ctx.getImageData !== "function") return null;
+
     const [pr, pg, pb] = parseRgbColor(colors?.primary || "#ffffff");
     const bgLum = rgbLuminance(pr, pg, pb);
     const bgSat = Math.max(pr, pg, pb) - Math.min(pr, pg, pb);
-    if (bgLum < 195 || bgSat >= 35) return false;
 
     const cw = ctx.canvas.width || 0;
     const ch = ctx.canvas.height || 0;
     const [x, y, w, h] = box.bounding.map((v) => Math.round(v));
-    if (cw <= 0 || ch <= 0 || w < 24 || h < 20) return false;
+    if (cw <= 0 || ch <= 0 || w < 18 || h < 18) return null;
 
     const ring = 3;
     const rx = Math.max(0, x - ring);
     const ry = Math.max(0, y - ring);
     const rw = Math.min(cw - rx, x + w + ring - rx);
     const rh = Math.min(ch - ry, y + h + ring - ry);
-    if (rw <= ring * 2 || rh <= ring * 2) return false;
+    if (rw <= ring * 2 || rh <= ring * 2) return null;
 
     let data;
     try {
       data = ctx.getImageData(rx, ry, rw, rh).data;
     } catch (_) {
-      return false;
+      return null;
     }
 
-    let total = 0, nearWhite = 0, lumSum = 0;
+    let total = 0;
+    let primaryMatch = 0;
+    let lumSum = 0;
+    let satSum = 0;
+    const lumBuckets = new Int32Array(9);
+
     const samplePx = (px, py) => {
       const o = (py * rw + px) * 4;
       const r = data[o], g = data[o + 1], b = data[o + 2];
       const lum = rgbLuminance(r, g, b);
+      const sat = Math.max(r, g, b) - Math.min(r, g, b);
       total++;
       lumSum += lum;
-      if (Math.abs(r - pr) + Math.abs(g - pg) + Math.abs(b - pb) <= 55) nearWhite++;
+      satSum += sat;
+      const bIdx = Math.max(0, Math.min(8, Math.floor(lum / 32)));
+      lumBuckets[bIdx]++;
+      if (Math.abs(r - pr) + Math.abs(g - pg) + Math.abs(b - pb) <= 55) primaryMatch++;
     };
     for (let px = 0; px < rw; px += 2) {
       samplePx(px, 0);
@@ -862,15 +873,37 @@
       samplePx(0, py);
       samplePx(rw - 1, py);
     }
-    if (total < 12) return false;
+    if (total < 12) return null;
+
+    let maxBucket = 0;
+    for (let i = 0; i < lumBuckets.length; i++) {
+      if (lumBuckets[i] > maxBucket) maxBucket = lumBuckets[i];
+    }
     const avgPerimLum = lumSum / total;
-    const perimWhiteRatio = nearWhite / total;
-    return perimWhiteRatio < 0.45 && avgPerimLum < bgLum - 22;
+    const avgPerimSat = satSum / total;
+    const perimPrimaryRatio = primaryMatch / total;
+    const perimUniformRatio = maxBucket / total;
+
+    // 1. 经典白描边漂浮字（内白外暗/灰）
+    if (bgLum >= 195 && bgSat < 35 && perimPrimaryRatio < 0.55 && avgPerimLum < bgLum - 18) {
+      return { avgPerimLum };
+    }
+    // 2. 无框自由文本 (label === 2) 落在网点/线稿/头发等非纯色背景上（排除纯白/纯黑单色底与高饱和彩底横幅）
+    if (box.label === 2 && avgPerimSat < 42 && perimUniformRatio < 0.72) {
+      return { avgPerimLum };
+    }
+    // 3. 复杂灰度背景框（如无边框网点/斜线底纹），避免退化成生硬纯灰贴片
+    if (colors?.isComplexBg && bgSat < 35 && avgPerimSat < 42 && perimUniformRatio < 0.65) {
+      return { avgPerimLum };
+    }
+    return null;
   }
 
   /**
    * 四边双线性边缘插值融合擦除：
-   * 利用框外 2px 周边画面的真实明暗梯度平滑重建框内背景，彻底擦除原字且不贴突兀白方块。
+   * 利用框外 3px 周边画面的真实明暗梯度平滑重建框内背景：
+   * - 框内 100% 擦除（杜绝边缘日文笔划残影）；
+   * - 框外 2px 柔性羽化过渡（消除生硬方块贴边）。
    */
   function inpaintBoxBilinearEdge(ctx, x, y, w, h) {
     if (
@@ -884,12 +917,12 @@
     const cw = ctx.canvas.width || 0;
     const ch = ctx.canvas.height || 0;
     const bx = Math.round(x), by = Math.round(y), bw = Math.round(w), bh = Math.round(h);
-    const pad = 2;
+    const pad = 3;
     const rx = Math.max(0, bx - pad);
     const ry = Math.max(0, by - pad);
     const rw = Math.min(cw - rx, bx + bw + pad - rx);
     const rh = Math.min(ch - ry, by + bh + pad - ry);
-    if (rw <= 6 || rh <= 6 || rw * rh > 650000) return false;
+    if (rw <= 8 || rh <= 8 || rw * rh > 650000) return false;
 
     let imgData;
     try {
@@ -923,17 +956,20 @@
     const iy1 = Math.max(1, by - ry);
     const ix2 = Math.min(rw - 1, bx + bw - rx);
     const iy2 = Math.min(rh - 1, by + bh - ry);
-    const innerW = Math.max(1, ix2 - ix1);
-    const innerH = Math.max(1, iy2 - iy1);
-    const feather = 4;
+    const fx1 = Math.max(1, ix1 - 2);
+    const fy1 = Math.max(1, iy1 - 2);
+    const fx2 = Math.min(rw - 1, ix2 + 2);
+    const fy2 = Math.min(rh - 1, iy2 + 2);
+    const spanW = Math.max(1, fx2 - fx1);
+    const spanH = Math.max(1, fy2 - fy1);
 
-    for (let py = iy1; py < iy2; py++) {
-      const v = (py - iy1) / innerH;
+    for (let py = fy1; py < fy2; py++) {
+      const v = (py - fy1) / spanH;
       const le = leftEdge[py];
       const re = rightEdge[py];
-      const distY = Math.min(py - iy1, iy2 - 1 - py);
-      for (let px = ix1; px < ix2; px++) {
-        const u = (px - ix1) / innerW;
+      const outY = py < iy1 ? iy1 - py : py >= iy2 ? py - iy2 + 1 : 0;
+      for (let px = fx1; px < fx2; px++) {
+        const u = (px - fx1) / spanW;
         const te = topEdge[px];
         const be = botEdge[px];
         const wx = 1 / (Math.min(u, 1 - u) + 0.15);
@@ -950,8 +986,10 @@
         const ng = (hg * wx + vg * wy) / wSum;
         const nb = (hb * wx + vb * wy) / wSum;
 
-        const distEdge = Math.min(distY, px - ix1, ix2 - 1 - px);
-        const blend = distEdge < feather ? 0.55 + (distEdge / feather) * 0.45 : 1;
+        const outX = px < ix1 ? ix1 - px : px >= ix2 ? px - ix2 + 1 : 0;
+        const outDist = Math.max(outX, outY);
+        // 框内 100% 彻底擦除原字；框外 1~2px 柔和羽化过渡
+        const blend = outDist === 0 ? 1 : outDist === 1 ? 0.65 : 0.3;
         const o = (py * rw + px) * 4;
         dst[o] = Math.round(src[o] * (1 - blend) + nr * blend);
         dst[o + 1] = Math.round(src[o + 1] * (1 - blend) + ng * blend);
@@ -966,9 +1004,10 @@
 
   function drawBoxBackground(ctx, box, colors) {
     const [x, y, w, h] = box.bounding;
-    if (isFloatingOutlineArtBox(ctx, box, colors)) {
+    const floatingArt = analyzeFloatingOutlineArtBox(ctx, box, colors);
+    if (floatingArt) {
       if (inpaintBoxBilinearEdge(ctx, x, y, w, h)) {
-        return "floating_halo";
+        return floatingArt.avgPerimLum < 70 ? "floating_halo_dark" : "floating_halo";
       }
     }
     const isComplex = !!(colors?.isComplexBg || box.isExtra);
@@ -999,7 +1038,8 @@
       ctx.fill();
     } else {
       const primary = colors?.primary || "#ffffff";
-      if (!eraseSolidBubbleContourAware(ctx, x, y, w, h, primary)) {
+      const maxProt = box.label === 2 ? 0.35 : 0.78;
+      if (!eraseSolidBubbleContourAware(ctx, x, y, w, h, primary, maxProt)) {
         const outPad = w < 24 || h < 24 ? 2 : 1;
         const rx = Math.max(0, x - outPad);
         const ry = Math.max(0, y - outPad);
@@ -1454,10 +1494,20 @@
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
-    const isHalo = isComplex === "floating_halo";
-    const fgCol = isHalo ? "rgb(18,18,18)" : (colors?.secondary || "#000000");
-    const bgStroke = isHalo ? "#ffffff" : (colors?.primary || "#ffffff");
-    const haloScale = isHalo ? 0.24 : 0.12;
+    const isHaloLight = isComplex === "floating_halo";
+    const isHaloDark = isComplex === "floating_halo_dark";
+    const isHalo = isHaloLight || isHaloDark;
+    const fgCol = isHaloDark
+      ? "#ffffff"
+      : isHaloLight
+        ? "rgb(18,18,18)"
+        : (colors?.secondary || "#000000");
+    const bgStroke = isHaloDark
+      ? "rgb(18,18,18)"
+      : isHaloLight
+        ? "#ffffff"
+        : (colors?.primary || "#ffffff");
+    const haloScale = isHalo ? 0.26 : 0.12;
 
     bestCols.forEach((col, colIdx) => {
       const cx = startRightX - colIdx * colStep;
@@ -1694,10 +1744,20 @@
 
     if (isRtl) align = "right";
     ctx.direction = isRtl ? "rtl" : "ltr";
-    const isHalo = isComplex === "floating_halo";
-    const fgCol = isHalo ? "rgb(18,18,18)" : (colors?.secondary || "#000000");
-    const bgStroke = isHalo ? "#ffffff" : (colors?.primary || "#ffffff");
-    const haloScale = isHalo ? 0.24 : 0.12;
+    const isHaloLight = isComplex === "floating_halo";
+    const isHaloDark = isComplex === "floating_halo_dark";
+    const isHalo = isHaloLight || isHaloDark;
+    const fgCol = isHaloDark
+      ? "#ffffff"
+      : isHaloLight
+        ? "rgb(18,18,18)"
+        : (colors?.secondary || "#000000");
+    const bgStroke = isHaloDark
+      ? "rgb(18,18,18)"
+      : isHaloLight
+        ? "#ffffff"
+        : (colors?.primary || "#ffffff");
+    const haloScale = isHalo ? 0.26 : 0.12;
 
     bestLines.forEach((line, idx) => {
       let xPos = bx + bw / 2;
@@ -1764,10 +1824,8 @@
       // Estimate background luminance from perimeter or sampled primary color
       let bgLuma = 240;
       if (colors && typeof colors.primary === "string") {
-        const hm = colors.primary.match(/^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i);
-        if (hm) {
-          bgLuma = 0.299 * parseInt(hm[1], 16) + 0.587 * parseInt(hm[2], 16) + 0.114 * parseInt(hm[3], 16);
-        }
+        const [pr, pg, pb] = parseRgbColor(colors.primary);
+        bgLuma = rgbLuminance(pr, pg, pb);
       }
 
       const rowInk = new Float32Array(rh);
