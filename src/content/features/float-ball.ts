@@ -6,12 +6,40 @@ import type { FeatureContext } from "./context";
 
 export const FLOAT_BALL_POSITION_KEY = "floatBallPos";
 export const FLOAT_BALL_TRANSLATE_MANGA_EVENT = "byok:translate-manga";
+export const FLOAT_DOCK_READY_EVENT = "byok:float-dock-ready";
 export const MENU_CLOSE_DELAY_MS = 220;
+
+export interface EdgeDockMangaSlotState {
+  active: boolean;
+  busy: boolean;
+  badge?: string;
+}
+
+export interface EdgeDockMangaSlotOptions {
+  onClick: () => void;
+  getState?: () => EdgeDockMangaSlotState;
+  initialState?: EdgeDockMangaSlotState;
+}
+
+export interface EdgeDockMangaSlotHandle {
+  button: HTMLButtonElement;
+  setState(state: EdgeDockMangaSlotState): void;
+  unmount(): void;
+}
+
+export interface EdgeDockBridge {
+  mountMangaSlot(options: EdgeDockMangaSlotOptions): EdgeDockMangaSlotHandle;
+  mountMangaButton(options: EdgeDockMangaSlotOptions): EdgeDockMangaSlotHandle;
+}
 
 interface FloatBallPosition {
   x: number;
   y: number;
 }
+
+type DockWindow = Window & {
+  __byokEdgeDock?: EdgeDockBridge;
+};
 
 function isPosition(value: unknown): value is FloatBallPosition {
   if (typeof value !== "object" || value === null) return false;
@@ -21,12 +49,12 @@ function isPosition(value: unknown): value is FloatBallPosition {
 
 function clampPosition(position: FloatBallPosition): FloatBallPosition {
   return {
-    x: Math.max(0, Math.min(window.innerWidth - 38, position.x)),
-    y: Math.max(0, Math.min(window.innerHeight - 38, position.y)),
+    x: Math.max(0, Math.min(window.innerWidth - 36, position.x)),
+    y: Math.max(0, Math.min(window.innerHeight - 36, position.y)),
   };
 }
 
-/** Mount the draggable page translation control and quick-action menu. */
+/** Mount the frosted terracotta edge-dock capsule and quick-action menu. */
 export function init(ctx: FeatureContext): () => void {
   if (!ctx.config.floatBall.enabled) return () => undefined;
 
@@ -37,7 +65,7 @@ export function init(ctx: FeatureContext): () => void {
   host.style.cssText = [
     "position:fixed",
     "top:50%",
-    ctx.config.floatBall.position === "left" ? "left:12px" : "right:12px",
+    ctx.config.floatBall.position === "left" ? "left:8px" : "right:8px",
     "transform:translateY(-50%)",
     "z-index:2147483647",
   ].join(";");
@@ -48,38 +76,62 @@ export function init(ctx: FeatureContext): () => void {
       :host {
         color-scheme: light dark;
         font-family: system-ui, -apple-system, "PingFang SC", "Segoe UI", sans-serif;
-        --fb-surface: #ffffff;
-        --fb-border: #dbe3ee;
-        --fb-text: #1e293b;
-        --fb-muted: #64748b;
-        --fb-hover: #f1f5f9;
-        --fb-active-bg: #eff6ff;
-        --fb-active-text: #1d4ed8;
-        --fb-divider: #e2e8f0;
-        --fb-shadow: 0 10px 28px rgb(15 23 42 / 14%), 0 2px 6px rgb(15 23 42 / 8%);
+        --fb-dock-bg: rgba(253, 250, 245, 0.92);
+        --fb-dock-border: rgba(140, 120, 102, 0.24);
+        --fb-surface: rgba(253, 250, 245, 0.96);
+        --fb-border: rgba(140, 120, 102, 0.24);
+        --fb-text: #26211e;
+        --fb-muted: #786b61;
+        --fb-hover: rgba(181, 73, 53, 0.08);
+        --fb-accent: #b54935;
+        --fb-accent-hover: #9b3b2a;
+        --fb-active-bg: rgba(181, 73, 53, 0.12);
+        --fb-active-text: #b54935;
+        --fb-accent-ring: rgba(181, 73, 53, 0.34);
+        --fb-divider: rgba(140, 120, 102, 0.18);
+        --fb-badge-bg: #b54935;
+        --fb-badge-text: #faf6f0;
+        --fb-dock-shadow: 0 8px 22px rgba(38, 28, 20, 0.12), 0 1px 3px rgba(38, 28, 20, 0.08);
+        --fb-shadow: 0 12px 30px rgba(38, 28, 20, 0.16), 0 2px 6px rgba(38, 28, 20, 0.08);
       }
       :host([data-theme="dark"]) {
-        --fb-surface: #161b26;
-        --fb-border: #2a3345;
-        --fb-text: #e2e8f0;
-        --fb-muted: #94a3b8;
-        --fb-hover: #222b3c;
-        --fb-active-bg: #1e2e4d;
-        --fb-active-text: #93c5fd;
-        --fb-divider: #263042;
-        --fb-shadow: 0 12px 30px rgb(0 0 0 / 48%), 0 2px 8px rgb(0 0 0 / 32%);
+        --fb-dock-bg: rgba(28, 25, 23, 0.90);
+        --fb-dock-border: rgba(220, 200, 185, 0.14);
+        --fb-surface: rgba(28, 25, 23, 0.95);
+        --fb-border: rgba(220, 200, 185, 0.14);
+        --fb-text: #ece6df;
+        --fb-muted: #a6998e;
+        --fb-hover: rgba(212, 132, 106, 0.12);
+        --fb-accent: #d4846a;
+        --fb-accent-hover: #df957d;
+        --fb-active-bg: rgba(212, 132, 106, 0.16);
+        --fb-active-text: #d4846a;
+        --fb-accent-ring: rgba(212, 132, 106, 0.36);
+        --fb-divider: rgba(220, 200, 185, 0.14);
+        --fb-badge-bg: #d4846a;
+        --fb-badge-text: #1c1917;
+        --fb-dock-shadow: 0 10px 26px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.28);
+        --fb-shadow: 0 14px 34px rgba(0, 0, 0, 0.50), 0 2px 8px rgba(0, 0, 0, 0.32);
       }
       @media (prefers-color-scheme: dark) {
         :host(:not([data-theme="light"])) {
-          --fb-surface: #161b26;
-          --fb-border: #2a3345;
-          --fb-text: #e2e8f0;
-          --fb-muted: #94a3b8;
-          --fb-hover: #222b3c;
-          --fb-active-bg: #1e2e4d;
-          --fb-active-text: #93c5fd;
-          --fb-divider: #263042;
-          --fb-shadow: 0 12px 30px rgb(0 0 0 / 48%), 0 2px 8px rgb(0 0 0 / 32%);
+          --fb-dock-bg: rgba(28, 25, 23, 0.90);
+          --fb-dock-border: rgba(220, 200, 185, 0.14);
+          --fb-surface: rgba(28, 25, 23, 0.95);
+          --fb-border: rgba(220, 200, 185, 0.14);
+          --fb-text: #ece6df;
+          --fb-muted: #a6998e;
+          --fb-hover: rgba(212, 132, 106, 0.12);
+          --fb-accent: #d4846a;
+          --fb-accent-hover: #df957d;
+          --fb-active-bg: rgba(212, 132, 106, 0.16);
+          --fb-active-text: #d4846a;
+          --fb-accent-ring: rgba(212, 132, 106, 0.36);
+          --fb-divider: rgba(220, 200, 185, 0.14);
+          --fb-badge-bg: #d4846a;
+          --fb-badge-text: #1c1917;
+          --fb-dock-shadow: 0 10px 26px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.28);
+          --fb-shadow: 0 14px 34px rgba(0, 0, 0, 0.50), 0 2px 8px rgba(0, 0, 0, 0.32);
         }
       }
       button { font: inherit; }
@@ -88,68 +140,155 @@ export function init(ctx: FeatureContext): () => void {
         display: inline-flex;
         align-items: center;
       }
-      .ball {
+      .dock {
         position: relative;
-        width: 38px;
-        height: 38px;
-        border: 1px solid rgb(255 255 255 / 26%);
-        border-radius: 50%;
-        color: #f8fbff;
-        background: #2f6fe4;
-        box-shadow: 0 4px 14px rgb(24 56 122 / 26%);
-        cursor: grab;
+        width: 34px;
+        padding: 3px;
+        box-sizing: border-box;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 3px;
+        border-radius: 11px;
+        border: 1px solid var(--fb-dock-border);
+        background: var(--fb-dock-bg);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+        box-shadow: var(--fb-dock-shadow);
+        opacity: 0.82;
+        transform: translateX(4px);
+        transition:
+          opacity 160ms ease,
+          transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+          box-shadow 160ms ease,
+          border-color 160ms ease;
+      }
+      :host([data-side="left"]) .dock {
+        transform: translateX(-4px);
+      }
+      :host([data-positioned="true"]) .dock {
+        transform: translateX(0);
+      }
+      .wrap:hover .dock,
+      .wrap:focus-within .dock,
+      .dock[data-active="true"] {
+        opacity: 1;
+        transform: translateX(0);
+      }
+      .slot {
+        position: relative;
         display: grid;
         place-items: center;
-        font-size: 15px;
-        font-weight: 700;
-        line-height: 1;
+      }
+      .slot[hidden],
+      .slot-divider[hidden] {
+        display: none;
+      }
+      .slot-divider {
+        width: 18px;
+        height: 1px;
+        background: var(--fb-divider);
+        pointer-events: none;
+      }
+      .ball,
+      .m-btn {
+        position: relative;
+        width: 28px;
+        height: 28px;
+        border: 0;
+        border-radius: 8px;
+        color: var(--fb-text);
+        background: transparent;
+        display: grid;
+        place-items: center;
         padding: 0;
         user-select: none;
-        transition: transform 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+        transition:
+          background-color 140ms ease,
+          color 140ms ease,
+          box-shadow 140ms ease,
+          transform 120ms ease;
+      }
+      .ball {
+        cursor: grab;
+      }
+      .m-btn {
+        cursor: pointer;
       }
       .ball:hover,
-      .ball:focus-visible {
-        background: #2563eb;
-        transform: scale(1.05);
-        box-shadow: 0 6px 18px rgb(24 56 122 / 34%);
+      .ball:focus-visible,
+      .m-btn:hover,
+      .m-btn:focus-visible {
+        background: var(--fb-hover);
+        color: var(--fb-accent);
         outline: none;
       }
       .ball:active {
         cursor: grabbing;
-        transform: scale(0.96);
+        transform: scale(0.94);
       }
-      .ball[aria-pressed="true"] {
-        background: #1d4ed8;
-        box-shadow: 0 0 0 2.5px rgb(96 165 250 / 48%), 0 4px 14px rgb(24 56 122 / 36%);
+      .m-btn:active {
+        transform: scale(0.94);
       }
-      .ball[data-busy="true"]::after {
-        content: "";
-        position: absolute;
-        inset: -3px;
-        border-radius: 50%;
-        border: 2px solid rgb(96 165 250 / 70%);
-        border-top-color: transparent;
-        animation: fbSpin 0.8s linear infinite;
+      .ball[aria-pressed="true"],
+      .m-btn[aria-pressed="true"] {
+        background: var(--fb-active-bg);
+        color: var(--fb-accent);
+      }
+      .ball[data-busy="true"],
+      .m-btn[data-busy="1"] {
+        box-shadow: 0 0 0 1.5px var(--fb-accent-ring);
+        animation: fbTerracottaPulse 1.3s ease-in-out infinite;
+      }
+      .icon {
+        display: block;
+        width: 17px;
+        height: 17px;
         pointer-events: none;
       }
-      .status-dot {
+      .status-dot,
+      .m-dot {
         position: absolute;
-        top: 1px;
-        right: 1px;
-        width: 8px;
-        height: 8px;
+        top: 2px;
+        right: 2px;
+        width: 5px;
+        height: 5px;
         border-radius: 50%;
-        background: #22c55e;
-        border: 1.5px solid #f8fbff;
+        background: var(--fb-accent);
         display: none;
         pointer-events: none;
       }
-      .ball[aria-pressed="true"] + .status-dot {
+      .ball[aria-pressed="true"] + .status-dot,
+      .m-btn[aria-pressed="true"] + .m-dot {
         display: block;
+      }
+      .m-badge {
+        position: absolute;
+        top: 50%;
+        right: 34px;
+        transform: translateY(-50%);
+        padding: 1px 6px;
+        border-radius: 999px;
+        font-size: 10px;
+        font-weight: 600;
+        line-height: 1.35;
+        letter-spacing: 0.01em;
+        color: var(--fb-badge-text);
+        background: var(--fb-badge-bg);
+        box-shadow: 0 2px 8px rgba(38, 28, 20, 0.22);
+        white-space: nowrap;
+        pointer-events: none;
+      }
+      :host([data-side="left"]) .m-badge {
+        left: 34px;
+        right: auto;
+      }
+      .m-badge[hidden] {
+        display: none;
       }
       .menu {
         position: absolute;
-        right: 46px;
+        right: 42px;
         top: 50%;
         transform: translateY(-50%);
         min-width: 168px;
@@ -157,10 +296,12 @@ export function init(ctx: FeatureContext): () => void {
         border: 1px solid var(--fb-border);
         border-radius: 10px;
         background: var(--fb-surface);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
         box-shadow: var(--fb-shadow);
       }
       :host([data-side="left"]) .menu {
-        left: 46px;
+        left: 42px;
         right: auto;
       }
       .menu[hidden] {
@@ -187,6 +328,7 @@ export function init(ctx: FeatureContext): () => void {
       .menu button:hover,
       .menu button:focus-visible {
         background: var(--fb-hover);
+        color: var(--fb-accent);
         outline: none;
       }
       .menu button[aria-checked="true"] {
@@ -199,14 +341,40 @@ export function init(ctx: FeatureContext): () => void {
         margin: 4px 6px;
         background: var(--fb-divider);
       }
-      @keyframes fbSpin {
-        to { transform: rotate(360deg); }
+      @keyframes fbTerracottaPulse {
+        0%, 100% { box-shadow: 0 0 0 1px var(--fb-accent-ring); }
+        50% { box-shadow: 0 0 0 3.5px transparent; }
       }
       @media print { :host { display: none !important; } }
     </style>
     <div class="wrap">
-      <button class="ball" type="button" title="翻译 / 还原网页 (AzureTranslate)" aria-label="Toggle translation" aria-haspopup="menu" aria-expanded="false">译</button>
-      <span class="status-dot" aria-hidden="true"></span>
+      <div class="dock" data-active="false">
+        <div class="slot">
+          <button class="ball" type="button" title="翻译 / 还原网页 (AzureTranslate)" aria-label="Toggle translation" aria-haspopup="menu" aria-expanded="false">
+            <svg class="icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M7.6 3.5v2.2"/>
+              <path d="M3.4 5.9h8.4"/>
+              <path d="M9.9 5.9c-.6 2.9-2.4 5.1-5.8 6.4"/>
+              <path d="M5.5 7.3c1.1 2.2 2.8 3.9 5.2 4.9"/>
+              <path d="M13.2 20.5l3.5-8.5 3.5 8.5"/>
+              <path d="M14.4 17.8h4.6"/>
+            </svg>
+          </button>
+          <span class="status-dot" aria-hidden="true"></span>
+        </div>
+        <div class="slot-divider" hidden aria-hidden="true"></div>
+        <div class="slot manga-slot" hidden>
+          <button class="m-btn" type="button" title="整章漫画翻译 / 还原" aria-label="整章漫画翻译" aria-pressed="false" data-busy="0">
+            <svg class="icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4.5 6.5a2.5 2.5 0 0 1 2.5-2.5h10a2.5 2.5 0 0 1 2.5 2.5v7.5a2.5 2.5 0 0 1-2.5 2.5h-5.2L7.5 20v-3.5H7a2.5 2.5 0 0 1-2.5-2.5V6.5z"/>
+              <path d="M8.5 9h7"/>
+              <path d="M8.5 12.2h4.6"/>
+            </svg>
+          </button>
+          <span class="m-dot" aria-hidden="true"></span>
+          <span class="m-badge" hidden></span>
+        </div>
+      </div>
       <div class="menu" role="menu" hidden>
         <button type="button" role="menuitem" data-action="toggle-mode">切换为仅译文</button>
         <button type="button" role="menuitem" data-action="translate-manga">翻译漫画</button>
@@ -221,7 +389,12 @@ export function init(ctx: FeatureContext): () => void {
   `;
 
   const wrap = shadow.querySelector<HTMLElement>(".wrap")!;
+  const dock = shadow.querySelector<HTMLElement>(".dock")!;
   const button = shadow.querySelector<HTMLButtonElement>(".ball")!;
+  const slotDivider = shadow.querySelector<HTMLElement>(".slot-divider")!;
+  const mangaSlot = shadow.querySelector<HTMLElement>(".manga-slot")!;
+  const mangaButton = shadow.querySelector<HTMLButtonElement>(".m-btn")!;
+  const mangaBadge = shadow.querySelector<HTMLSpanElement>(".m-badge")!;
   const menu = shadow.querySelector<HTMLElement>(".menu")!;
   const toggleModeBtn = menu.querySelector<HTMLButtonElement>(
     '[data-action="toggle-mode"]',
@@ -237,6 +410,21 @@ export function init(ctx: FeatureContext): () => void {
   let alwaysSites = [...(ctx.config.alwaysTranslateSites ?? [])];
   let neverSites = [...(ctx.config.neverTranslateSites ?? [])];
 
+  let ballBusy = false;
+  let mangaMounted = false;
+  let mangaActive = false;
+  let mangaBusy = false;
+  let mangaClickHandler: (() => void) | null = null;
+
+  const syncDockActive = (): void => {
+    const active =
+      !menu.hidden ||
+      ctx.isTranslated() ||
+      ballBusy ||
+      (mangaMounted && (mangaActive || mangaBusy));
+    dock.dataset.active = active ? "true" : "false";
+  };
+
   const syncMenuLabels = (): void => {
     const hostname = window.location.hostname;
     const isAlways = Boolean(hostname) && alwaysSites.includes(hostname);
@@ -251,14 +439,90 @@ export function init(ctx: FeatureContext): () => void {
   };
 
   const syncBallState = (busy = false): void => {
+    ballBusy = busy;
     const translated = ctx.isTranslated();
     button.setAttribute("aria-pressed", String(translated));
     button.dataset.busy = busy ? "true" : "false";
+    syncDockActive();
+  };
+
+  const applyMangaState = (state: EdgeDockMangaSlotState): void => {
+    mangaActive = Boolean(state.active);
+    mangaBusy = Boolean(state.busy);
+    mangaButton.setAttribute("aria-pressed", String(mangaActive));
+    mangaButton.dataset.busy = mangaBusy ? "1" : "0";
+    if (state.badge) {
+      mangaBadge.textContent = state.badge;
+      mangaBadge.hidden = false;
+    } else {
+      mangaBadge.textContent = "";
+      mangaBadge.hidden = true;
+    }
+    syncDockActive();
+  };
+
+  const unmountMangaSlot = (): void => {
+    if (!mangaMounted) return;
+    mangaMounted = false;
+    mangaClickHandler = null;
+    mangaActive = false;
+    mangaBusy = false;
+    slotDivider.hidden = true;
+    mangaSlot.hidden = true;
+    mangaButton.setAttribute("aria-pressed", "false");
+    mangaButton.dataset.busy = "0";
+    mangaBadge.textContent = "";
+    mangaBadge.hidden = true;
+    syncDockActive();
+  };
+
+  const mountMangaSlot = (
+    options: EdgeDockMangaSlotOptions,
+  ): EdgeDockMangaSlotHandle => {
+    mangaMounted = true;
+    mangaClickHandler = options.onClick;
+    slotDivider.hidden = false;
+    mangaSlot.hidden = false;
+    const initial = options.initialState ?? options.getState?.();
+    if (initial) {
+      applyMangaState(initial);
+    } else {
+      applyMangaState({ active: false, busy: false });
+    }
+
+    const handle: EdgeDockMangaSlotHandle = {
+      button: mangaButton,
+      setState: (state) => {
+        if (disposed || !mangaMounted || mangaClickHandler !== options.onClick) {
+          return;
+        }
+        applyMangaState(state);
+      },
+      unmount: () => {
+        if (mangaClickHandler === options.onClick) {
+          unmountMangaSlot();
+        }
+      },
+    };
+    return handle;
+  };
+
+  const dockBridge: EdgeDockBridge = {
+    mountMangaSlot,
+    mountMangaButton: mountMangaSlot,
   };
 
   syncMenuLabels();
   syncBallState(false);
   document.documentElement.append(host);
+
+  const dockWindow = window as DockWindow;
+  dockWindow.__byokEdgeDock = dockBridge;
+  window.dispatchEvent(
+    new CustomEvent<EdgeDockBridge>(FLOAT_DOCK_READY_EVENT, {
+      detail: dockBridge,
+    }),
+  );
 
   let disposed = false;
   let positionTouched = false;
@@ -289,12 +553,14 @@ export function init(ctx: FeatureContext): () => void {
     syncMenuLabels();
     menu.hidden = false;
     button.setAttribute("aria-expanded", "true");
+    syncDockActive();
   };
 
   const closeMenu = (): void => {
     cancelCloseTimer();
     menu.hidden = true;
     button.setAttribute("aria-expanded", "false");
+    syncDockActive();
   };
 
   const scheduleCloseMenu = (): void => {
@@ -320,6 +586,7 @@ export function init(ctx: FeatureContext): () => void {
     host.style.top = `${clamped.y}px`;
     host.style.right = "auto";
     host.style.transform = "none";
+    host.dataset.positioned = "true";
     host.dataset.side = clamped.x < window.innerWidth / 2 ? "left" : "right";
   };
 
@@ -386,6 +653,11 @@ export function init(ctx: FeatureContext): () => void {
     pulseBusy();
   };
 
+  const onMangaSlotClick = (): void => {
+    closeMenu();
+    mangaClickHandler?.();
+  };
+
   const onContextMenu = (event: MouseEvent): void => {
     event.preventDefault();
     if (menu.hidden) openMenu();
@@ -416,6 +688,10 @@ export function init(ctx: FeatureContext): () => void {
     });
     const notHandled = window.dispatchEvent(mangaEvent);
     if (notHandled) {
+      if (mangaMounted && mangaClickHandler) {
+        mangaClickHandler();
+        return;
+      }
       const mangaBtn = document
         .querySelector<HTMLElement>('[data-byok="manga-button"]')
         ?.shadowRoot?.querySelector<HTMLButtonElement>(".m-btn");
@@ -518,6 +794,7 @@ export function init(ctx: FeatureContext): () => void {
   button.addEventListener("pointerdown", onPointerDown);
   button.addEventListener("click", onClick);
   button.addEventListener("contextmenu", onContextMenu);
+  mangaButton.addEventListener("click", onMangaSlotClick);
   wrap.addEventListener("mouseenter", onMouseEnter);
   wrap.addEventListener("mouseleave", onMouseLeave);
   wrap.addEventListener("focusin", onFocusIn);
@@ -533,9 +810,14 @@ export function init(ctx: FeatureContext): () => void {
     disposed = true;
     cancelCloseTimer();
     if (busyTimer !== undefined) clearTimeout(busyTimer);
+    unmountMangaSlot();
+    if (dockWindow.__byokEdgeDock === dockBridge) {
+      delete dockWindow.__byokEdgeDock;
+    }
     button.removeEventListener("pointerdown", onPointerDown);
     button.removeEventListener("click", onClick);
     button.removeEventListener("contextmenu", onContextMenu);
+    mangaButton.removeEventListener("click", onMangaSlotClick);
     wrap.removeEventListener("mouseenter", onMouseEnter);
     wrap.removeEventListener("mouseleave", onMouseLeave);
     wrap.removeEventListener("focusin", onFocusIn);

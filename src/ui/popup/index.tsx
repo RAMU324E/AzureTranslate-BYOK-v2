@@ -4,6 +4,12 @@ import browser from "webextension-polyfill";
 
 import { LANGUAGE_CODES } from "../../shared/lang";
 import { sendToBackground, sendToTab } from "../../shared/messages";
+import {
+  getPromptPresetMeta,
+  PROMPT_PRESETS,
+  resolvePromptPreset,
+  type PromptPresetId,
+} from "../../shared/prompt-presets";
 import type { LangCode, TranslationMode } from "../../shared/types";
 import { Button, Select, Toggle } from "../shared/components";
 import {
@@ -257,6 +263,34 @@ export function Popup(): preact.JSX.Element {
               void updateConfig({
                 targetLanguage: targetLanguage as LangCode,
               }).catch(console.error);
+            }}
+          />
+        </div>
+        <div class="popup-row-field">
+          <label for="popup-expert">翻译专家</label>
+          <Select
+            id="popup-expert"
+            value={
+              (config as { promptPreset?: PromptPresetId }).promptPreset ??
+              "auto"
+            }
+            options={[
+              {
+                value: "auto",
+                label: `自动 · ${
+                  getPromptPresetMeta(resolvePromptPreset("auto", hostname))
+                    .shortLabel
+                }`,
+              },
+              ...PROMPT_PRESETS.map((preset) => ({
+                value: preset.id,
+                label: preset.label,
+              })),
+            ]}
+            onChange={(promptPreset) => {
+              void updateConfig({
+                promptPreset: promptPreset as PromptPresetId,
+              } as Partial<typeof config>).catch(console.error);
             }}
           />
         </div>

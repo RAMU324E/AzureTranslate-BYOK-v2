@@ -1,12 +1,12 @@
 :root {
   color-scheme: light dark;
-  --pdf-bg: #eceef2;
-  --pdf-panel: #ffffff;
-  --pdf-text: #17191d;
-  --pdf-muted: #646b77;
-  --pdf-border: #cdd2db;
-  --pdf-accent: #2667d8;
-  --pdf-danger: #b42318;
+  --pdf-bg: #f3eee6;
+  --pdf-panel: #fffdf9;
+  --pdf-text: #26211e;
+  --pdf-muted: #7d7269;
+  --pdf-border: #dfd6ca;
+  --pdf-accent: #b54935;
+  --pdf-danger: #c6362c;
   font-family:
     system-ui,
     -apple-system,
@@ -320,12 +320,12 @@ select:focus-visible {
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --pdf-bg: #17191d;
-    --pdf-panel: #25282e;
-    --pdf-text: #f2f4f7;
-    --pdf-muted: #adb4c0;
-    --pdf-border: #454b55;
-    --pdf-accent: #78a8ff;
-    --pdf-danger: #ff8a80;
+    --pdf-bg: #141211;
+    --pdf-panel: #221f1d;
+    --pdf-text: #ece6df;
+    --pdf-muted: #9c9187;
+    --pdf-border: #3a332f;
+    --pdf-accent: #d4846a;
+    --pdf-danger: #e9756a;
   }
 }

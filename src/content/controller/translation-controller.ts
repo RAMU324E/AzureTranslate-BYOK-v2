@@ -12,6 +12,7 @@ import {
   type TranslateResultMessage,
 } from "../../shared/messages";
 import { normalizeLang } from "../../shared/lang";
+import { resolvePromptPreset } from "../../shared/prompt-presets";
 import type {
   Config,
   Paragraph,
@@ -518,6 +519,7 @@ export class TranslationController implements PageControllerActions {
       service: this.runtimeService ?? this.rule.service ?? this.config.service,
       glossary: this.glossary(),
       context: this.context(),
+      promptPreset: this.promptPreset(),
       priority,
     };
     this.emitState();
@@ -592,6 +594,7 @@ export class TranslationController implements PageControllerActions {
       service: this.runtimeService ?? this.rule.service ?? this.config.service,
       glossary: this.glossary(),
       context: this.context(),
+      promptPreset: this.promptPreset(),
       priority,
     };
     return new Promise<string>((resolve, reject) => {
@@ -617,6 +620,13 @@ export class TranslationController implements PageControllerActions {
       document,
       [...this.paragraphs.values()].map((paragraph) => paragraph.text),
       this.config.contextWordLimit ?? 80,
+    );
+  }
+
+  private promptPreset() {
+    return resolvePromptPreset(
+      this.config.promptPreset,
+      window.location.hostname,
     );
   }
 

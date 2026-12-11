@@ -4,6 +4,7 @@ import type {
   TranslateResultMessage,
 } from "../shared/messages";
 import type {
+  ConcretePromptPresetId,
   Config,
   GlossaryEntry,
   LangCode,
@@ -39,6 +40,7 @@ export interface TranslateParagraphsRequest {
   serviceId: string;
   glossary?: GlossaryEntry[];
   context?: TranslationContext;
+  promptPreset?: ConcretePromptPresetId;
   onPartial?(serviceId: string, text: string): void | Promise<void>;
   onResult(batchResults: ParagraphTranslationResult[]): void | Promise<void>;
   signal?: AbortSignal;
@@ -290,6 +292,7 @@ export class TranslationScheduler {
         serviceId,
         glossary: request.glossary,
         context: request.context,
+        promptPreset: request.promptPreset,
         onResult: (results) => {
           for (const result of results) delivered.add(result.id);
           emit({
@@ -387,6 +390,7 @@ export class TranslationScheduler {
           item.text,
           request.glossary,
           request.context,
+          request.promptPreset,
         ),
       );
       const cached = await this.cache.getMany(cacheKeys);
@@ -469,6 +473,7 @@ export class TranslationScheduler {
                       batch[index].text,
                       request.glossary,
                       request.context,
+                      request.promptPreset,
                     ),
                     value: { text: value.text!, ts: Date.now() },
                   },
@@ -506,10 +511,17 @@ export class TranslationScheduler {
     text: string,
     glossary?: GlossaryEntry[],
     context?: TranslationContext,
+    promptPreset?: ConcretePromptPresetId,
   ): TranslationCacheKey {
+    const preset =
+      promptPreset && promptPreset !== "general" ? promptPreset : undefined;
     const variant =
-      glossary?.length || context
-        ? JSON.stringify({ glossary: glossary ?? [], context: context ?? null })
+      glossary?.length || context || preset
+        ? JSON.stringify({
+            glossary: glossary ?? [],
+            context: context ?? null,
+            ...(preset ? { preset } : {}),
+          })
         : undefined;
     return { serviceId, from, to, text, ...(variant ? { variant } : {}) };
   }
@@ -532,7 +544,7 @@ export class TranslationScheduler {
     texts: string[],
     request: Pick<
       TranslateParagraphsRequest,
-      "from" | "to" | "glossary" | "context" | "onPartial"
+      "from" | "to" | "glossary" | "context" | "promptPreset" | "onPartial"
     >,
     priority: boolean,
     signal: AbortSignal,
@@ -548,6 +560,9 @@ export class TranslationScheduler {
                 to: request.to,
                 glossary: request.glossary,
                 context: request.context,
+                ...(request.promptPreset
+                  ? { promptPreset: request.promptPreset }
+                  : {}),
               },
               signal,
               {

@@ -1,14 +1,16 @@
 :root,
 :host {
-  --imt-target-color: #265ea8;
+  --imt-target-color: #b54935;
   --imt-target-font: inherit;
   --imt-target-font-size: inherit;
   --imt-target-line-height: inherit;
-  --imt-highlight-bg: #fff0a8;
-  --imt-paper-bg: #f7f4ea;
-  --imt-muted-color: #697386;
-  --imt-divider-color: #c7cdd6;
-  --imt-marker-color: rgb(255 224 92 / 55%);
+  --imt-accent-color: #b54935;
+  --imt-highlight-bg: #f6e7c8;
+  --imt-paper-bg: #faf5ea;
+  --imt-paper-border: #d8ccb8;
+  --imt-muted-color: #6e6259;
+  --imt-divider-color: #d8ccb8;
+  --imt-marker-color: rgb(181 73 53 / 18%);
 }
 
 .imt-target {
@@ -29,7 +31,8 @@
 
 .imt-theme-underline {
   text-decoration: underline !important;
-  text-underline-offset: 0.16em;
+  text-decoration-color: currentColor !important;
+  text-underline-offset: 0.18em;
 }
 
 .imt-theme-dashed,
@@ -43,8 +46,8 @@
 
 .imt-theme-highlight {
   background: var(--imt-highlight-bg) !important;
-  border-radius: 0.15em;
-  padding-inline: 0.1em;
+  border-radius: 0.16em;
+  padding-inline: 0.14em;
 }
 
 .imt-theme-mask {
@@ -76,9 +79,10 @@
 .imt-theme-paper {
   display: block !important;
   background: var(--imt-paper-bg) !important;
-  border-radius: 0.28em;
+  border: 1px solid var(--imt-paper-border) !important;
+  border-radius: 0.3em;
   margin-block: 0.45em !important;
-  padding: 0.55em 0.7em !important;
+  padding: 0.55em 0.72em !important;
 }
 
 .imt-theme-bold {
@@ -103,28 +107,30 @@
 .imt-theme-wavy {
   text-decoration-line: underline !important;
   text-decoration-style: wavy !important;
-  text-underline-offset: 0.16em;
+  text-decoration-color: currentColor !important;
+  text-underline-offset: 0.18em;
 }
 
 .imt-theme-marker {
   background: linear-gradient(
-    transparent 55%,
-    var(--imt-marker-color) 55%,
+    transparent 54%,
+    var(--imt-marker-color) 54%,
     var(--imt-marker-color) 92%,
     transparent 92%
   ) !important;
+  border-radius: 0.12em;
 }
 
 .imt-theme-dashedBorder {
   border: 1px dashed currentColor !important;
-  border-radius: 0.2em;
-  padding: 0.08em 0.24em !important;
+  border-radius: 0.24em;
+  padding: 0.08em 0.26em !important;
 }
 
 .imt-theme-solidBorder {
   border: 1px solid currentColor !important;
-  border-radius: 0.2em;
-  padding: 0.08em 0.24em !important;
+  border-radius: 0.24em;
+  padding: 0.08em 0.26em !important;
 }
 
 .imt-theme-thinDashed {
@@ -135,7 +141,8 @@
 .imt-theme-nativeDashed,
 .imt-theme-nativeDotted {
   text-decoration-line: underline !important;
-  text-underline-offset: 0.16em;
+  text-decoration-color: currentColor !important;
+  text-underline-offset: 0.18em;
 }
 
 .imt-theme-nativeDashed {
@@ -212,11 +219,17 @@
 @media (prefers-color-scheme: dark) {
   :root,
   :host {
-    --imt-target-color: #8fbcff;
-    --imt-highlight-bg: #66591a;
-    --imt-paper-bg: #292a2d;
-    --imt-muted-color: #aeb6c2;
-    --imt-divider-color: #59616c;
-    --imt-marker-color: rgb(196 152 0 / 55%);
+    --imt-target-color: #d4846a;
+    --imt-accent-color: #d4846a;
+    --imt-highlight-bg: rgb(212 132 106 / 24%);
+    --imt-paper-bg: #27221f;
+    --imt-paper-border: #423832;
+    --imt-muted-color: #b4a79c;
+    --imt-divider-color: #4a4039;
+    --imt-marker-color: rgb(212 132 106 / 28%);
+  }
+
+  .imt-error {
+    color: #f28b7d !important;
   }
 }

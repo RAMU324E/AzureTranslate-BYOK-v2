@@ -3,6 +3,7 @@ import browser from "webextension-polyfill";
 import type { PageCommandId } from "./j-types";
 import type { AssistantRequest } from "./k-assistant";
 import type {
+  ConcretePromptPresetId,
   Config,
   ConfigPatch,
   GlossaryEntry,
@@ -34,6 +35,7 @@ export interface TranslateMessage {
   service?: string;
   glossary?: GlossaryEntry[];
   context?: TranslationContext;
+  promptPreset?: ConcretePromptPresetId;
   priority?: "normal" | "viewport" | "interactive";
 }
 

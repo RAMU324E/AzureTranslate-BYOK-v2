@@ -402,7 +402,7 @@ body {
 .theme-marker {
   padding: 1px 5px;
   border-radius: 3px;
-  background: linear-gradient(transparent 55%, rgba(76, 141, 255, 0.28) 55%);
+  background: linear-gradient(transparent 55%, rgba(181, 73, 53, 0.24) 55%);
 }
 
 .theme-paper {
@@ -540,7 +540,7 @@ body {
   padding: 16px;
   margin-bottom: 14px;
   border-radius: var(--ui-radius-lg);
-  background: linear-gradient(180deg, #1a1f2b 0%, #0d1017 100%);
+  background: linear-gradient(180deg, #211d1a 0%, #12100e 100%);
   overflow: hidden;
 }
 

@@ -1,31 +1,31 @@
-/* AzureTranslate BYOK — Flat, Dual-Theme Design System (Light & Dark) */
+/* AzureTranslate BYOK — Terracotta & Warm Paper/Charcoal Dual-Theme System */
 
 :root {
   color-scheme: light dark;
-  --ui-bg: #f7f8fa;
-  --ui-sidebar: #f1f3f6;
-  --ui-surface: #ffffff;
-  --ui-surface-hover: #f3f5f8;
-  --ui-surface-subtle: #eceff4;
-  --ui-panel: #ffffff;
-  --ui-panel-muted: #eef1f5;
-  --ui-text: #111827;
-  --ui-text-secondary: #4b5563;
-  --ui-muted: #6b7280;
-  --ui-border: #e5e7eb;
-  --ui-border-strong: #d1d5db;
-  --ui-accent: #2563eb;
-  --ui-accent-hover: #1d4ed8;
-  --ui-accent-soft: rgba(37, 99, 235, 0.1);
-  --ui-accent-text: #ffffff;
-  --ui-btn-primary: #2563eb;
-  --ui-btn-primary-hover: #1d4ed8;
-  --ui-danger: #dc2626;
-  --ui-danger-soft: rgba(220, 38, 38, 0.08);
-  --ui-success: #059669;
-  --ui-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --ui-shadow: 0 4px 16px rgba(15, 23, 42, 0.08);
-  --ui-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --ui-bg: #faf7f2;
+  --ui-sidebar: #f3eee6;
+  --ui-surface: #fffdf9;
+  --ui-surface-hover: #efe9df;
+  --ui-surface-subtle: #ede7dc;
+  --ui-panel: #fffdf9;
+  --ui-panel-muted: #ede7dc;
+  --ui-text: #26211e;
+  --ui-text-secondary: #5c534c;
+  --ui-muted: #7d7269;
+  --ui-border: #e6dfd5;
+  --ui-border-strong: #d5cbc0;
+  --ui-accent: #b54935;
+  --ui-accent-hover: #9b3b2a;
+  --ui-accent-soft: rgba(181, 73, 53, 0.1);
+  --ui-accent-text: #fffcf8;
+  --ui-btn-primary: #b54935;
+  --ui-btn-primary-hover: #9b3b2a;
+  --ui-danger: #c6362c;
+  --ui-danger-soft: rgba(198, 54, 44, 0.09);
+  --ui-success: #2f7d57;
+  --ui-shadow-sm: 0 1px 2px rgba(38, 33, 30, 0.06);
+  --ui-shadow: 0 6px 20px rgba(38, 33, 30, 0.1);
+  --ui-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237d7269' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   --ui-radius: 6px;
   --ui-radius-lg: 8px;
   --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI",
@@ -35,58 +35,58 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --ui-bg: #111214;
-    --ui-sidebar: #16181c;
-    --ui-surface: #1b1e23;
-    --ui-surface-hover: #22262d;
-    --ui-surface-subtle: #181a1f;
-    --ui-panel: #1b1e23;
-    --ui-panel-muted: #22262d;
-    --ui-text: #eceef2;
-    --ui-text-secondary: #a1a8b5;
-    --ui-muted: #868e9e;
-    --ui-border: #262930;
-    --ui-border-strong: #353944;
-    --ui-accent: #4c8dff;
-    --ui-accent-hover: #3b7df0;
-    --ui-accent-soft: rgba(76, 141, 255, 0.14);
-    --ui-accent-text: #ffffff;
-    --ui-btn-primary: #2563eb;
-    --ui-btn-primary-hover: #1d4ed8;
-    --ui-danger: #f87171;
-    --ui-danger-soft: rgba(248, 113, 113, 0.12);
-    --ui-success: #34d399;
-    --ui-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
-    --ui-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
-    --ui-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    --ui-bg: #141211;
+    --ui-sidebar: #1b1817;
+    --ui-surface: #221f1d;
+    --ui-surface-hover: #2b2623;
+    --ui-surface-subtle: #1c1917;
+    --ui-panel: #221f1d;
+    --ui-panel-muted: #2a2522;
+    --ui-text: #ece6df;
+    --ui-text-secondary: #b5aaa0;
+    --ui-muted: #93887e;
+    --ui-border: #2e2926;
+    --ui-border-strong: #3e3733;
+    --ui-accent: #d4846a;
+    --ui-accent-hover: #c57258;
+    --ui-accent-soft: rgba(212, 132, 106, 0.15);
+    --ui-accent-text: #fffcf8;
+    --ui-btn-primary: #b54935;
+    --ui-btn-primary-hover: #9e3d2b;
+    --ui-danger: #e9756a;
+    --ui-danger-soft: rgba(233, 117, 106, 0.13);
+    --ui-success: #62b88c;
+    --ui-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+    --ui-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
+    --ui-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a69b91' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   }
 }
 
 :root[data-theme="dark"] {
-  --ui-bg: #111214;
-  --ui-sidebar: #16181c;
-  --ui-surface: #1b1e23;
-  --ui-surface-hover: #22262d;
-  --ui-surface-subtle: #181a1f;
-  --ui-panel: #1b1e23;
-  --ui-panel-muted: #22262d;
-  --ui-text: #eceef2;
-  --ui-text-secondary: #a1a8b5;
-  --ui-muted: #868e9e;
-  --ui-border: #262930;
-  --ui-border-strong: #353944;
-  --ui-accent: #4c8dff;
-  --ui-accent-hover: #3b7df0;
-  --ui-accent-soft: rgba(76, 141, 255, 0.14);
-  --ui-accent-text: #ffffff;
-  --ui-btn-primary: #2563eb;
-  --ui-btn-primary-hover: #1d4ed8;
-  --ui-danger: #f87171;
-  --ui-danger-soft: rgba(248, 113, 113, 0.12);
-  --ui-success: #34d399;
-  --ui-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
-  --ui-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
-  --ui-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  --ui-bg: #141211;
+  --ui-sidebar: #1b1817;
+  --ui-surface: #221f1d;
+  --ui-surface-hover: #2b2623;
+  --ui-surface-subtle: #1c1917;
+  --ui-panel: #221f1d;
+  --ui-panel-muted: #2a2522;
+  --ui-text: #ece6df;
+  --ui-text-secondary: #b5aaa0;
+  --ui-muted: #93887e;
+  --ui-border: #2e2926;
+  --ui-border-strong: #3e3733;
+  --ui-accent: #d4846a;
+  --ui-accent-hover: #c57258;
+  --ui-accent-soft: rgba(212, 132, 106, 0.15);
+  --ui-accent-text: #fffcf8;
+  --ui-btn-primary: #b54935;
+  --ui-btn-primary-hover: #9e3d2b;
+  --ui-danger: #e9756a;
+  --ui-danger-soft: rgba(233, 117, 106, 0.13);
+  --ui-success: #62b88c;
+  --ui-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --ui-shadow: 0 10px 26px rgba(0, 0, 0, 0.48);
+  --ui-select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a69b91' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
 }
 
 * {
@@ -301,7 +301,7 @@ textarea {
 }
 
 .ui-button-danger {
-  border-color: rgba(220, 38, 38, 0.35);
+  border-color: rgba(198, 54, 44, 0.35);
   color: var(--ui-danger);
   background: var(--ui-danger-soft);
 }
@@ -365,7 +365,7 @@ textarea {
   width: 15px;
   height: 15px;
   border-radius: 50%;
-  background: #ffffff;
+  background: #fffcf8;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
   transition: transform 140ms ease;
 }

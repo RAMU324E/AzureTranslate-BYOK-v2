@@ -109,5 +109,15 @@ describe("configuration migration", () => {
     expect(migrated.services.chatgpt).toBeUndefined();
     expect(migrated.manga.enabled).toBe(true);
     expect(migrated.manga.concurrency).toBe(10);
+    expect(migrated.promptPreset).toBe("auto");
+  });
+
+  it("defaults promptPreset to auto for legacy configs and persists explicit presets", () => {
+    const legacy = { ...DEFAULT_CONFIG } as Record<string, unknown>;
+    delete legacy.promptPreset;
+    expect(migrateConfig(legacy).promptPreset).toBe("auto");
+    expect(migrateConfig({ ...DEFAULT_CONFIG, promptPreset: "tech" }).promptPreset).toBe(
+      "tech",
+    );
   });
 });

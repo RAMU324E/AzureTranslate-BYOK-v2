@@ -1,6 +1,6 @@
 /**
  * Clean-room BYOK Manga & Image Visual Translation Content Feature.
- * - Sleek blue `M` floating button on built-in, custom, and auto-detected manga chapters
+ * - Unified frosted terracotta edge-dock slot (with matching standalone fallback) on manga chapters
  * - Smart chapter discovery, cover-grid exclusion, 9 lazy-src attrs, weighted tall-webtoon concurrency
  * - Right-click "翻译图片 / 还原图片" on ANY website (including overlay-wrapped images)
  * - Viewport-gated centered loading spinner (guaranteed cleanup on finish/error)
@@ -14,6 +14,12 @@ import {
   matchMangaHost,
 } from "../../../shared/manga-sites";
 import type { FeatureContext } from "../context";
+import {
+  FLOAT_DOCK_READY_EVENT,
+  type EdgeDockBridge,
+  type EdgeDockMangaSlotHandle,
+  type EdgeDockMangaSlotState,
+} from "../float-ball";
 
 interface MangaPageHelperApi {
   discoverMangaImagesSmart(root?: Document | Element): HTMLImageElement[];
@@ -68,13 +74,15 @@ function showToast(text: string, isError = false): void {
     "z-index:2147483647",
     "max-width:420px",
     "padding:9px 16px",
-    "border-radius:9px",
+    "border-radius:10px",
     "font:500 13px/1.45 system-ui,'PingFang SC',sans-serif",
-    "color:#f8fbff",
+    "color:#faf6f0",
     isError
-      ? "background:rgba(180,55,48,0.94)"
-      : "background:rgba(25,38,64,0.92)",
-    "box-shadow:0 8px 24px rgba(10,20,40,0.28)",
+      ? "background:rgba(165,52,40,0.94);border:1px solid rgba(255,224,214,0.22)"
+      : "background:rgba(28,24,22,0.92);border:1px solid rgba(220,200,185,0.16)",
+    "backdrop-filter:blur(8px)",
+    "-webkit-backdrop-filter:blur(8px)",
+    "box-shadow:0 8px 24px rgba(18,12,10,0.30)",
     "pointer-events:none",
     "transition:opacity 180ms ease",
   ].join(";");
@@ -107,16 +115,18 @@ function createImageSpinner(img: HTMLImageElement): (() => void) | null {
     "width:92px",
     "height:74px",
     "border-radius:12px",
-    "background:rgba(18,24,36,0.82)",
-    "color:#f1f5f9",
+    "background:rgba(28,24,22,0.88)",
+    "border:1px solid rgba(220,200,185,0.16)",
+    "color:#f4ede4",
     "font:500 12px/1.2 system-ui,'PingFang SC',sans-serif",
-    "box-shadow:0 8px 24px rgba(0,0,0,0.32)",
-    "backdrop-filter:blur(4px)",
+    "box-shadow:0 8px 24px rgba(14,10,8,0.36)",
+    "backdrop-filter:blur(6px)",
+    "-webkit-backdrop-filter:blur(6px)",
     "pointer-events:none",
     "z-index:2147483645",
   ].join(";");
   spinner.innerHTML =
-    '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#78a8ff" stroke-width="2.6" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity="0.25"/><path d="M21 12a9 9 0 0 0-9-9"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.85s" repeatCount="indefinite"/></path></svg><span>识别中…</span>';
+    '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#d4846a" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity="0.25"/><path d="M21 12a9 9 0 0 0-9-9"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.85s" repeatCount="indefinite"/></path></svg><span>识别中…</span>';
   const mounted = helper.mountFixedImageSpinner(img, spinner, 92, 74);
   if (!mounted) {
     spinner.remove();
@@ -198,7 +208,10 @@ export function initManga(ctx: FeatureContext): () => void {
   let chapterObserver: IntersectionObserver | null = null;
   let domObserver: MutationObserver | null = null;
   let trackedImages: HTMLImageElement[] = [];
+  let buttonMounted = false;
+  let dockedSlot: EdgeDockMangaSlotHandle | null = null;
   let buttonHost: HTMLDivElement | null = null;
+  let standaloneDockEl: HTMLElement | null = null;
   let buttonEl: HTMLButtonElement | null = null;
   let badgeEl: HTMLSpanElement | null = null;
 
@@ -208,14 +221,33 @@ export function initManga(ctx: FeatureContext): () => void {
   let peekingImg: HTMLImageElement | null = null;
   const siteSelectorRules = getMangaSiteSelectorRules(window.location.hostname);
 
+  const getSlotState = (): EdgeDockMangaSlotState => ({
+    active: chapterActive,
+    busy: activeCount > 0,
+    badge:
+      activeCount > 0 && totalCount > 0
+        ? `${doneCount}/${totalCount}`
+        : undefined,
+  });
+
   const updateButtonUi = (): void => {
+    const state = getSlotState();
+    if (dockedSlot) {
+      dockedSlot.setState(state);
+      return;
+    }
     if (!buttonEl || !badgeEl) return;
-    buttonEl.setAttribute("aria-pressed", String(chapterActive));
-    buttonEl.dataset.busy = activeCount > 0 ? "1" : "0";
-    if (activeCount > 0 && totalCount > 0) {
-      badgeEl.textContent = `${doneCount}/${totalCount}`;
+    buttonEl.setAttribute("aria-pressed", String(state.active));
+    buttonEl.dataset.busy = state.busy ? "1" : "0";
+    if (standaloneDockEl) {
+      standaloneDockEl.dataset.active =
+        state.active || state.busy ? "true" : "false";
+    }
+    if (state.badge) {
+      badgeEl.textContent = state.badge;
       badgeEl.hidden = false;
     } else {
+      badgeEl.textContent = "";
       badgeEl.hidden = true;
     }
   };
@@ -458,16 +490,54 @@ export function initManga(ctx: FeatureContext): () => void {
     }
   };
 
+  const toggleChapterTranslation = (): void => {
+    if (chapterActive) {
+      stopChapterTranslation(true);
+    } else {
+      startChapterTranslation();
+    }
+  };
+
+  const unmountStandaloneButton = (): void => {
+    buttonHost?.remove();
+    buttonHost = null;
+    standaloneDockEl = null;
+    buttonEl = null;
+    badgeEl = null;
+  };
+
+  const attachToEdgeDock = (dock: EdgeDockBridge): boolean => {
+    if (disposed || dockedSlot) return false;
+    unmountStandaloneButton();
+    dockedSlot = dock.mountMangaSlot({
+      onClick: toggleChapterTranslation,
+      initialState: getSlotState(),
+    });
+    buttonEl = dockedSlot.button;
+    buttonMounted = true;
+    updateButtonUi();
+    return true;
+  };
+
   const mountMangaButton = (): void => {
-    if (buttonHost || window !== window.top) return;
+    if (buttonMounted || window !== window.top) return;
+
+    const existingDock = (
+      window as Window & { __byokEdgeDock?: EdgeDockBridge }
+    ).__byokEdgeDock;
+    if (existingDock && attachToEdgeDock(existingDock)) {
+      return;
+    }
 
     buttonHost = document.createElement("div");
     buttonHost.dataset.byok = "manga-button";
     const side = ctx.config.floatBall.position === "left" ? "left" : "right";
+    buttonHost.dataset.side = side;
+    buttonHost.dataset.theme = ctx.config.uiTheme ?? "system";
     buttonHost.style.cssText = [
       "position:fixed",
-      "top:calc(50% - 48px)",
-      side === "left" ? "left:12px" : "right:12px",
+      "top:50%",
+      side === "left" ? "left:8px" : "right:8px",
       "transform:translateY(-50%)",
       "z-index:2147483647",
     ].join(";");
@@ -475,92 +545,173 @@ export function initManga(ctx: FeatureContext): () => void {
     const shadow = buttonHost.attachShadow({ mode: "open" });
     shadow.innerHTML = `
       <style>
-        :host { font-family: system-ui, "PingFang SC", sans-serif; }
-        .wrap { position: relative; display: inline-flex; }
+        :host {
+          color-scheme: light dark;
+          font-family: system-ui, -apple-system, "PingFang SC", "Segoe UI", sans-serif;
+          --md-dock-bg: rgba(253, 250, 245, 0.92);
+          --md-dock-border: rgba(140, 120, 102, 0.24);
+          --md-text: #26211e;
+          --md-hover: rgba(181, 73, 53, 0.08);
+          --md-accent: #b54935;
+          --md-active-bg: rgba(181, 73, 53, 0.12);
+          --md-accent-ring: rgba(181, 73, 53, 0.34);
+          --md-badge-bg: #b54935;
+          --md-badge-text: #faf6f0;
+          --md-shadow: 0 8px 22px rgba(38, 28, 20, 0.12), 0 1px 3px rgba(38, 28, 20, 0.08);
+        }
+        :host([data-theme="dark"]) {
+          --md-dock-bg: rgba(28, 25, 23, 0.90);
+          --md-dock-border: rgba(220, 200, 185, 0.14);
+          --md-text: #ece6df;
+          --md-hover: rgba(212, 132, 106, 0.12);
+          --md-accent: #d4846a;
+          --md-active-bg: rgba(212, 132, 106, 0.16);
+          --md-accent-ring: rgba(212, 132, 106, 0.36);
+          --md-badge-bg: #d4846a;
+          --md-badge-text: #1c1917;
+          --md-shadow: 0 10px 26px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.28);
+        }
+        @media (prefers-color-scheme: dark) {
+          :host(:not([data-theme="light"])) {
+            --md-dock-bg: rgba(28, 25, 23, 0.90);
+            --md-dock-border: rgba(220, 200, 185, 0.14);
+            --md-text: #ece6df;
+            --md-hover: rgba(212, 132, 106, 0.12);
+            --md-accent: #d4846a;
+            --md-active-bg: rgba(212, 132, 106, 0.16);
+            --md-accent-ring: rgba(212, 132, 106, 0.36);
+            --md-badge-bg: #d4846a;
+            --md-badge-text: #1c1917;
+            --md-shadow: 0 10px 26px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.28);
+          }
+        }
+        .wrap { position: relative; display: inline-flex; align-items: center; }
+        .dock {
+          position: relative;
+          width: 34px;
+          padding: 3px;
+          box-sizing: border-box;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          border-radius: 11px;
+          border: 1px solid var(--md-dock-border);
+          background: var(--md-dock-bg);
+          backdrop-filter: blur(10px);
+          -webkit-backdrop-filter: blur(10px);
+          box-shadow: var(--md-shadow);
+          opacity: 0.82;
+          transform: translateX(4px);
+          transition:
+            opacity 160ms ease,
+            transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+            box-shadow 160ms ease;
+        }
+        :host([data-side="left"]) .dock {
+          transform: translateX(-4px);
+        }
+        .wrap:hover .dock,
+        .wrap:focus-within .dock,
+        .dock[data-active="true"] {
+          opacity: 1;
+          transform: translateX(0);
+        }
+        .slot { position: relative; display: grid; place-items: center; }
         .m-btn {
-          width: 38px;
-          height: 38px;
-          border: 1px solid rgb(255 255 255 / 24%);
-          border-radius: 50%;
+          width: 28px;
+          height: 28px;
+          border: 0;
+          border-radius: 8px;
           padding: 0;
           cursor: pointer;
           display: grid;
           place-items: center;
-          color: #f8fbff;
-          background: linear-gradient(135deg, #4a85f6 0%, #2554b8 100%);
-          box-shadow: 0 4px 14px rgb(24 52 112 / 28%);
-          transition: transform 140ms ease, box-shadow 140ms ease, background 140ms ease;
+          color: var(--md-text);
+          background: transparent;
+          transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 120ms ease;
         }
-        .m-btn:hover {
-          transform: scale(1.06);
-          box-shadow: 0 6px 18px rgb(24 52 112 / 36%);
+        .m-btn:hover,
+        .m-btn:focus-visible {
+          background: var(--md-hover);
+          color: var(--md-accent);
+          outline: none;
         }
-        .m-btn:active { transform: scale(0.96); }
+        .m-btn:active { transform: scale(0.94); }
         .m-btn[aria-pressed="true"] {
-          background: linear-gradient(135deg, #2554b8 0%, #1a3d8c 100%);
-          box-shadow: 0 0 0 2.5px rgb(104 153 236 / 48%), 0 4px 14px rgb(24 52 112 / 35%);
+          background: var(--md-active-bg);
+          color: var(--md-accent);
         }
         .m-btn[data-busy="1"] {
-          animation: byokPulse 1.5s ease-in-out infinite;
+          box-shadow: 0 0 0 1.5px var(--md-accent-ring);
+          animation: byokTerracottaPulse 1.3s ease-in-out infinite;
         }
         .m-dot {
           position: absolute;
-          top: 1px;
-          right: 1px;
-          width: 9px;
-          height: 9px;
+          top: 2px;
+          right: 2px;
+          width: 5px;
+          height: 5px;
           border-radius: 50%;
-          background: #34d399;
-          border: 1.5px solid #f8fbff;
+          background: var(--md-accent);
           display: none;
+          pointer-events: none;
         }
         .m-btn[aria-pressed="true"] + .m-dot { display: block; }
         .m-badge {
           position: absolute;
-          top: -7px;
-          right: -6px;
-          padding: 1px 5px;
+          top: 50%;
+          right: 34px;
+          transform: translateY(-50%);
+          padding: 1px 6px;
           border-radius: 999px;
           font-size: 10px;
-          font-weight: 700;
-          line-height: 1.3;
-          color: #f8fbff;
-          background: #1e3a8a;
-          border: 1px solid rgb(255 255 255 / 35%);
+          font-weight: 600;
+          line-height: 1.35;
+          color: var(--md-badge-text);
+          background: var(--md-badge-bg);
+          box-shadow: 0 2px 8px rgba(38, 28, 20, 0.22);
+          white-space: nowrap;
           pointer-events: none;
         }
+        :host([data-side="left"]) .m-badge {
+          left: 34px;
+          right: auto;
+        }
         .m-badge[hidden] { display: none; }
-        @keyframes byokPulse {
-          0%, 100% { box-shadow: 0 0 0 0 rgb(74 133 246 / 55%), 0 4px 14px rgb(24 52 112 / 30%); }
-          50% { box-shadow: 0 0 0 6px rgb(74 133 246 / 0%), 0 4px 14px rgb(24 52 112 / 30%); }
+        @keyframes byokTerracottaPulse {
+          0%, 100% { box-shadow: 0 0 0 1px var(--md-accent-ring); }
+          50% { box-shadow: 0 0 0 3.5px transparent; }
         }
         @media print { :host { display: none !important; } }
       </style>
       <div class="wrap">
-        <button class="m-btn" type="button" title="整章漫画翻译 / 还原 (译 BYOK)" aria-label="整章漫画翻译" aria-pressed="false" data-busy="0">
-          <svg viewBox="0 0 24 24" width="19" height="19" aria-hidden="true">
-            <path d="M4.5 18V6h2.8l4.7 7.6L16.7 6h2.8v12h-2.7v-7.5l-3.6 5.9h-2.4L7.2 10.5V18H4.5z" fill="currentColor"/>
-          </svg>
-        </button>
-        <span class="m-dot" aria-hidden="true"></span>
-        <span class="m-badge" hidden></span>
+        <div class="dock" data-active="false">
+          <div class="slot">
+            <button class="m-btn" type="button" title="整章漫画翻译 / 还原" aria-label="整章漫画翻译" aria-pressed="false" data-busy="0">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M4.5 6.5a2.5 2.5 0 0 1 2.5-2.5h10a2.5 2.5 0 0 1 2.5 2.5v7.5a2.5 2.5 0 0 1-2.5 2.5h-5.2L7.5 20v-3.5H7a2.5 2.5 0 0 1-2.5-2.5V6.5z"/>
+                <path d="M8.5 9h7"/>
+                <path d="M8.5 12.2h4.6"/>
+              </svg>
+            </button>
+            <span class="m-dot" aria-hidden="true"></span>
+            <span class="m-badge" hidden></span>
+          </div>
+        </div>
       </div>
     `;
 
+    standaloneDockEl = shadow.querySelector<HTMLElement>(".dock");
     buttonEl = shadow.querySelector<HTMLButtonElement>(".m-btn");
     badgeEl = shadow.querySelector<HTMLSpanElement>(".m-badge");
-    buttonEl?.addEventListener("click", () => {
-      if (chapterActive) {
-        stopChapterTranslation(true);
-      } else {
-        startChapterTranslation();
-      }
-    });
+    buttonEl?.addEventListener("click", toggleChapterTranslation);
 
     document.documentElement.append(buttonHost);
+    buttonMounted = true;
+    updateButtonUi();
   };
 
-  // Decide whether to show the blue M floating button on this page
+  // Decide whether to show the manga translation control on this page
   const siteDecision = matchMangaHost(
     window.location.hostname,
     ctx.config.manga?.customSites || "",
@@ -568,7 +719,7 @@ export function initManga(ctx: FeatureContext): () => void {
 
   let autoCheckTimer: number | null = null;
   const checkAutoManga = (): void => {
-    if (disposed || buttonHost || siteDecision.excluded) return;
+    if (disposed || buttonMounted || siteDecision.excluded) return;
     const helper = getHelper();
     if (helper?.isAutoDetectedMangaPage?.()) {
       mountMangaButton();
@@ -581,7 +732,7 @@ export function initManga(ctx: FeatureContext): () => void {
     } else {
       autoCheckTimer = window.setTimeout(checkAutoManga, 1200);
       domObserver = new MutationObserver(() => {
-        if (buttonHost) {
+        if (buttonMounted) {
           domObserver?.disconnect();
           return;
         }
@@ -593,6 +744,20 @@ export function initManga(ctx: FeatureContext): () => void {
       }
     }
   }
+
+  const onFloatDockReady = (event: Event): void => {
+    if (disposed || window !== window.top || !buttonMounted || dockedSlot) {
+      return;
+    }
+    const detail = (event as CustomEvent<EdgeDockBridge | undefined>).detail;
+    const dock =
+      detail ??
+      (window as Window & { __byokEdgeDock?: EdgeDockBridge }).__byokEdgeDock;
+    if (dock) {
+      attachToEdgeDock(dock);
+    }
+  };
+  window.addEventListener(FLOAT_DOCK_READY_EVENT, onFloatDockReady);
 
   // Right-click "翻译图片 / 还原图片" + cache purge listener
   const onRuntimeMessage = (msg: unknown): void => {
@@ -698,8 +863,10 @@ export function initManga(ctx: FeatureContext): () => void {
     stopChapterTranslation(false);
     if (autoCheckTimer !== null) window.clearTimeout(autoCheckTimer);
     domObserver?.disconnect();
-    buttonHost?.remove();
-    buttonHost = null;
+    dockedSlot?.unmount();
+    dockedSlot = null;
+    unmountStandaloneButton();
+    buttonMounted = false;
     try {
       chrome.runtime?.onMessage?.removeListener(onRuntimeMessage);
     } catch {
@@ -710,5 +877,6 @@ export function initManga(ctx: FeatureContext): () => void {
     document.removeEventListener("keyup", onKeyUp, true);
     window.removeEventListener("blur", restorePeek);
     window.removeEventListener("byok:translate-manga", onFloatBallManga);
+    window.removeEventListener(FLOAT_DOCK_READY_EVENT, onFloatDockReady);
   };
 }

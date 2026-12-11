@@ -220,6 +220,18 @@ export const configSchema: z.ZodType<Config> = z.object({
   uiTheme: z.enum(["system", "light", "dark"]).default("system"),
   font: z.string().optional(),
   service: z.string().default("google"),
+  promptPreset: z
+    .enum([
+      "auto",
+      "general",
+      "tech",
+      "academic",
+      "social",
+      "fiction",
+      "acg",
+      "news",
+    ])
+    .default("auto"),
   services: z.record(z.string(), serviceConfigSchema).default(DEFAULT_SERVICES),
   shortcuts: z.record(z.string(), z.string()).default(DEFAULT_SHORTCUTS),
   alwaysTranslateSites: z.array(z.string()).default([]),

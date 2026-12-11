@@ -21,7 +21,13 @@ export type JsonValue =
   null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
 import type { AssistantRequest } from "./k-assistant";
+import type {
+  ConcretePromptPresetId,
+  PromptPresetId,
+} from "./prompt-presets";
 import type { SubtitleConfig } from "./subtitle-types";
+
+export type { ConcretePromptPresetId, PromptPresetId } from "./prompt-presets";
 
 /** One glossary substitution supplied to a translation service. */
 export interface GlossaryEntry {
@@ -82,6 +88,7 @@ export interface TranslateRequest {
   glossary?: GlossaryEntry[];
   context?: TranslationContext;
   variant?: TranslationPromptVariant;
+  promptPreset?: ConcretePromptPresetId;
 }
 
 export type TranslationPromptVariant = "default" | "subtitle" | "selection";
@@ -330,6 +337,7 @@ export interface Config {
   uiTheme: UiTheme;
   font?: string;
   service: string;
+  promptPreset: PromptPresetId;
   services: Record<string, ServiceConfig>;
   shortcuts: Record<string, string>;
   alwaysTranslateSites: string[];

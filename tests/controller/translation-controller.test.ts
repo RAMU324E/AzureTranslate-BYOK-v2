@@ -90,6 +90,7 @@ describe("TranslationController", () => {
       translationLineHeight: 1.7,
       globalCustomCss: "body { --workstream-j-global: 1; }",
       contextWordLimit: 5,
+      promptPreset: "academic",
     }) as AdvancedPageConfig;
     const states = vi.fn();
     const controller = new TranslationController(advanced, generalRule, {
@@ -110,9 +111,11 @@ describe("TranslationController", () => {
         paragraphs: Array<{ id: string; text: string }>;
         glossary: Array<{ k: string; v: string }>;
         context: { title?: string; summary?: string };
+        promptPreset?: string;
       } => (item as { type?: string }).type === "translate",
     );
     expect(request).toBeDefined();
+    expect(request?.promptPreset).toBe("academic");
     expect(request?.paragraphs.map(({ text }) => text).join(" ")).toContain(
       "main article",
     );

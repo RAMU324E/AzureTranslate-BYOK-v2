@@ -19,7 +19,9 @@ import type { FeatureContext } from "./context";
 import {
   FLOAT_BALL_POSITION_KEY,
   FLOAT_BALL_TRANSLATE_MANGA_EVENT,
+  FLOAT_DOCK_READY_EVENT,
   MENU_CLOSE_DELAY_MS,
+  type EdgeDockBridge,
   init,
 } from "./float-ball";
 
@@ -228,6 +230,57 @@ describe("upgraded floating ball", () => {
 
     expect(ctx.toggleTranslate).toHaveBeenCalledTimes(1);
     expect(ball.getAttribute("aria-pressed")).toBe("true");
+    expect(ball.querySelector("svg")).not.toBeNull();
     dispose();
+  });
+
+  it("mounts and unmounts the unified manga slot inside the same frosted edge-dock capsule", () => {
+    const onReady = vi.fn();
+    window.addEventListener(FLOAT_DOCK_READY_EVENT, onReady);
+
+    const { ctx } = createContext({ uiTheme: "light" });
+    const dispose = init(ctx);
+
+    const dock = (window as Window & { __byokEdgeDock?: EdgeDockBridge })
+      .__byokEdgeDock;
+    expect(dock).toBeDefined();
+    expect(onReady).toHaveBeenCalledTimes(1);
+
+    const host = document.querySelector<HTMLElement>('[data-imt="float-ball"]')!;
+    const divider = host.shadowRoot!.querySelector<HTMLElement>(".slot-divider")!;
+    const mangaSlot = host.shadowRoot!.querySelector<HTMLElement>(".manga-slot")!;
+    const badge = host.shadowRoot!.querySelector<HTMLElement>(".m-badge")!;
+    expect(divider.hidden).toBe(true);
+    expect(mangaSlot.hidden).toBe(true);
+
+    const onMangaClick = vi.fn();
+    const handle = dock!.mountMangaSlot({
+      onClick: onMangaClick,
+      initialState: { active: false, busy: false },
+    });
+
+    expect(divider.hidden).toBe(false);
+    expect(mangaSlot.hidden).toBe(false);
+    expect(handle.button.querySelector("svg")).not.toBeNull();
+
+    handle.setState({ active: true, busy: true, badge: "3/14" });
+    expect(handle.button.getAttribute("aria-pressed")).toBe("true");
+    expect(handle.button.dataset.busy).toBe("1");
+    expect(badge.hidden).toBe(false);
+    expect(badge.textContent).toBe("3/14");
+
+    handle.button.click();
+    expect(onMangaClick).toHaveBeenCalledTimes(1);
+
+    handle.unmount();
+    expect(divider.hidden).toBe(true);
+    expect(mangaSlot.hidden).toBe(true);
+    expect(badge.hidden).toBe(true);
+
+    window.removeEventListener(FLOAT_DOCK_READY_EVENT, onReady);
+    dispose();
+    expect(
+      (window as Window & { __byokEdgeDock?: EdgeDockBridge }).__byokEdgeDock,
+    ).toBeUndefined();
   });
 });

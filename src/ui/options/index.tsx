@@ -7,6 +7,12 @@ import { SUBTITLE_ADAPTERS } from "../../content/features/subtitle/adapters";
 import { DEFAULT_SERVICES } from "../../shared/config";
 import { BUILTIN_MANGA_DOMAINS } from "../../shared/manga-sites";
 import {
+  getPromptPresetMeta,
+  PROMPT_PRESETS,
+  STARTER_GLOSSARY_PACKS,
+  type PromptPresetId,
+} from "../../shared/prompt-presets";
+import {
   createService,
   DEFAULT_PROMPTS,
   getModels,
@@ -219,7 +225,7 @@ export function Options(): preact.JSX.Element {
           />
           <div class="options-brand-text">
             <h1>{t("app.name")}</h1>
-            <span class="options-brand-ver">v2.1</span>
+            <span class="options-brand-ver">v2.2</span>
           </div>
         </div>
         <nav role="tablist" aria-label={t("options.title")}>
@@ -452,6 +458,43 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                   </button>
                 ))}
               </div>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-row-label">
+              <label for="prompt-preset">翻译专家预设</label>
+              <small>
+                {(() => {
+                  const preset =
+                    ((config as { promptPreset?: PromptPresetId })
+                      .promptPreset ?? "auto");
+                  if (preset === "auto") {
+                    return "按当前网站自动切换专家风格（GitHub 技术 / arXiv 学术 / X 社媒 / AO3 小说 / Steam ACG / 新闻等，仅 AI 生效）";
+                  }
+                  return getPromptPresetMeta(preset).description;
+                })()}
+              </small>
+            </div>
+            <div class="setting-row-control">
+              <Select
+                id="prompt-preset"
+                value={
+                  (config as { promptPreset?: PromptPresetId }).promptPreset ??
+                  "auto"
+                }
+                options={[
+                  { value: "auto", label: "智能自动（按场景切换）" },
+                  ...PROMPT_PRESETS.map((preset) => ({
+                    value: preset.id,
+                    label: preset.label,
+                  })),
+                ]}
+                onChange={(promptPreset) =>
+                  save(onPatch, {
+                    promptPreset: promptPreset as PromptPresetId,
+                  } as Partial<Omit<KConfig, "version">>)
+                }
+              />
             </div>
           </div>
         </div>
@@ -1600,6 +1643,7 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
 }
 
 function GlossaryPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
+  const [packStatus, setPackStatus] = useState<string>("");
   const updateEntry = (
     index: number,
     key: "k" | "v" | "domain",
@@ -1611,11 +1655,56 @@ function GlossaryPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
     save(onPatch, { glossaries });
   };
 
+  const applyStarterPack = (packId: string): void => {
+    const pack = STARTER_GLOSSARY_PACKS.find((p) => p.id === packId);
+    if (!pack) return;
+    const existingKeys = new Set(
+      config.glossaries.map(
+        (item) => `${item.k.trim().toLowerCase()}|${(item.domain ?? "").trim().toLowerCase()}`,
+      ),
+    );
+    const additions = pack.entries.filter(
+      (entry) =>
+        !existingKeys.has(
+          `${entry.k.trim().toLowerCase()}|${(entry.domain ?? "").trim().toLowerCase()}`,
+        ),
+    );
+    if (!additions.length) {
+      setPackStatus(`「${pack.label}」词条已全部在术语表中`);
+      return;
+    }
+    save(onPatch, {
+      glossaries: [
+        ...config.glossaries,
+        ...additions.map((entry) =>
+          entry.domain
+            ? { k: entry.k, v: entry.v, domain: entry.domain }
+            : { k: entry.k, v: entry.v },
+        ),
+      ],
+    });
+    setPackStatus(`已导入 ${additions.length} 条「${pack.label}」词条`);
+  };
+
   return (
     <Card
       title="全局术语表"
-      subtitle="指定专有名词或人名固定译法，可按域名生效"
+      subtitle="指定专有名词或人名固定译法，可按域名生效；也可一键导入下方常用预设包后再按需修改"
     >
+      <div class="inline-actions" style={{ marginBottom: "14px" }}>
+        {STARTER_GLOSSARY_PACKS.map((pack) => (
+          <Button
+            key={pack.id}
+            title={pack.description}
+            onClick={() => applyStarterPack(pack.id)}
+          >
+            + 导入{pack.label}
+          </Button>
+        ))}
+        {packStatus && (
+          <span class="ui-status ui-status-success">{packStatus}</span>
+        )}
+      </div>
       <div class="glossary-header" aria-hidden="true">
         <span>{t("glossary.source")}</span>
         <span>{t("glossary.target")}</span>

@@ -5,7 +5,7 @@ export default defineManifest({
   name: "译 BYOK",
   description:
     "Open-source BYOK bilingual web, manga, PDF & video subtitle translator.",
-  version: "2.1.0",
+  version: "2.2.0",
   icons: {
     "16": "icons/icon-16.png",
     "32": "icons/icon-32.png",
