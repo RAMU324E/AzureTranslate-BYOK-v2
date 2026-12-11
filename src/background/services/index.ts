@@ -122,6 +122,7 @@ export function createService(
       temperature: config.temperature,
       maxTokens: config.maxTokens,
       ignoreResRegexs: config.ignoreResRegexs,
+      reasoningEffort: config.reasoningEffort,
     });
   }
 

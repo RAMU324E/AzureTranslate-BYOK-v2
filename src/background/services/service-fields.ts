@@ -137,10 +137,27 @@ export function getModels(
   customModels: readonly string[] = [],
 ): readonly string[] {
   const fixed: Record<string, readonly string[]> = {
-    "openai-compatible": ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "deepseek-flash"],
+    "openai-compatible": [
+      "gpt-4.1-mini",
+      "gpt-4o-mini",
+      "gpt-5-mini",
+      "deepseek-chat",
+    ],
     "openai-responses": ["gpt-5-mini", "gpt-5", "o4-mini", "o3", "gpt-4.1-mini"],
-    claude: ["claude-sonnet-4-20250514", "claude-3-5-sonnet-latest", "claude-3-5-haiku-latest"],
-    gemini: ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"],
+    claude: [
+      "claude-sonnet-4-6",
+      "claude-haiku-4-5",
+      "claude-opus-4-6",
+      "claude-sonnet-4-20250514",
+      "claude-3-5-sonnet-latest",
+    ],
+    gemini: [
+      "gemini-2.5-flash",
+      "gemini-2.5-flash-lite",
+      "gemini-2.5-pro",
+      "gemini-3-flash-preview",
+      "gemini-3.1-pro-preview",
+    ],
     "azure-openai": ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"],
   };
   return [
@@ -166,12 +183,8 @@ export function serviceFields(
       "azure-openai",
     ].includes(serviceId);
   const credList = credentials[serviceId] ?? (isAi ? ["apiKey", "baseUrl"] : []);
-  const filteredAi =
-    serviceId === "claude"
-      ? aiFields.filter((name) => name !== "reasoningEffort")
-      : aiFields;
   const names = isAi
-    ? Array.from(new Set([...credList, ...filteredAi]))
+    ? Array.from(new Set([...credList, ...aiFields]))
     : Array.from(
         new Set([
           ...credList,

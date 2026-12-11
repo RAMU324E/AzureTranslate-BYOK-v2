@@ -53,6 +53,8 @@
 
 `byok-translate` (BYOK Translate) is built from scratch with TypeScript + Preact + Vite 8 + Manifest V3. All settings and API keys stay strictly inside your local browser storage — no accounts, no paywall popups, and no remote telemetry:
 
+> **Live Benchmark & Protocol Coverage Note**: End-to-end live browser and manga translation benchmarks in this repository were tested and verified on **DeepSeek** (via the `OpenAI Compatible` protocol), while **OpenAI Responses / Claude / Gemini** strictly follow their latest official API specifications (including reasoning/thinking controls and cross-page prefix / ephemeral prompt caching) and are covered by automated protocol test suites.
+
 - **Local RT-DETR v4-s INT8 + Multimodal Manga & Image Visual Translation**:
   - Local ONNX Runtime Web (WASM) detects speech bubbles and borderless floating text, with 1:1.45 overlapping sliding-window slicing for ultra-long vertical webtoons.
   - Vision translation supports **OpenAI Compatible / OpenAI Responses / Claude / Gemini**, featuring cross-page character memory, manga glossaries, dominant-color quantization, contour-aware bubble erasure, and 4-edge bilinear blending for borderless text.

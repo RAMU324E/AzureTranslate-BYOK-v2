@@ -1,9 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+vi.mock("webextension-polyfill", () => ({ default: {} }));
+
 import { AzureOpenAIService } from "../../../src/background/services/azure-openai";
 import { ClaudeService } from "../../../src/background/services/claude";
 import { GeminiService } from "../../../src/background/services/gemini";
-import { OpenAICompatibleService } from "../../../src/background/services/openai-compatible";
+import { createService } from "../../../src/background/services";
+import {
+  OpenAICompatibleService,
+  isOpenAiReasoningModel,
+} from "../../../src/background/services/openai-compatible";
 import { createPresetService } from "../../../src/background/services/presets";
 
 const request = {
@@ -76,30 +82,95 @@ describe("phase-3 AI services", () => {
     }
   });
 
-  it("streams cumulative assistant text only when streaming is enabled", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValue(
+  it("exposes always-available interactive onPartial streaming across OpenAI, Claude, and Gemini even when batch stream is false", async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      if (url.includes("anthropic")) {
+        return Promise.resolve(
           sse(
-            { choices: [{ delta: { content: "partial " } }] },
-            { choices: [{ delta: { content: "answer" } }] },
+            {
+              type: "content_block_delta",
+              delta: { type: "thinking_delta", thinking: "hmm..." },
+            },
+            {
+              type: "content_block_delta",
+              delta: { type: "text_delta", text: "Claude " },
+            },
+            {
+              type: "content_block_delta",
+              delta: { type: "text_delta", text: "live" },
+            },
           ),
+        );
+      }
+      if (url.includes("generativelanguage")) {
+        return Promise.resolve(
+          sse(
+            {
+              candidates: [
+                {
+                  content: {
+                    parts: [{ text: "thought", thought: true }, { text: "Gemini " }],
+                  },
+                },
+              ],
+            },
+            {
+              candidates: [{ content: { parts: [{ text: "live" }] } }],
+            },
+          ),
+        );
+      }
+      return Promise.resolve(
+        sse(
+          { choices: [{ delta: { content: "partial " } }] },
+          { choices: [{ delta: { content: "answer" } }] },
         ),
-    );
-    const service = new OpenAICompatibleService({ stream: true });
-    const partials: string[] = [];
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
 
-    const output = await service.onPartial?.(
+    const openai = new OpenAICompatibleService({ stream: false });
+    const claude = new ClaudeService({ stream: false });
+    const gemini = new GeminiService({ stream: false });
+
+    expect(typeof openai.onPartial).toBe("function");
+    expect(typeof claude.onPartial).toBe("function");
+    expect(typeof gemini.onPartial).toBe("function");
+
+    const openaiPartials: string[] = [];
+    const claudePartials: string[] = [];
+    const geminiPartials: string[] = [];
+
+    const openaiOut = await openai.onPartial!(
       { kind: "chat", text: "Question", service: "openai-compatible" },
-      (text) => partials.push(text),
+      (text) => openaiPartials.push(text),
+      new AbortController().signal,
+    );
+    const claudeOut = await claude.onPartial!(
+      { kind: "chat", text: "Question", service: "claude" },
+      (text) => claudePartials.push(text),
+      new AbortController().signal,
+    );
+    const geminiOut = await gemini.onPartial!(
+      { kind: "chat", text: "Question", service: "gemini" },
+      (text) => geminiPartials.push(text),
       new AbortController().signal,
     );
 
-    expect(typeof new OpenAICompatibleService().onPartial).toBe("function");
-    expect(partials).toEqual(["partial ", "partial answer"]);
-    expect(output).toBe("partial answer");
+    expect(openaiPartials).toEqual(["partial ", "partial answer"]);
+    expect(openaiOut).toBe("partial answer");
+    expect(claudePartials).toEqual(["Claude ", "Claude live"]);
+    expect(claudeOut).toBe("Claude live");
+    expect(geminiPartials).toEqual(["Gemini ", "Gemini live"]);
+    expect(geminiOut).toBe("Gemini live");
+
+    const claudeBody = JSON.parse(
+      String((fetchMock.mock.calls[1] as [string, RequestInit])[1].body),
+    ) as Record<string, unknown>;
+    expect(claudeBody.stream).toBe(true);
+    expect((fetchMock.mock.calls[2] as [string, RequestInit])[0]).toContain(
+      ":streamGenerateContent?alt=sse",
+    );
   });
 
   it("calls Gemini generateContent with a system_instruction and YAML batch", async () => {
@@ -292,5 +363,210 @@ describe("phase-3 AI services", () => {
       "https://api.deepseek.com/v1/chat/completions",
     );
     expect(result?.texts).toEqual(["你好"]);
+  });
+
+  it("enables Anthropic ephemeral Prompt Caching, extended thinking budgets, and HTTP 400 fallback on Claude", async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+          string,
+          unknown
+        >;
+        calls.push(body);
+        if (calls.length === 2) {
+          return new Response(
+            JSON.stringify({ error: "cache_control or thinking not supported" }),
+            { status: 400 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            content: [
+              { type: "thinking", thinking: "analyzing terminology..." },
+              { type: "text", text: "- id: 1\n  text: 你好" },
+            ],
+            usage: {
+              input_tokens: 12,
+              cache_creation_input_tokens: 0,
+              cache_read_input_tokens: 400,
+              output_tokens: 8,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    // 1) Extended thinking enabled via createService
+    const thinkingClaude = createService("claude", {
+      kind: "claude",
+      apiKey: "sk-ant",
+      temperature: 0.3,
+      maxTokens: 4096,
+      reasoningEffort: "high",
+    });
+    const res1 = await thinkingClaude.translate(
+      request,
+      new AbortController().signal,
+    );
+    expect(res1.texts).toEqual(["你好"]);
+    expect(res1.usage).toEqual({ inputTokens: 412, outputTokens: 8 });
+    expect(calls[0]).toMatchObject({
+      model: "claude-sonnet-4-6",
+      max_tokens: 6144,
+      thinking: { type: "enabled", budget_tokens: 4096 },
+    });
+    expect(calls[0]?.temperature).toBeUndefined();
+    expect(Array.isArray(calls[0]?.system)).toBe(true);
+    expect((calls[0]?.system as Array<Record<string, unknown>>)[0]).toMatchObject({
+      type: "text",
+      cache_control: { type: "ephemeral" },
+    });
+
+    // 2) HTTP 400 fallback strips cache_control + thinking and restores plain string system + temperature
+    const res2 = await thinkingClaude.translate(
+      request,
+      new AbortController().signal,
+    );
+    expect(res2.texts).toEqual(["你好"]);
+    expect(calls).toHaveLength(3);
+    expect(typeof calls[2]?.system).toBe("string");
+    expect(calls[2]?.thinking).toBeUndefined();
+    expect(calls[2]?.max_tokens).toBe(4096);
+    expect(calls[2]?.temperature).toBe(0.3);
+  });
+
+  it("matches modern Gemini batch/rate defaults and maps thinkingLevel for Gemini 3/4 vs thinkingBudget for Gemini 2.5", async () => {
+    const defaultGemini = new GeminiService();
+    expect(defaultGemini.maxBatchSize).toBe(20);
+    expect(defaultGemini.maxBatchChars).toBe(12_000);
+    expect(defaultGemini.rateLimit).toEqual({ rps: 2, concurrency: 2 });
+
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        bodies.push(
+          JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        );
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              { content: { parts: [{ text: "- id: 1\n  text: 你好" }] } },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    await new GeminiService({
+      model: "gemini-3-flash-preview",
+      reasoningEffort: "none",
+    }).translate(request, new AbortController().signal);
+
+    await new GeminiService({
+      model: "gemini-3.1-pro-preview",
+      reasoningEffort: "high",
+    }).translate(request, new AbortController().signal);
+
+    await new GeminiService({
+      model: "gemini-2.5-pro",
+      reasoningEffort: "none",
+    }).translate(request, new AbortController().signal);
+
+    await new GeminiService({
+      model: "gemini-2.5-flash",
+      reasoningEffort: "none",
+    }).translate(request, new AbortController().signal);
+
+    expect(
+      (bodies[0]?.generationConfig as Record<string, unknown>).thinkingConfig,
+    ).toEqual({ thinkingLevel: "MINIMAL" });
+    expect(
+      (bodies[1]?.generationConfig as Record<string, unknown>).thinkingConfig,
+    ).toEqual({ thinkingLevel: "HIGH" });
+    expect(
+      (bodies[2]?.generationConfig as Record<string, unknown>).thinkingConfig,
+    ).toEqual({ thinkingBudget: 128 });
+    expect(
+      (bodies[3]?.generationConfig as Record<string, unknown>).thinkingConfig,
+    ).toEqual({ thinkingBudget: 0 });
+  });
+
+  it("uses max_completion_tokens and omits non-1 temperature for OpenAI gpt-5/o-series models while preserving fallback", async () => {
+    expect(isOpenAiReasoningModel("gpt-5-mini")).toBe(true);
+    expect(isOpenAiReasoningModel("gpt-5.4")).toBe(true);
+    expect(isOpenAiReasoningModel("o4-mini")).toBe(true);
+    expect(isOpenAiReasoningModel("openai/o3")).toBe(true);
+    expect(isOpenAiReasoningModel("gpt-4o-mini")).toBe(false);
+    expect(isOpenAiReasoningModel("gpt-4.1-mini")).toBe(false);
+    expect(isOpenAiReasoningModel("deepseek-chat")).toBe(false);
+
+    const calls: Array<Record<string, unknown>> = [];
+    let failNextWith400 = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+          string,
+          unknown
+        >;
+        calls.push(body);
+        if (failNextWith400) {
+          failNextWith400 = false;
+          return new Response(JSON.stringify({ error: "bad param" }), {
+            status: 400,
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: "- id: 1\n  text: 你好" } }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    // 1) gpt-5-mini succeeds on first request with max_completion_tokens and no invalid temperature
+    await new OpenAICompatibleService({
+      model: "gpt-5-mini",
+      maxTokens: 2048,
+      temperature: 0.2,
+      reasoningEffort: "medium",
+    }).translate(request, new AbortController().signal);
+
+    expect(calls[0]).toMatchObject({
+      model: "gpt-5-mini",
+      max_completion_tokens: 2048,
+      reasoning_effort: "medium",
+    });
+    expect(calls[0]).not.toHaveProperty("max_tokens");
+    expect(calls[0]).not.toHaveProperty("temperature");
+
+    // 2) gpt-4o-mini with reasoningEffort falls back on HTTP 400 by stripping reasoning_effort while keeping max_tokens
+    failNextWith400 = true;
+    await new OpenAICompatibleService({
+      baseUrl: "https://relay.example.com/v1",
+      model: "gpt-4o-mini",
+      maxTokens: 1024,
+      temperature: 0.4,
+      reasoningEffort: "medium",
+    }).translate(request, new AbortController().signal);
+
+    expect(calls[1]).toMatchObject({
+      model: "gpt-4o-mini",
+      max_tokens: 1024,
+      temperature: 0.4,
+      reasoning_effort: "medium",
+    });
+    expect(calls[2]).toMatchObject({
+      model: "gpt-4o-mini",
+      max_tokens: 1024,
+    });
+    expect(calls[2]).not.toHaveProperty("reasoning_effort");
+    expect(calls[2]).not.toHaveProperty("temperature");
   });
 });

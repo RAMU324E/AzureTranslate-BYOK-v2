@@ -1,4 +1,8 @@
-import type { RateLimit, TranslateRequest } from "../../shared/types";
+import type {
+  RateLimit,
+  ReasoningEffort,
+  TranslateRequest,
+} from "../../shared/types";
 import type { AssistantRequest } from "../../shared/k-assistant";
 import {
   BaseService,
@@ -39,6 +43,7 @@ export interface ClaudeServiceOptions {
   ignoreResRegexs?: string[];
   timeoutMs?: number;
   stream?: boolean;
+  reasoningEffort?: ReasoningEffort;
   maxBatchSize?: number;
   maxBatchChars?: number;
   rateLimit?: Partial<RateLimit>;
@@ -46,7 +51,29 @@ export interface ClaudeServiceOptions {
 
 interface ClaudeResponse {
   content?: Array<{ type?: string; text?: unknown }>;
-  usage?: { input_tokens?: number; output_tokens?: number };
+  usage?: {
+    input_tokens?: number;
+    output_tokens?: number;
+    cache_creation_input_tokens?: number;
+    cache_read_input_tokens?: number;
+  };
+}
+
+export function resolveClaudeThinkingBudget(
+  effort?: ReasoningEffort,
+): number | undefined {
+  if (!effort || effort === "default" || effort === "none") return undefined;
+  switch (effort) {
+    case "minimal":
+    case "low":
+      return 1_024;
+    case "medium":
+      return 2_048;
+    case "high":
+      return 4_096;
+    case "max":
+      return 8_192;
+  }
 }
 
 /** Anthropic Claude Messages API adapter. */
@@ -63,6 +90,7 @@ export class ClaudeService extends BaseService {
   private readonly refusalPatterns: RegExp[];
   private readonly timeoutMs: number;
   private readonly stream: boolean;
+  private readonly reasoningEffort?: ReasoningEffort;
   readonly onPartial?: (
     request: AssistantRequest,
     emitCumulativeText: (text: string) => void,
@@ -84,7 +112,7 @@ export class ClaudeService extends BaseService {
     this.apiKey = options.apiKey;
     this.baseUrl = options.baseUrl ?? "https://api.anthropic.com/v1";
     this.apiPath = options.apiPath ?? "/messages";
-    this.model = options.model ?? "claude-3-5-sonnet-latest";
+    this.model = options.model ?? "claude-sonnet-4-6";
     this.promptSystem = options.promptSystem ?? options.prompt;
     this.promptUser = options.promptUser;
     this.temperature = options.temperature;
@@ -93,10 +121,121 @@ export class ClaudeService extends BaseService {
     this.refusalPatterns = buildRefusalPatterns(options.ignoreResRegexs);
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.stream = options.stream ?? false;
-    if (this.stream) {
-      this.onPartial = (request, emitCumulativeText, signal) =>
-        this.runAssistant(request, signal, { onPartial: emitCumulativeText });
+    this.reasoningEffort = options.reasoningEffort;
+    this.onPartial = (request, emitCumulativeText, signal) =>
+      this.runAssistant(request, signal, { onPartial: emitCumulativeText });
+  }
+
+  private endpointUrl(): string {
+    const base = this.baseUrl.replace(/\/+$/, "");
+    const path = this.apiPath.replace(/^\/+/, "");
+    return path && base.endsWith(`/${path}`) ? base : `${base}/${path}`;
+  }
+
+  private buildHeaders(): Record<string, string> {
+    return {
+      "Content-Type": "application/json",
+      "anthropic-version": "2023-06-01",
+      "anthropic-dangerous-direct-browser-access": "true",
+      ...(this.apiKey ? { "x-api-key": this.apiKey } : {}),
+      ...this.headers,
+    };
+  }
+
+  private buildMessagesBody(params: {
+    systemText: string;
+    messages: Array<{ role: "user" | "assistant"; content: string }>;
+    useStream: boolean;
+    useCacheControl: boolean;
+    includeThinking: boolean;
+  }): Record<string, unknown> {
+    const budget = params.includeThinking
+      ? resolveClaudeThinkingBudget(this.reasoningEffort)
+      : undefined;
+    const maxTokens =
+      budget !== undefined
+        ? Math.max(this.maxTokens, budget + 2_048)
+        : this.maxTokens;
+    const system =
+      params.useCacheControl && params.systemText.length > 0
+        ? [
+            {
+              type: "text",
+              text: params.systemText,
+              cache_control: { type: "ephemeral" },
+            },
+          ]
+        : params.systemText;
+
+    return {
+      model: this.model,
+      max_tokens: maxTokens,
+      system,
+      messages: params.messages,
+      ...(params.useStream ? { stream: true } : {}),
+      ...(budget !== undefined
+        ? { thinking: { type: "enabled", budget_tokens: budget } }
+        : {}),
+      ...(this.temperature !== undefined && budget === undefined
+        ? { temperature: this.temperature }
+        : {}),
+    };
+  }
+
+  private async postMessagesWithFallback(
+    params: {
+      systemText: string;
+      messages: Array<{ role: "user" | "assistant"; content: string }>;
+      useStream: boolean;
+    },
+    signal: AbortSignal,
+  ): Promise<Response> {
+    const url = this.endpointUrl();
+    const headers = this.buildHeaders();
+    const hasCacheOrThinking =
+      params.systemText.length > 0 ||
+      resolveClaudeThinkingBudget(this.reasoningEffort) !== undefined;
+
+    let response = await fetchWithTimeout(
+      url,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(
+          this.buildMessagesBody({
+            ...params,
+            useCacheControl: true,
+            includeThinking: true,
+          }),
+        ),
+      },
+      signal,
+      this.timeoutMs,
+      this.id,
+    );
+
+    if (!response.ok && response.status === 400 && hasCacheOrThinking) {
+      response = await fetchWithTimeout(
+        url,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(
+            this.buildMessagesBody({
+              ...params,
+              useCacheControl: false,
+              includeThinking: false,
+            }),
+          ),
+        },
+        signal,
+        this.timeoutMs,
+        this.id,
+      );
     }
+
+    if (!response.ok) throw await responseError(response, this.id);
+    return response;
   }
 
   async completePrompt(
@@ -111,38 +250,17 @@ export class ClaudeService extends BaseService {
     signal: AbortSignal,
     options?: TranslationStreamOptions,
   ): Promise<string> {
-    const base = this.baseUrl.replace(/\/+$/, "");
-    const path = this.apiPath.replace(/^\/+/, "");
-    const url = path && base.endsWith(`/${path}`) ? base : `${base}/${path}`;
-    const response = await fetchWithTimeout(
-      url,
+    const useStream = Boolean(options?.onPartial || this.stream);
+    const response = await this.postMessagesWithFallback(
       {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "anthropic-version": "2023-06-01",
-          "anthropic-dangerous-direct-browser-access": "true",
-          ...(this.apiKey ? { "x-api-key": this.apiKey } : {}),
-          ...this.headers,
-        },
-        body: JSON.stringify({
-          model: this.model,
-          max_tokens: this.maxTokens,
-          system: assistantInstruction(request),
-          messages: assistantConversation(request),
-          ...(this.stream ? { stream: true } : {}),
-          ...(this.temperature !== undefined
-            ? { temperature: this.temperature }
-            : {}),
-        }),
+        systemText: assistantInstruction(request),
+        messages: assistantConversation(request),
+        useStream,
       },
       signal,
-      this.timeoutMs,
-      this.id,
     );
-    if (!response.ok) throw await responseError(response, this.id);
 
-    const content = this.stream
+    const content = useStream
       ? await readSse(
           response,
           this.id,
@@ -197,51 +315,26 @@ export class ClaudeService extends BaseService {
   ): Promise<ServiceTranslateResult> {
     if (!request.texts.length) return { texts: [] };
 
-    const base = this.baseUrl.replace(/\/+$/, "");
-    const path = this.apiPath.replace(/^\/+/, "");
-    const url = path && base.endsWith(`/${path}`) ? base : `${base}/${path}`;
     const batch = buildYamlBatch(request.texts);
     const templates = DEFAULT_PROMPTS[requestPromptVariant(request)];
-    const response = await fetchWithTimeout(
-      url,
+    const systemText = renderPromptTemplate(
+      this.promptSystem ?? templates.system,
+      request,
+      batch,
+    );
+    const userText = renderPromptTemplate(
+      this.promptUser ?? templates.user,
+      request,
+      batch,
+    );
+    const response = await this.postMessagesWithFallback(
       {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "anthropic-version": "2023-06-01",
-          "anthropic-dangerous-direct-browser-access": "true",
-          ...(this.apiKey ? { "x-api-key": this.apiKey } : {}),
-          ...this.headers,
-        },
-        body: JSON.stringify({
-          model: this.model,
-          max_tokens: this.maxTokens,
-          system: renderPromptTemplate(
-            this.promptSystem ?? templates.system,
-            request,
-            batch,
-          ),
-          messages: [
-            {
-              role: "user",
-              content: renderPromptTemplate(
-                this.promptUser ?? templates.user,
-                request,
-                batch,
-              ),
-            },
-          ],
-          ...(this.stream ? { stream: true } : {}),
-          ...(this.temperature !== undefined
-            ? { temperature: this.temperature }
-            : {}),
-        }),
+        systemText,
+        messages: [{ role: "user", content: userText }],
+        useStream: this.stream,
       },
       signal,
-      this.timeoutMs,
-      this.id,
     );
-    if (!response.ok) throw await responseError(response, this.id);
 
     let data: ClaudeResponse = {};
     let content: string | undefined;
@@ -322,13 +415,22 @@ export class ClaudeService extends BaseService {
       }
     }
 
+    const hasInputTokens =
+      data.usage?.input_tokens !== undefined ||
+      data.usage?.cache_creation_input_tokens !== undefined ||
+      data.usage?.cache_read_input_tokens !== undefined;
+
     return {
       texts,
       ...(errors.some(Boolean) ? { errors } : {}),
       ...(data.usage
         ? {
             usage: {
-              inputTokens: data.usage.input_tokens,
+              inputTokens: hasInputTokens
+                ? (data.usage.input_tokens ?? 0) +
+                  (data.usage.cache_creation_input_tokens ?? 0) +
+                  (data.usage.cache_read_input_tokens ?? 0)
+                : undefined,
               outputTokens: data.usage.output_tokens,
             },
           }

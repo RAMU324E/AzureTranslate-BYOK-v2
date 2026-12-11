@@ -70,20 +70,68 @@ function responseText(data: GeminiResponse): string | undefined {
   return content || undefined;
 }
 
-function resolveThinkingBudget(effort?: ReasoningEffort): number | undefined {
+export interface GeminiThinkingResolution {
+  thinkingConfig:
+    | { thinkingLevel: "MINIMAL" | "LOW" | "MEDIUM" | "HIGH" }
+    | { thinkingBudget: number };
+  reserveTokens: number;
+}
+
+export function resolveGeminiThinking(
+  model: string,
+  effort?: ReasoningEffort,
+): GeminiThinkingResolution | undefined {
   if (!effort || effort === "default") return undefined;
+  if (/gemini-[34]/i.test(model)) {
+    switch (effort) {
+      case "none":
+      case "minimal":
+        return {
+          thinkingConfig: { thinkingLevel: "MINIMAL" },
+          reserveTokens: 0,
+        };
+      case "low":
+        return {
+          thinkingConfig: { thinkingLevel: "LOW" },
+          reserveTokens: 1_024,
+        };
+      case "medium":
+        return {
+          thinkingConfig: { thinkingLevel: "MEDIUM" },
+          reserveTokens: 4_096,
+        };
+      case "high":
+      case "max":
+        return {
+          thinkingConfig: { thinkingLevel: "HIGH" },
+          reserveTokens: 8_192,
+        };
+    }
+  }
+
+  let budget: number;
   switch (effort) {
     case "none":
-      return 0;
+      budget = /gemini-2\.5-pro/i.test(model) ? 128 : 0;
+      break;
     case "minimal":
-      return 256;
+      budget = 256;
+      break;
     case "low":
-      return 1024;
+      budget = 1_024;
+      break;
     case "medium":
-      return 4096;
-    default:
-      return 8192;
+      budget = 4_096;
+      break;
+    case "high":
+    case "max":
+      budget = 8_192;
+      break;
   }
+  return {
+    thinkingConfig: { thinkingBudget: budget },
+    reserveTokens: budget,
+  };
 }
 
 /** Gemini generateContent adapter with optional SSE streaming. */
@@ -109,11 +157,11 @@ export class GeminiService extends BaseService {
     super({
       id: options.id ?? "gemini",
       name: options.name ?? "Gemini",
-      maxBatchSize: options.maxBatchSize ?? 4,
-      maxBatchChars: options.maxBatchChars ?? 3_000,
+      maxBatchSize: options.maxBatchSize ?? 20,
+      maxBatchChars: options.maxBatchChars ?? 12_000,
       rateLimit: {
-        rps: options.rateLimit?.rps ?? 0.2,
-        concurrency: options.rateLimit?.concurrency ?? 1,
+        rps: options.rateLimit?.rps ?? 2,
+        concurrency: options.rateLimit?.concurrency ?? 2,
       },
       placeholder: { open: "{", close: "}" },
     });
@@ -129,10 +177,8 @@ export class GeminiService extends BaseService {
     this.refusalPatterns = buildRefusalPatterns(options.ignoreResRegexs);
     this.timeoutMs = options.timeoutMs ?? 101_000;
     this.reasoningEffort = options.reasoningEffort;
-    if (this.stream) {
-      this.onPartial = (request, emitCumulativeText, signal) =>
-        this.runAssistant(request, signal, { onPartial: emitCumulativeText });
-    }
+    this.onPartial = (request, emitCumulativeText, signal) =>
+      this.runAssistant(request, signal, { onPartial: emitCumulativeText });
   }
 
   override supportsPair(from: LangCode, to: LangCode): boolean {
@@ -158,19 +204,22 @@ export class GeminiService extends BaseService {
     signal: AbortSignal,
     options?: TranslationStreamOptions,
   ): Promise<string> {
-    const method = this.stream ? "streamGenerateContent" : "generateContent";
+    const useStream = Boolean(options?.onPartial || this.stream);
+    const method = useStream ? "streamGenerateContent" : "generateContent";
     const params = new URLSearchParams();
-    if (this.stream) params.set("alt", "sse");
+    if (useStream) params.set("alt", "sse");
     if (this.apiKey) params.set("key", this.apiKey);
     const query = params.size ? `?${params}` : "";
     const url = this.endpointUrl(method, query);
+    const resolvedThinking = resolveGeminiThinking(
+      this.model,
+      this.reasoningEffort,
+    );
     const buildBody = (includeThinking: boolean): string => {
-      const budget = includeThinking
-        ? resolveThinkingBudget(this.reasoningEffort)
-        : undefined;
+      const thinking = includeThinking ? resolvedThinking : undefined;
       const maxOutputTokens =
-        budget && budget > 0
-          ? Math.max(this.maxTokens, budget + 2_048)
+        thinking && thinking.reserveTokens > 0
+          ? Math.max(this.maxTokens, thinking.reserveTokens + 2_048)
           : this.maxTokens;
       return JSON.stringify({
         system_instruction: {
@@ -183,8 +232,8 @@ export class GeminiService extends BaseService {
         generationConfig: {
           temperature: this.temperature ?? 0,
           maxOutputTokens,
-          ...(budget !== undefined
-            ? { thinkingConfig: { thinkingBudget: budget } }
+          ...(thinking !== undefined
+            ? { thinkingConfig: thinking.thinkingConfig }
             : {}),
         },
       });
@@ -201,10 +250,7 @@ export class GeminiService extends BaseService {
       this.timeoutMs,
       this.id,
     );
-    if (
-      response.status === 400 &&
-      resolveThinkingBudget(this.reasoningEffort) !== undefined
-    ) {
+    if (response.status === 400 && resolvedThinking !== undefined) {
       response = await fetchWithTimeout(
         url,
         {
@@ -219,7 +265,7 @@ export class GeminiService extends BaseService {
     }
     if (!response.ok) throw await responseError(response, this.id);
 
-    const content = this.stream
+    const content = useStream
       ? await readSse(
           response,
           this.id,
@@ -270,13 +316,15 @@ export class GeminiService extends BaseService {
     if (this.apiKey) params.set("key", this.apiKey);
     const query = params.size ? `?${params}` : "";
     const url = this.endpointUrl(method, query);
+    const resolvedThinking = resolveGeminiThinking(
+      this.model,
+      this.reasoningEffort,
+    );
     const buildTranslateBody = (includeThinking: boolean): string => {
-      const budget = includeThinking
-        ? resolveThinkingBudget(this.reasoningEffort)
-        : undefined;
+      const thinking = includeThinking ? resolvedThinking : undefined;
       const maxOutputTokens =
-        budget && budget > 0
-          ? Math.max(this.maxTokens, budget + 2_048)
+        thinking && thinking.reserveTokens > 0
+          ? Math.max(this.maxTokens, thinking.reserveTokens + 2_048)
           : this.maxTokens;
       return JSON.stringify({
         system_instruction: {
@@ -307,8 +355,8 @@ export class GeminiService extends BaseService {
         generationConfig: {
           temperature: this.temperature ?? 0,
           maxOutputTokens,
-          ...(budget !== undefined
-            ? { thinkingConfig: { thinkingBudget: budget } }
+          ...(thinking !== undefined
+            ? { thinkingConfig: thinking.thinkingConfig }
             : {}),
         },
       });
@@ -325,10 +373,7 @@ export class GeminiService extends BaseService {
       this.timeoutMs,
       this.id,
     );
-    if (
-      response.status === 400 &&
-      resolveThinkingBudget(this.reasoningEffort) !== undefined
-    ) {
+    if (response.status === 400 && resolvedThinking !== undefined) {
       response = await fetchWithTimeout(
         url,
         {

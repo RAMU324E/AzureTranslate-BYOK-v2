@@ -14,6 +14,7 @@ import { DEFAULT_CONFIG } from "../../src/shared/config";
 import { detectLang, normalizeLang } from "../../src/shared/lang";
 import { matchMangaHost } from "../../src/shared/manga-sites";
 import "../../src/manga/manga-renderer.js";
+import "../../src/manga/manga-vision.js";
 
 describe("v2 BYOK manga sites, debug sanitization, and detector NMS", () => {
   it("matches built-in manga domains, custom wildcards, and exclusions", () => {
@@ -285,5 +286,338 @@ describe("v2 base bug fixes (lang, reddit rules, same_text cache guard)", () => 
         true,
       ),
     ).toBe(false);
+  });
+});
+
+interface MangaVisionGlobal {
+  parseMangaGlossary(raw: string): Array<{ src: string; dst: string }>;
+  formatGlossaryHint(entries: Array<{ src: string; dst: string }>): string;
+  pushPageMemory(
+    pairs: Array<{ text: string; zh: string }>,
+    meta?: { pageUrl?: string; pageOrder?: number } | null,
+  ): void;
+  buildMangaVisionMessages(
+    count: number,
+    targetLang: string,
+    glossaryHint?: string,
+    allowExtra?: boolean,
+    meta?: { pageUrl?: string; pageOrder?: number } | null,
+  ): { systemPrompt: string; userPrompt: string };
+  buildFullPageExtraMessages(
+    targetLang: string,
+    glossaryHint?: string,
+  ): { systemPrompt: string; userPrompt: string };
+  recognizeWithVisionLLM(
+    ctx: { canvas: { width: number; height: number } },
+    boxes: Array<{ bounding: [number, number, number, number]; label?: number }>,
+    iouFn?: ((a: number[], b: number[]) => number) | null,
+    meta?: Record<string, unknown> | null,
+  ): Promise<{
+    hasKey: boolean;
+    items: Array<{ text: string; zh: string; orientation?: string } | null>;
+    extras: Array<{
+      text: string;
+      zh: string;
+      orientation?: string;
+      bounding: number[];
+    }>;
+  } | null>;
+}
+
+describe("v2 manga-vision cross-page prefix caching and Big-3 wire compatibility", () => {
+  const getVision = () =>
+    (globalThis as unknown as { BYOKMangaVision: MangaVisionGlobal })
+      .BYOKMangaVision;
+
+  it("keeps systemPrompt 100% byte-identical across pages with different bubble counts, allowExtra flags, and chapter memories", () => {
+    const vision = getVision();
+    const chapterUrl = "https://manga.example.com/series/ch-42";
+    const glossaryHint = vision.formatGlossaryHint(
+      vision.parseMangaGlossary("アスカ => 明日香\nシンジ => 真嗣"),
+    );
+
+    const page1 = vision.buildMangaVisionMessages(
+      4,
+      "zh-CN",
+      glossaryHint,
+      true,
+      { pageUrl: chapterUrl, pageOrder: 0 },
+    );
+
+    vision.pushPageMemory(
+      [
+        { text: "アスカ、行くよ！", zh: "明日香，出发了！" },
+        { text: "あんたバカァ？", zh: "你是笨蛋吗？" },
+      ],
+      { pageUrl: chapterUrl, pageOrder: 0 },
+    );
+
+    const page2 = vision.buildMangaVisionMessages(
+      9,
+      "zh-CN",
+      glossaryHint,
+      false,
+      { pageUrl: chapterUrl, pageOrder: 1 },
+    );
+
+    // Chapter-static systemPrompt must be 100% byte-identical for cross-page prefix cache hits
+    expect(page1.systemPrompt).toBe(page2.systemPrompt);
+    expect(page1.systemPrompt).toContain("アスカ => 明日香");
+    expect(page1.systemPrompt).not.toContain("#1 ~ #4");
+    expect(page1.systemPrompt).not.toContain("#1 ~ #9");
+    expect(page1.systemPrompt).not.toContain("明日香，出发了！");
+
+    // Dynamic per-page count and previous-page memory stay exclusively in userPrompt
+    expect(page1.userPrompt).toContain("4 个编号框（#1 ~ #4）");
+    expect(page1.userPrompt).not.toContain("明日香，出发了！");
+    expect(page2.userPrompt).toContain("9 个编号框（#1 ~ #9）");
+    expect(page2.userPrompt).toContain("明日香，出发了！");
+    expect(page2.userPrompt).toContain("本次不要输出 @EXTRA");
+
+    const fullPage = vision.buildFullPageExtraMessages("zh-CN", glossaryHint);
+    expect(fullPage.systemPrompt).toContain("アスカ => 明日香");
+    expect(fullPage.userPrompt).toContain("@EXTRA");
+  });
+
+  it("wires static systemPrompt and latest thinking/fallback rules across OpenAI, Claude, Gemini, and OpenAI Responses", async () => {
+    const vision = getVision();
+
+    const fake2d = {
+      imageSmoothingEnabled: true,
+      imageSmoothingQuality: "high",
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      font: "",
+      textAlign: "center",
+      textBaseline: "middle",
+      drawImage: () => undefined,
+      fillRect: () => undefined,
+      strokeRect: () => undefined,
+      fillText: () => undefined,
+      save: () => undefined,
+      restore: () => undefined,
+      setLineDash: () => undefined,
+      getImageData: (_x: number, _y: number, w: number, h: number) => ({
+        data: new Uint8ClampedArray(w * h * 4),
+      }),
+    };
+
+    const getCtxSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation(() => fake2d as unknown as RenderingContext);
+    const toDataUrlSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "toDataURL")
+      .mockReturnValue("data:image/jpeg;base64,QUJDRA==");
+
+    const srcCanvas = document.createElement("canvas");
+    srcCanvas.width = 800;
+    srcCanvas.height = 1200;
+    const srcCtx = { canvas: srcCanvas };
+    const boxes4 = [
+      { bounding: [600, 80, 120, 180] as [number, number, number, number] },
+      { bounding: [380, 100, 120, 180] as [number, number, number, number] },
+      { bounding: [580, 420, 130, 190] as [number, number, number, number] },
+      { bounding: [220, 460, 130, 190] as [number, number, number, number] },
+    ];
+    const boxes2 = boxes4.slice(0, 2);
+
+    const origFetch = globalThis.fetch;
+    try {
+      // 1. OpenAI-compatible reasoning model (gpt-5.4) + cross-page byte-identical system message
+      const openAiBodies: Array<Record<string, unknown>> = [];
+      globalThis.fetch = vi.fn(async (_url, init) => {
+        openAiBodies.push(JSON.parse(String(init?.body || "{}")));
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content:
+                    "#1 [V]: テスト1 ||| 测试1\n#2 [H]: テスト2 ||| 测试2\n#3 [V]: テスト3 ||| 测试3\n#4 [H]: テスト4 ||| 测试4",
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch;
+
+      await vision.recognizeWithVisionLLM(srcCtx, boxes4, null, {
+        pageUrl: "https://manga.example.com/ch-99",
+        pageOrder: 0,
+        visionCfg: {
+          key: "sk-test",
+          apiUrl: "https://api.openai.com/v1/chat/completions",
+          providerKind: "openai-compatible",
+          model: "gpt-5.4",
+          targetLang: "zh-CN",
+          reasoningEffort: "medium",
+          mangaGlossary: "レイ => 丽",
+        },
+      });
+      await vision.recognizeWithVisionLLM(srcCtx, boxes2, null, {
+        pageUrl: "https://manga.example.com/ch-99",
+        pageOrder: 1,
+        visionCfg: {
+          key: "sk-test",
+          apiUrl: "https://api.openai.com/v1/chat/completions",
+          providerKind: "openai-compatible",
+          model: "gpt-5.4",
+          targetLang: "zh-CN",
+          reasoningEffort: "medium",
+          mangaGlossary: "レイ => 丽",
+        },
+      });
+
+      expect(openAiBodies).toHaveLength(2);
+      const msgsP1 = openAiBodies[0].messages as Array<{
+        role: string;
+        content: unknown;
+      }>;
+      const msgsP2 = openAiBodies[1].messages as Array<{
+        role: string;
+        content: unknown;
+      }>;
+      expect(msgsP1[0].role).toBe("system");
+      expect(msgsP1[0].content).toBe(msgsP2[0].content);
+      expect(openAiBodies[0].max_completion_tokens).toBe(65536);
+      expect(openAiBodies[0].max_tokens).toBeUndefined();
+      expect(openAiBodies[0].temperature).toBeUndefined();
+      expect(openAiBodies[0].reasoning_effort).toBe("medium");
+
+      // 2. Claude ephemeral cache_control + extended thinking on high + HTTP 400 plain-system fallback
+      const claudeBodies: Array<Record<string, unknown>> = [];
+      let claudeCall = 0;
+      globalThis.fetch = vi.fn(async (_url, init) => {
+        claudeCall++;
+        claudeBodies.push(JSON.parse(String(init?.body || "{}")));
+        if (claudeCall === 1) {
+          return new Response("strict proxy rejected cache_control/thinking", {
+            status: 400,
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            content: [{ type: "text", text: "#1 [V]: 原文 ||| 译文" }],
+          }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch;
+
+      await vision.recognizeWithVisionLLM(srcCtx, boxes2.slice(0, 1), null, {
+        visionCfg: {
+          key: "sk-ant-test",
+          apiUrl: "https://api.anthropic.com/v1/messages",
+          providerKind: "claude",
+          model: "claude-sonnet-4-6",
+          targetLang: "zh-CN",
+          reasoningEffort: "high",
+        },
+      });
+
+      expect(claudeBodies).toHaveLength(2);
+      expect(claudeBodies[0].system).toEqual([
+        {
+          type: "text",
+          text: expect.any(String),
+          cache_control: { type: "ephemeral" },
+        },
+      ]);
+      expect(claudeBodies[0].thinking).toEqual({
+        type: "enabled",
+        budget_tokens: 2048,
+      });
+      expect(claudeBodies[0].temperature).toBeUndefined();
+      // Fallback on 400 uses plain string system and strips thinking
+      expect(typeof claudeBodies[1].system).toBe("string");
+      expect(claudeBodies[1].thinking).toBeUndefined();
+
+      // 3. Gemini system_instruction + Gemini 3 thinkingLevel + Gemini 2.5 Pro budget=0 -> 128 clamp
+      const geminiBodies: Array<Record<string, unknown>> = [];
+      globalThis.fetch = vi.fn(async (_url, init) => {
+        geminiBodies.push(JSON.parse(String(init?.body || "{}")));
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              { content: { parts: [{ text: "#1 [H]: Hello ||| 你好" }] } },
+            ],
+          }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch;
+
+      await vision.recognizeWithVisionLLM(srcCtx, boxes2.slice(0, 1), null, {
+        visionCfg: {
+          key: "g-key",
+          apiUrl:
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3-flash:generateContent",
+          providerKind: "gemini",
+          model: "gemini-3-flash",
+          targetLang: "zh-CN",
+          reasoningEffort: "low",
+        },
+      });
+      await vision.recognizeWithVisionLLM(srcCtx, boxes2.slice(0, 1), null, {
+        visionCfg: {
+          key: "g-key",
+          apiUrl:
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent",
+          providerKind: "gemini",
+          model: "gemini-2.5-pro",
+          targetLang: "zh-CN",
+          reasoningEffort: "none",
+        },
+      });
+
+      expect(
+        (geminiBodies[0].system_instruction as { parts: Array<{ text: string }> })
+          .parts[0].text,
+      ).toContain("视觉本地化专家");
+      expect(
+        (geminiBodies[0].generationConfig as { thinkingConfig: unknown })
+          .thinkingConfig,
+      ).toEqual({ thinkingLevel: "LOW" });
+      expect(
+        (geminiBodies[1].generationConfig as { thinkingConfig: unknown })
+          .thinkingConfig,
+      ).toEqual({ thinkingBudget: 128 });
+
+      // 4. OpenAI Responses instructions + user input_text/input_image
+      const respBodies: Array<Record<string, unknown>> = [];
+      globalThis.fetch = vi.fn(async (_url, init) => {
+        respBodies.push(JSON.parse(String(init?.body || "{}")));
+        return new Response(
+          JSON.stringify({ output_text: "#1 [H]: Hi ||| 嗨" }),
+          { status: 200 },
+        );
+      }) as unknown as typeof fetch;
+
+      await vision.recognizeWithVisionLLM(srcCtx, boxes2.slice(0, 1), null, {
+        visionCfg: {
+          key: "sk-resp",
+          apiUrl: "https://api.openai.com/v1/responses",
+          providerKind: "openai-responses",
+          model: "gpt-5.4",
+          targetLang: "zh-CN",
+          reasoningEffort: "low",
+        },
+      });
+
+      expect(typeof respBodies[0].instructions).toBe("string");
+      expect(respBodies[0].reasoning).toEqual({ effort: "low" });
+      const respInput = respBodies[0].input as Array<{
+        role: string;
+        content: Array<{ type: string; text?: string }>;
+      }>;
+      expect(respInput[0].role).toBe("user");
+      expect(respInput[0].content[0].type).toBe("input_text");
+      expect(respInput[0].content[0].text).toContain("1 个编号框（#1 ~ #1）");
+      expect(respInput[0].content[1].type).toBe("input_image");
+    } finally {
+      globalThis.fetch = origFetch;
+      getCtxSpy.mockRestore();
+      toDataUrlSpy.mockRestore();
+    }
   });
 });

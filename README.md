@@ -53,6 +53,8 @@
 
 `byok-translate`（译 BYOK）以纯 TypeScript + Preact + Vite 8 + MV3 净室架构构建，所有配置与 API 密钥仅保存在本地浏览器，无账号体系、无会员弹窗、无远程遥测：
 
+> **实测与协议适配说明**：本仓库的浏览器端到端实测与漫画精翻基准均基于 **DeepSeek**（通过 `OpenAI 兼容` 协议）完成真实环境验证；**OpenAI Responses / Claude / Gemini** 均严格遵循各厂商最新官方 API 规范实现（含推理/思考强度控制与跨页前缀 / Ephemeral 提示词缓存），并由自动化协议测试套件覆盖验证。
+
 - **本地 RT-DETR v4-s INT8 + 多模态漫画 / 图片视觉精翻**：
   - 本地 ONNX Runtime Web (WASM) 自动检出气泡与无框自由嵌字，支持超长韩国条漫 1:1.45 重叠滑窗防截断；
   - 视觉识图原生支持 **OpenAI 兼容 / OpenAI Responses / Claude / Gemini**，内置跨页角色记忆、漫画术语表、量化主色分析、轮廓感知纯色气泡擦除与无框浮空字四边双线性边缘融合擦除（告别生硬灰贴片与原字重影）；

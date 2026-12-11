@@ -393,33 +393,32 @@
   }
 
   /**
-   * 构造有候选气泡框时的多模态提示词（双图模式：图1纯原图标号 + 图2高清放大特写网格）
+   * 构造有候选气泡框时的多模态消息（静态章节级 systemPrompt + 动态单页 userPrompt，激活跨页前缀缓存）
    */
-  function buildMangaVisionPrompt(count, targetLang, glossaryHint = "", allowExtra = true, meta = null) {
+  function buildMangaVisionMessages(count, targetLang, glossaryHint = "", allowExtra = true, meta = null) {
     const memoryHint = formatRecentMemoryHint(meta);
-    const extraRule = allowExtra
-      ? `\n4. 若图1完整画面中还存在【未被任何红框标出的重要大字标题、徽章或无框台词】（不含纯装饰背景拟声词），才以 @EXTRA [x,y,w,h] [H或V]: 原文 ||| 译文 补充输出；x,y,w,h 须严格对应图1完整原图的千分比整数坐标(0~1000)，严禁重复输出红框内已有内容。`
-      : `\n4. 本次仅处理当前编号 #1 ~ #${count}，不要输出 @EXTRA。`;
-    const extraFmt = allowExtra
-      ? `\n@EXTRA [x,y,w,h] [H]: 原文 ||| 译文（仅图1确有漏框重要文字时输出）`
-      : "";
-    return `你是专业漫画、插画与网页图片视觉本地化专家。下面提供两张图：
-- 图1：标有红框编号 #1 ~ #${count} 的完整原图（用于把握人物关系、情绪分镜、上下文语境与坐标位置）；
-- 图2：严格对应 #1 ~ #${count} 的放大特写网格（优先依据图2清晰笔划辨字，切勿脑补或把不同编号台词串行）。
+    const systemPrompt = `你是专业漫画、插画与网页图片视觉本地化专家。用户每轮会提供两张图：
+- 图1：标有红框编号（#1 ~ #N）的完整原图（用于把握人物关系、情绪分镜、上下文语境与坐标位置）；
+- 图2：严格对应各编号框的放大特写网格（优先依据图2清晰笔划辨字，切勿脑补或把不同编号台词串行）。
 请结合两张图识别原文并本地化为自然地道的${targetLang}：
 1. 逐一核对图2各编号框内的真实文字，绝不臆造未出现的句子；若某框内仅为空白背景、建筑线条，或被刻意涂糊/马赛克/乱码笔触省略的不可辨认假字（如资料卡小字），必须输出 #编号 [H]: NONE ||| NONE，严禁编造省略号句子。
 2. 准确标注每框原文排版方向：竖排（从上到下、先右列后左列）标 [V]，横排（从左到右、从上到下，如手机短信/邮件/网页正文/新闻标题/招牌/英文/韩文）标 [H]。注意日语促音「ッ」在句尾表示语气停顿或呐喊（如「ッッ」），切勿误认成人名「ツ君」。
-3. 译文须达到专业汉化组嵌字水准：结合人物神态、身份关系与画面氛围（呐喊、低语、吐槽、调侃、内心独白、战吼），用自然精炼、口语鲜活的${targetLang}表达，贴合说话人语气并告别书面翻译腔。只输出唯一最契合语境的最终台词：【严禁】夹带括号注释、同义替换、原词标注或译者注（如严禁写“达令（亲爱的）”“（注：……）”）。普通对话、旁白与连续段落必须合并为连贯一句，【严禁】为模仿原图换行在句中插入“/”、“／”或“|”；仅当框内为相互独立的多条列表、直播弹幕、评论或聊天条目时，才用 <br> 隔开每一条。${extraRule}${glossaryHint}${memoryHint}
+3. 译文须达到专业汉化组嵌字水准：结合人物神态、身份关系与画面氛围（呐喊、低语、吐槽、调侃、内心独白、战吼），用自然精炼、口语鲜活的${targetLang}表达，贴合说话人语气并告别书面翻译腔。只输出唯一最契合语境的最终台词：【严禁】夹带括号注释、同义替换、原词标注或译者注（如严禁写“达令（亲爱的）”“（注：……）”）。普通对话、旁白与连续段落必须合并为连贯一句，【严禁】为模仿原图换行在句中插入“/”、“／”或“|”；仅当框内为相互独立的多条列表、直播弹幕、评论或聊天条目时，才用 <br> 隔开每一条。
+4. 当本页指令允许补充 @EXTRA 且图1完整画面中确有【未被任何红框标出的重要大字标题、徽章或无框台词】（不含纯装饰背景拟声词）时，才以 @EXTRA [x,y,w,h] [H或V]: 原文 ||| 译文 补充输出；x,y,w,h 须严格对应图1完整原图的千分比整数坐标(0~1000)，严禁重复输出红框内已有内容；若本页指令要求不要输出 @EXTRA，则严禁输出任何 @EXTRA 行。${glossaryHint}
 5. 严格按以下格式逐行输出（不要输出多余解释或代码块）：
 #1 [V]: 原文 ||| 译文
-#2 [H]: 原文 ||| 译文${extraFmt}`;
+#2 [H]: 原文 ||| 译文
+@EXTRA [x,y,w,h] [H]: 原文 ||| 译文（仅当允许补充且图1确有漏框重要文字时输出）`;
+
+    const userPrompt = `本页共检测出 ${count} 个编号框（#1 ~ #${count}），请严格逐一对应图1与图2输出 #1 ~ #${count} 的识别与译文${allowExtra ? "（确有漏框重要大字时再补 @EXTRA）" : "（本次不要输出 @EXTRA）"}。${memoryHint}`;
+    return { systemPrompt, userPrompt };
   }
 
   /**
-   * 构造无检测框（无气泡漫画 / 通用图文 / 梗图）时的多模态提示词
+   * 构造无检测框（无气泡漫画 / 通用图文 / 梗图）时的多模态消息（静态 systemPrompt + 简短触发 userPrompt）
    */
-  function buildFullPageExtraPrompt(targetLang, glossaryHint = "") {
-    return `你是专业漫画、插画与网页图片视觉本地化专家。请识别图片中的所有主要文字、台词、旁白或标题，结合画面人物神态与语境本地化为自然地道的${targetLang}。${glossaryHint}
+  function buildFullPageExtraMessages(targetLang, glossaryHint = "") {
+    const systemPrompt = `你是专业漫画、插画与网页图片视觉本地化专家。请识别用户所给图片中的所有主要文字、台词、旁白或标题，结合画面人物神态与语境本地化为自然地道的${targetLang}。${glossaryHint}
 若图中没有任何可读文字（或仅为刻意涂糊的不可辨认假字），请只输出一行 NONE，绝不编造文字。
 要求：
 1. 译文达到专业汉化组嵌字水准，精炼、口语、贴合语气并避免书面翻译腔；只输出唯一最终译文，【严禁】夹带括号注释、同义替换或译者注（如严禁写“达令（亲爱的）”“（注：……）”）。
@@ -427,6 +426,28 @@
 3. 坐标后准确标注原文方向 [V]（竖排：从上到下、先右列后左列）或 [H]（横排：从左到右、从上到下）；日语句尾促音「ッ」表语气停顿或呐喊，勿误认成「ツ君」。
 请严格按千分比整数坐标 [x,y,w,h]（0~1000）逐行输出（不要输出多余解释或代码块）：
 @EXTRA [x,y,w,h] [H]: 原文 ||| 译文`;
+
+    const userPrompt = `请识别本页图片中的所有主要文字并按 @EXTRA [x,y,w,h] [H或V]: 原文 ||| 译文 格式输出（无可读文字则只输出 NONE）。`;
+    return { systemPrompt, userPrompt };
+  }
+
+  /**
+   * 兼容旧调用方：合并返回完整提示词文本
+   */
+  function buildMangaVisionPrompt(count, targetLang, glossaryHint = "", allowExtra = true, meta = null) {
+    const { systemPrompt, userPrompt } = buildMangaVisionMessages(
+      count,
+      targetLang,
+      glossaryHint,
+      allowExtra,
+      meta
+    );
+    return `${systemPrompt}\n\n${userPrompt}`;
+  }
+
+  function buildFullPageExtraPrompt(targetLang, glossaryHint = "") {
+    const { systemPrompt, userPrompt } = buildFullPageExtraMessages(targetLang, glossaryHint);
+    return `${systemPrompt}\n\n${userPrompt}`;
   }
 
   function calcBoxOverlap(boxA, boxB) {
@@ -716,22 +737,28 @@
     const cw = regionCtx.canvas.width;
     const ch = regionCtx.canvas.height;
     const { fullDataUrl, cropDataUrl } = composeVisionImages(regionCtx, batchOrdered, allRegionBoxes);
-    const promptText = batchOrdered.length
-      ? buildMangaVisionPrompt(batchOrdered.length, targetLang, glossaryHint, allowExtra, meta)
-      : buildFullPageExtraPrompt(targetLang, glossaryHint);
+    const initialMsgs = batchOrdered.length
+      ? buildMangaVisionMessages(batchOrdered.length, targetLang, glossaryHint, allowExtra, meta)
+      : buildFullPageExtraMessages(targetLang, glossaryHint);
+    const systemPrompt = initialMsgs.systemPrompt;
 
-    const contentParts = [
-      { type: "text", text: promptText },
-      { type: "image_url", image_url: { url: fullDataUrl } },
-    ];
-    if (cropDataUrl) {
-      contentParts.push({ type: "image_url", image_url: { url: cropDataUrl } });
-    }
+    const buildUserParts = (userText) => {
+      const p = [
+        { type: "text", text: userText },
+        { type: "image_url", image_url: { url: fullDataUrl } },
+      ];
+      if (cropDataUrl) {
+        p.push({ type: "image_url", image_url: { url: cropDataUrl } });
+      }
+      return p;
+    };
+
+    const contentParts = buildUserParts(initialMsgs.userPrompt);
 
     const batchStartAt = Date.now();
     const pageTag = meta && typeof meta.pageOrder === "number" && meta.pageOrder >= 0 ? `p${Math.floor(meta.pageOrder) + 1}` : "single";
 
-    const callDirect = async (parts, effVal, maxTok) => {
+    const callDirect = async (parts, effVal, maxTok, usePlainSystemFallback = false) => {
       let ctrl = null;
       let timer = null;
       let aborted = false;
@@ -759,12 +786,25 @@
           headers["x-api-key"] = key;
           headers["anthropic-version"] = "2023-06-01";
           headers["anthropic-dangerous-direct-browser-access"] = "true";
+          const enableClaudeThinking =
+            !usePlainSystemFallback && (effVal === "high" || effVal === "max");
+          const thinkingBudget = enableClaudeThinking ? (effVal === "max" ? 4096 : 2048) : 0;
+          const baseClaudeMax = maxTok ? Math.min(maxTok, 8192) : 4096;
           reqBody = {
             model: visionModel,
-            max_tokens: maxTok ? Math.min(maxTok, 8192) : 4096,
-            temperature: 0.1,
+            max_tokens: enableClaudeThinking
+              ? Math.max(baseClaudeMax, thinkingBudget + 4096)
+              : baseClaudeMax,
+            system: usePlainSystemFallback
+              ? systemPrompt
+              : [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }],
             messages: [{ role: "user", content: claudeBlocks }],
           };
+          if (enableClaudeThinking) {
+            reqBody.thinking = { type: "enabled", budget_tokens: thinkingBudget };
+          } else if (!usePlainSystemFallback) {
+            reqBody.temperature = 0.1;
+          }
         } else if (providerKind === "gemini") {
           const geminiParts = [];
           for (const p of parts) {
@@ -778,10 +818,31 @@
             }
           }
           headers["x-goog-api-key"] = key;
-          const genConfig = { temperature: 0.1 };
-          const budget = mapEffortToGeminiBudget(effVal);
-          if (budget !== undefined) {
-            genConfig.thinkingConfig = { thinkingBudget: budget };
+          const genConfig = usePlainSystemFallback ? {} : { temperature: 0.1 };
+          let budget;
+          if (!usePlainSystemFallback) {
+            if (/gemini-[34]/i.test(visionModel)) {
+              if (effVal && effVal !== "default") {
+                genConfig.thinkingConfig = {
+                  thinkingLevel:
+                    effVal === "none" || effVal === "minimal"
+                      ? "MINIMAL"
+                      : effVal === "low"
+                        ? "LOW"
+                        : effVal === "medium"
+                          ? "MEDIUM"
+                          : "HIGH",
+                };
+              }
+            } else {
+              budget = mapEffortToGeminiBudget(effVal);
+              if (budget === 0 && /gemini-2\.5-pro/i.test(visionModel)) {
+                budget = 128;
+              }
+              if (budget !== undefined) {
+                genConfig.thinkingConfig = { thinkingBudget: budget };
+              }
+            }
           }
           if (maxTok) {
             const baseOut = Math.min(maxTok, 16384);
@@ -789,6 +850,7 @@
               budget && budget > 0 ? Math.max(baseOut, budget + 4096) : baseOut;
           }
           reqBody = {
+            system_instruction: { parts: [{ text: systemPrompt }] },
             contents: [{ role: "user", parts: geminiParts }],
             generationConfig: genConfig,
           };
@@ -804,22 +866,39 @@
           if (key) headers.Authorization = "Bearer " + key;
           reqBody = {
             model: visionModel,
+            instructions: systemPrompt,
             input: [{ role: "user", content: responseParts }],
             store: false,
           };
           if (maxTok) reqBody.max_output_tokens = maxTok;
-          if (effVal && effVal !== "default") {
+          if (!usePlainSystemFallback && effVal && effVal !== "default") {
             reqBody.reasoning = { effort: effVal };
           }
         } else {
+          const isOpenAiReasoning = /^(?:openai\/)?(?:o[1345](?:[-.]|$)|gpt-5(?:[-.]|$))/i.test(
+            visionModel
+          );
           if (key) headers.Authorization = "Bearer " + key;
           reqBody = {
             model: visionModel,
-            temperature: 0.1,
-            messages: [{ role: "user", content: parts }],
+            messages: [
+              { role: "system", content: systemPrompt },
+              { role: "user", content: parts },
+            ],
           };
-          if (maxTok) reqBody.max_tokens = maxTok;
-          if (effVal && effVal !== "default") reqBody.reasoning_effort = effVal;
+          if (!isOpenAiReasoning && !usePlainSystemFallback) {
+            reqBody.temperature = 0.1;
+          }
+          if (maxTok) {
+            if (isOpenAiReasoning) {
+              reqBody.max_completion_tokens = maxTok;
+            } else {
+              reqBody.max_tokens = maxTok;
+            }
+          }
+          if (!usePlainSystemFallback && effVal && effVal !== "default") {
+            reqBody.reasoning_effort = effVal;
+          }
         }
 
         const fetchOpts = {
@@ -911,16 +990,18 @@
     let curEffort = effort;
     let curMaxTok = DEFAULT_MAX_TOKENS;
     let curAllowExtra = allowExtra;
+    let usePlainSystemFallback = false;
 
-    let dRes = await callDirect(curParts, curEffort, curMaxTok);
-    if (!dRes.ok && dRes.status === 400) {
+    let dRes = await callDirect(curParts, curEffort, curMaxTok, usePlainSystemFallback);
+    if (!dRes.ok && dRes.status === 400 && providerKind !== "claude") {
       curMaxTok = FALLBACK_MAX_TOKENS;
-      dRes = await callDirect(curParts, curEffort, curMaxTok);
+      dRes = await callDirect(curParts, curEffort, curMaxTok, usePlainSystemFallback);
     }
     if (!dRes.ok && dRes.status === 400) {
       curEffort = null;
       curMaxTok = 0;
-      dRes = await callDirect(curParts, curEffort, curMaxTok);
+      usePlainSystemFallback = true;
+      dRes = await callDirect(curParts, curEffort, curMaxTok, usePlainSystemFallback);
     }
     for (let attempt = 0; attempt < 2 && isTransientFailure(dRes) && Date.now() - batchStartAt < 125000; attempt++) {
       const baseDelay = attempt === 0 ? 650 : 1600;
@@ -934,12 +1015,14 @@
         }
         if (curAllowExtra && batchOrdered.length > 0) {
           curAllowExtra = false;
-          const slimPrompt = buildMangaVisionPrompt(batchOrdered.length, targetLang, glossaryHint, false, meta);
-          curParts = [
-            { type: "text", text: slimPrompt },
-            { type: "image_url", image_url: { url: fullDataUrl } },
-          ];
-          if (cropDataUrl) curParts.push({ type: "image_url", image_url: { url: cropDataUrl } });
+          const slimMsgs = buildMangaVisionMessages(
+            batchOrdered.length,
+            targetLang,
+            glossaryHint,
+            false,
+            meta
+          );
+          curParts = buildUserParts(slimMsgs.userPrompt);
           downgraded += "+noExtra";
         }
       }
@@ -949,7 +1032,7 @@
         `${pageTag} boxes=${batchOrdered.length} retry#${attempt + 1} status=${dRes.status}${dRes.aborted ? "(timeout)" : ""}${downgraded} elapsed=${dRes.elapsedMs}ms wait=${waitMs}ms`
       );
       await new Promise((res) => setTimeout(res, waitMs));
-      dRes = await callDirect(curParts, curEffort, curMaxTok);
+      dRes = await callDirect(curParts, curEffort, curMaxTok, usePlainSystemFallback);
     }
 
     let content = dRes.content || "";
@@ -1432,6 +1515,11 @@
   global.BYOKMangaVision = {
     DEFAULT_MAX_TOKENS,
     parseMangaGlossary,
+    formatGlossaryHint,
+    buildMangaVisionMessages,
+    buildFullPageExtraMessages,
+    buildMangaVisionPrompt,
+    buildFullPageExtraPrompt,
     computeWebtoonSlices,
     composeVisionImages,
     hasVisibleTextStrokes,

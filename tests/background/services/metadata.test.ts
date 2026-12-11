@@ -80,11 +80,65 @@ describe("translation service metadata", () => {
       expect.arrayContaining(["apiKey", "baseUrl", "model", "reasoningEffort"]),
     );
     expect(serviceFields("claude").map(({ name }) => name)).toEqual(
-      expect.arrayContaining(["apiKey", "baseUrl", "model"]),
+      expect.arrayContaining(["apiKey", "baseUrl", "model", "reasoningEffort"]),
     );
-    expect(serviceFields("claude").map(({ name }) => name)).not.toContain(
-      "reasoningEffort",
+    expect(getModels("claude")).toEqual(
+      expect.arrayContaining([
+        "claude-sonnet-4-6",
+        "claude-haiku-4-5",
+        "claude-opus-4-6",
+      ]),
     );
+    expect(getModels("gemini")).toEqual(
+      expect.arrayContaining([
+        "gemini-2.5-flash",
+        "gemini-3-flash-preview",
+        "gemini-3.1-pro-preview",
+      ]),
+    );
+    expect(getModels("openai-compatible")).toEqual(
+      expect.arrayContaining(["gpt-4.1-mini", "gpt-4o-mini", "gpt-5-mini"]),
+    );
+    expect(getModels("openai-responses")).toEqual(
+      expect.arrayContaining(["gpt-5-mini", "gpt-5", "o4-mini", "o3"]),
+    );
+  });
+
+  it("places static rules, styleGuide, and glossary before per-page title/summary for cross-page prefix caching", () => {
+    for (const variant of ["default", "subtitle", "selection"] as const) {
+      const pageA = renderPromptTemplate(
+        DEFAULT_PROMPTS[variant].system,
+        {
+          texts: ["hello"],
+          from: "en",
+          to: "zh-CN",
+          promptPreset: "tech",
+          glossary: [{ k: "LLM", v: "大语言模型" }],
+          context: { title: "Page A Title", summary: "Page A Summary" },
+        },
+        "",
+      );
+      const pageB = renderPromptTemplate(
+        DEFAULT_PROMPTS[variant].system,
+        {
+          texts: ["world"],
+          from: "en",
+          to: "zh-CN",
+          promptPreset: "tech",
+          glossary: [{ k: "LLM", v: "大语言模型" }],
+          context: { title: "Different Page B", summary: "Completely new URL" },
+        },
+        "",
+      );
+
+      const titleMarker =
+        variant === "subtitle" ? "Video title:" : "Page title:";
+      const glossaryIdx = pageA.indexOf("Required terminology:\nLLM: 大语言模型");
+      const titleIdx = pageA.indexOf(titleMarker);
+      expect(glossaryIdx).toBeGreaterThan(0);
+      expect(titleIdx).toBeGreaterThan(glossaryIdx);
+      expect(pageA.slice(0, titleIdx)).toBe(pageB.slice(0, titleIdx));
+    }
   });
 
   it("renders all six prompt variables and exposes subtitle and selection variants", () => {

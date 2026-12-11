@@ -184,6 +184,17 @@ function joinUrl(baseUrl: string, apiPath: string): string {
   return `${base}/${path}`;
 }
 
+/** True for OpenAI o-series (o1/o3/o4/o5) and GPT-5 family reasoning models. */
+export function isOpenAiReasoningModel(model: string): boolean {
+  return /^(?:openai\/)?(?:o[1345](?:[-.]|$)|gpt-5(?:[-.]|$))/i.test(
+    model.trim(),
+  );
+}
+
+function isOfficialOpenAiUrl(url: string): boolean {
+  return /\/\/api\.openai\.com(?:\/|:|$)/i.test(url);
+}
+
 /** OpenAI-compatible chat-completions adapter. */
 export class OpenAICompatibleService extends BaseService {
   private readonly apiKey?: string;
@@ -241,6 +252,73 @@ export class OpenAICompatibleService extends BaseService {
     return this.runAssistant(request, signal);
   }
 
+  private buildChatBody(
+    messages: Array<{ role: string; content: string }>,
+    useStream: boolean,
+  ): Record<string, unknown> {
+    const isReasoning = isOpenAiReasoningModel(this.model);
+    const allowTemperature =
+      this.temperature !== undefined &&
+      (!isReasoning || this.temperature === 1);
+    return {
+      model: this.model,
+      messages,
+      ...(useStream ? { stream: true } : {}),
+      ...(allowTemperature ? { temperature: this.temperature } : {}),
+      ...(this.maxTokens !== undefined
+        ? isReasoning
+          ? { max_completion_tokens: this.maxTokens }
+          : { max_tokens: this.maxTokens }
+        : {}),
+      ...(this.reasoningEffort && this.reasoningEffort !== "default"
+        ? { reasoning_effort: this.reasoningEffort }
+        : {}),
+    };
+  }
+
+  private async postChatWithFallback(
+    url: string,
+    headers: Record<string, string>,
+    body: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<Response> {
+    let response = await fetchWithTimeout(
+      url,
+      { method: "POST", headers, body: JSON.stringify(body) },
+      signal,
+      this.timeoutMs,
+      this.id,
+    );
+    if (
+      !response.ok &&
+      response.status === 400 &&
+      ("reasoning_effort" in body ||
+        "temperature" in body ||
+        "max_completion_tokens" in body)
+    ) {
+      const fallbackBody: Record<string, unknown> = { ...body };
+      delete fallbackBody.reasoning_effort;
+      delete fallbackBody.temperature;
+      if (
+        "max_completion_tokens" in fallbackBody &&
+        !("reasoning_effort" in body) &&
+        !isOfficialOpenAiUrl(url)
+      ) {
+        fallbackBody.max_tokens = fallbackBody.max_completion_tokens;
+        delete fallbackBody.max_completion_tokens;
+      }
+      response = await fetchWithTimeout(
+        url,
+        { method: "POST", headers, body: JSON.stringify(fallbackBody) },
+        signal,
+        this.timeoutMs,
+        this.id,
+      );
+    }
+    if (!response.ok) throw await responseError(response, this.id);
+    return response;
+  }
+
   private async runAssistant(
     request: AssistantRequest,
     signal: AbortSignal,
@@ -252,44 +330,20 @@ export class OpenAICompatibleService extends BaseService {
       ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
       ...this.headers,
     };
-    const body: Record<string, unknown> = {
-      model: this.model,
-      messages: [
+    const body = this.buildChatBody(
+      [
         { role: "system", content: assistantInstruction(request) },
         ...assistantConversation(request),
       ],
-      ...(useStream ? { stream: true } : {}),
-      ...(this.temperature !== undefined
-        ? { temperature: this.temperature }
-        : {}),
-      ...(this.maxTokens !== undefined ? { max_tokens: this.maxTokens } : {}),
-      ...(this.reasoningEffort && this.reasoningEffort !== "default"
-        ? { reasoning_effort: this.reasoningEffort }
-        : {}),
-    };
-    const url = joinUrl(this.baseUrl, this.apiPath);
-    let response = await fetchWithTimeout(
-      url,
-      { method: "POST", headers, body: JSON.stringify(body) },
-      signal,
-      this.timeoutMs,
-      this.id,
+      useStream,
     );
-    if (
-      !response.ok &&
-      response.status === 400 &&
-      "reasoning_effort" in body
-    ) {
-      const { reasoning_effort: _ignored, ...fallbackBody } = body;
-      response = await fetchWithTimeout(
-        url,
-        { method: "POST", headers, body: JSON.stringify(fallbackBody) },
-        signal,
-        this.timeoutMs,
-        this.id,
-      );
-    }
-    if (!response.ok) throw await responseError(response, this.id);
+    const url = joinUrl(this.baseUrl, this.apiPath);
+    const response = await this.postChatWithFallback(
+      url,
+      headers,
+      body,
+      signal,
+    );
 
     const content = useStream
       ? await readSse(
@@ -346,9 +400,8 @@ export class OpenAICompatibleService extends BaseService {
     const batch = buildYamlBatch(request.texts);
     const variant = requestPromptVariant(request);
     const templates = DEFAULT_PROMPTS[variant];
-    const body = {
-      model: this.model,
-      messages: [
+    const body = this.buildChatBody(
+      [
         {
           role: "system",
           content: renderPromptTemplate(
@@ -366,38 +419,15 @@ export class OpenAICompatibleService extends BaseService {
           ),
         },
       ],
-      ...(this.stream ? { stream: true } : {}),
-      ...(this.temperature !== undefined
-        ? { temperature: this.temperature }
-        : {}),
-      ...(this.maxTokens !== undefined ? { max_tokens: this.maxTokens } : {}),
-      ...(this.reasoningEffort && this.reasoningEffort !== "default"
-        ? { reasoning_effort: this.reasoningEffort }
-        : {}),
-    };
-    const url = joinUrl(this.baseUrl, this.apiPath);
-    let response = await fetchWithTimeout(
-      url,
-      { method: "POST", headers, body: JSON.stringify(body) },
-      signal,
-      this.timeoutMs,
-      this.id,
+      this.stream,
     );
-    if (
-      !response.ok &&
-      response.status === 400 &&
-      "reasoning_effort" in body
-    ) {
-      const { reasoning_effort: _ignored, ...fallbackBody } = body;
-      response = await fetchWithTimeout(
-        url,
-        { method: "POST", headers, body: JSON.stringify(fallbackBody) },
-        signal,
-        this.timeoutMs,
-        this.id,
-      );
-    }
-    if (!response.ok) throw await responseError(response, this.id);
+    const url = joinUrl(this.baseUrl, this.apiPath);
+    const response = await this.postChatWithFallback(
+      url,
+      headers,
+      body,
+      signal,
+    );
 
     let data: OpenAIResponse = {};
     let content: unknown;
