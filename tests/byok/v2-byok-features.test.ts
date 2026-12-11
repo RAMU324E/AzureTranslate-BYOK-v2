@@ -852,4 +852,112 @@ describe("v2 manga-vision cross-page prefix caching and Big-3 wire compatibility
     expect(vertDashSegs).toHaveLength(1);
     expect(vertDashSegs[0]!.y2 - vertDashSegs[0]!.y1).toBeGreaterThan(24);
   });
+
+  it("preserves halftone texture contrast during borderless inpainting while staying flat on solid backgrounds", () => {
+    const renderer = (
+      globalThis as unknown as {
+        BYOKMangaRenderer: {
+          inpaintBoxBilinearEdge: (
+            ctx: unknown,
+            x: number,
+            y: number,
+            w: number,
+            h: number,
+          ) => boolean;
+        };
+      }
+    ).BYOKMangaRenderer;
+
+    const runInpaintOnPattern = (
+      fillFn: (x: number, y: number) => [number, number, number],
+      box: [number, number, number, number] = [36, 36, 48, 48],
+    ) => {
+      const W = 120;
+      const H = 120;
+      const buf = new Uint8ClampedArray(W * H * 4);
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const [r, g, b] = fillFn(x, y);
+          const o = (y * W + x) * 4;
+          buf[o] = r;
+          buf[o + 1] = g;
+          buf[o + 2] = b;
+          buf[o + 3] = 255;
+        }
+      }
+      // Put fake black text all the way to the box edges & corners to verify 100% erasure + zero edge contamination
+      const [bx, by, bw, bh] = box;
+      for (let y = by; y < by + bh; y++) {
+        for (let x = bx; x < bx + bw; x++) {
+          const o = (y * W + x) * 4;
+          buf[o] = 0;
+          buf[o + 1] = 0;
+          buf[o + 2] = 0;
+        }
+      }
+      const mockCtx = {
+        canvas: { width: W, height: H },
+        getImageData(rx: number, ry: number, rw: number, rh: number) {
+          const data = new Uint8ClampedArray(rw * rh * 4);
+          for (let py = 0; py < rh; py++) {
+            for (let px = 0; px < rw; px++) {
+              const so = ((ry + py) * W + (rx + px)) * 4;
+              const doff = (py * rw + px) * 4;
+              data[doff] = buf[so]!;
+              data[doff + 1] = buf[so + 1]!;
+              data[doff + 2] = buf[so + 2]!;
+              data[doff + 3] = 255;
+            }
+          }
+          return { data, width: rw, height: rh };
+        },
+        putImageData(imgData: { data: Uint8ClampedArray; width: number; height: number }, rx: number, ry: number) {
+          for (let py = 0; py < imgData.height; py++) {
+            for (let px = 0; px < imgData.width; px++) {
+              const so = (py * imgData.width + px) * 4;
+              const doff = ((ry + py) * W + (rx + px)) * 4;
+              buf[doff] = imgData.data[so]!;
+              buf[doff + 1] = imgData.data[so + 1]!;
+              buf[doff + 2] = imgData.data[so + 2]!;
+              buf[doff + 3] = 255;
+            }
+          }
+        },
+      };
+      const ok = renderer.inpaintBoxBilinearEdge(mockCtx, bx, by, bw, bh);
+      const vals: number[] = [];
+      for (let y = by; y < by + bh; y++) {
+        for (let x = bx; x < bx + bw; x++) {
+          vals.push(buf[(y * W + x) * 4]!);
+        }
+      }
+      const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+      const variance = vals.reduce((a, v) => a + (v - mean) * (v - mean), 0) / vals.length;
+      const cornerVal = buf[(by * W + bx) * 4]!;
+      return { ok, mean, std: Math.sqrt(variance), cornerVal };
+    };
+
+    // High-frequency halftone foliage surround -> interior must retain real texture contrast (not flat gray)
+    const textured = runInpaintOnPattern((x, y) =>
+      ((x >> 1) + (y >> 1)) % 2 === 0 ? [45, 45, 45] : [205, 205, 205],
+    );
+    expect(textured.ok).toBe(true);
+    expect(textured.std).toBeGreaterThan(25);
+    expect(textured.mean).toBeGreaterThan(80);
+    expect(textured.mean).toBeLessThan(170);
+
+    // Smooth solid gray surround with black text touching every edge & corner -> 100% erased, flat, zero false noise
+    const solid = runInpaintOnPattern(() => [150, 150, 150]);
+    expect(solid.ok).toBe(true);
+    expect(solid.std).toBeLessThan(2);
+    expect(Math.abs(solid.mean - 150)).toBeLessThan(2);
+    expect(Math.abs(solid.cornerVal - 150)).toBeLessThan(2);
+
+    // Edge-clamped box at (0, 0) and tiny box (w = 6) must not throw or leave corner un-erased
+    const edgeClamped = runInpaintOnPattern(() => [160, 160, 160], [0, 0, 24, 24]);
+    expect(edgeClamped.ok).toBe(true);
+    expect(edgeClamped.cornerVal).toBeGreaterThan(80);
+    const tiny = runInpaintOnPattern(() => [160, 160, 160], [40, 40, 6, 12]);
+    expect(tiny.ok).toBe(true);
+  });
 });

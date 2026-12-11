@@ -924,10 +924,11 @@
   }
 
   /**
-   * 四边双线性边缘插值融合擦除：
-   * 利用框外 3px 周边画面的真实明暗梯度平滑重建框内背景：
-   * - 框内 100% 擦除（杜绝边缘日文笔划残影）；
-   * - 框外 2px 柔性羽化过渡（消除生硬方块贴边）。
+   * 频域分离的边缘纹理感知擦除：
+   * - 低频层：利用框外环带明暗梯度（附异常亮/暗边抑制）平滑重建底层光影，消除跨边漂白；
+   * - 高频层：从框外真实画面环带提取局部高频纹理残差（树叶/网点/颗粒），以镜像无缝反射回填，
+   *   在 100% 擦净日文原笔画（零残影）的同时消除「平滑高斯模糊方块感」；
+   * - 平底或渐变背景高频残差自然趋近于 0，零人工噪点；框外做柔和圆角羽化过渡。
    */
   function inpaintBoxBilinearEdge(ctx, x, y, w, h) {
     if (
@@ -941,12 +942,13 @@
     const cw = ctx.canvas.width || 0;
     const ch = ctx.canvas.height || 0;
     const bx = Math.round(x), by = Math.round(y), bw = Math.round(w), bh = Math.round(h);
-    const pad = 3;
-    const rx = Math.max(0, bx - pad);
-    const ry = Math.max(0, by - pad);
-    const rw = Math.min(cw - rx, bx + bw + pad - rx);
-    const rh = Math.min(ch - ry, by + bh + pad - ry);
-    if (rw <= 8 || rh <= 8 || rw * rh > 650000) return false;
+    const pad = 4;
+    const stripDepth = Math.min(18, Math.max(8, Math.round(Math.min(bw, bh) * 0.2)));
+    const rx = Math.max(0, bx - stripDepth);
+    const ry = Math.max(0, by - stripDepth);
+    const rw = Math.min(cw - rx, bx + bw + stripDepth - rx);
+    const rh = Math.min(ch - ry, by + bh + stripDepth - ry);
+    if (rw <= 8 || rh <= 8 || rw * rh > 900000) return false;
 
     let imgData;
     try {
@@ -957,11 +959,31 @@
     const src = new Uint8ClampedArray(imgData.data);
     const dst = imgData.data;
 
+    const ix1 = Math.max(0, bx - rx);
+    const iy1 = Math.max(0, by - ry);
+    const ix2 = Math.min(rw, bx + bw - rx);
+    const iy2 = Math.min(rh, by + bh - ry);
+    if (ix2 - ix1 < 4 || iy2 - iy1 < 4) return false;
+
+    const availL = ix1;
+    const availR = rw - ix2;
+    const availT = iy1;
+    const availB = rh - iy2;
+
+    const clampCoord = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+    const mirrorIdx = (dist, len) => {
+      if (len <= 1) return 0;
+      const period = (len - 1) * 2;
+      const m = ((dist % period) + period) % period;
+      return m < len ? m : period - m;
+    };
+
+    // Sample local 9px smoothed edge colors right outside the box (offset 2px past box edge)
     const getEdgeAvg = (px, py, horiz) => {
       let r = 0, g = 0, b = 0, n = 0;
       for (let d = -4; d <= 4; d++) {
-        const sx = Math.max(0, Math.min(rw - 1, horiz ? px + d : px));
-        const sy = Math.max(0, Math.min(rh - 1, horiz ? py : py + d));
+        const sx = clampCoord(horiz ? px + d : px, 0, rw - 1);
+        const sy = clampCoord(horiz ? py : py + d, 0, rh - 1);
         const o = (sy * rw + sx) * 4;
         r += src[o];
         g += src[o + 1];
@@ -971,49 +993,235 @@
       return [r / n, g / n, b / n];
     };
 
-    const topEdge = Array.from({ length: rw }, (_, px) => getEdgeAvg(px, 0, true));
-    const botEdge = Array.from({ length: rw }, (_, px) => getEdgeAvg(px, rh - 1, true));
-    const leftEdge = Array.from({ length: rh }, (_, py) => getEdgeAvg(0, py, false));
-    const rightEdge = Array.from({ length: rh }, (_, py) => getEdgeAvg(rw - 1, py, false));
+    const topSampleY = Math.max(0, iy1 - 2);
+    const botSampleY = Math.min(rh - 1, iy2 + 1);
+    const leftSampleX = Math.max(0, ix1 - 2);
+    const rightSampleX = Math.min(rw - 1, ix2 + 1);
 
-    const ix1 = Math.max(1, bx - rx);
-    const iy1 = Math.max(1, by - ry);
-    const ix2 = Math.min(rw - 1, bx + bw - rx);
-    const iy2 = Math.min(rh - 1, by + bh - ry);
-    const fx1 = Math.max(1, ix1 - 2);
-    const fy1 = Math.max(1, iy1 - 2);
-    const fx2 = Math.min(rw - 1, ix2 + 2);
-    const fy2 = Math.min(rh - 1, iy2 + 2);
+    const topEdge = Array.from({ length: rw }, (_, px) => getEdgeAvg(px, topSampleY, true));
+    const botEdge = Array.from({ length: rw }, (_, px) => getEdgeAvg(px, botSampleY, true));
+    const leftEdge = Array.from({ length: rh }, (_, py) => getEdgeAvg(leftSampleX, py, false));
+    const rightEdge = Array.from({ length: rh }, (_, py) => getEdgeAvg(rightSampleX, py, false));
+
+    // Compute local high-frequency residual strictly outside [ix1, ix2) x [iy1, iy2)
+    // so text/halos touching the box edge never contaminate avgHf or mirrored texture.
+    const computeOuterResidual = (sx, sy) => {
+      const idx = sy * rw + sx;
+      const o = idx * 4;
+      let mr = 0, mg = 0, mb = 0, cnt = 0;
+      for (let dy = -3; dy <= 3; dy += 2) {
+        const yy = clampCoord(sy + dy, 0, rh - 1);
+        for (let dx = -3; dx <= 3; dx += 2) {
+          const xx = clampCoord(sx + dx, 0, rw - 1);
+          if (xx >= ix1 && xx < ix2 && yy >= iy1 && yy < iy2) continue;
+          const oo = (yy * rw + xx) * 4;
+          mr += src[oo];
+          mg += src[oo + 1];
+          mb += src[oo + 2];
+          cnt++;
+        }
+      }
+      if (cnt === 0) return [0, 0, 0];
+      return [
+        Math.round(src[o] - mr / cnt),
+        Math.round(src[o + 1] - mg / cnt),
+        Math.round(src[o + 2] - mb / cnt),
+      ];
+    };
+
+    // Measure outer ring high-frequency energy first (zero cache allocation when bg is smooth/solid)
+    let hfEnergySum = 0;
+    let hfSamples = 0;
+    for (let px = ix1; px < ix2; px += 4) {
+      if (availT >= 4) {
+        const d = computeOuterResidual(px, topSampleY);
+        hfEnergySum += Math.abs(d[0]) + Math.abs(d[1]) + Math.abs(d[2]);
+        hfSamples++;
+      }
+      if (availB >= 4) {
+        const d = computeOuterResidual(px, botSampleY);
+        hfEnergySum += Math.abs(d[0]) + Math.abs(d[1]) + Math.abs(d[2]);
+        hfSamples++;
+      }
+    }
+    for (let py = iy1; py < iy2; py += 4) {
+      if (availL >= 4) {
+        const d = computeOuterResidual(leftSampleX, py);
+        hfEnergySum += Math.abs(d[0]) + Math.abs(d[1]) + Math.abs(d[2]);
+        hfSamples++;
+      }
+      if (availR >= 4) {
+        const d = computeOuterResidual(rightSampleX, py);
+        hfEnergySum += Math.abs(d[0]) + Math.abs(d[1]) + Math.abs(d[2]);
+        hfSamples++;
+      }
+    }
+    const avgHf = hfSamples > 0 ? hfEnergySum / (hfSamples * 3) : 0;
+    // Only engage texture synthesis when surrounding art has genuine halftone/foliage grain
+    const textureGain = avgHf < 8 ? 0 : Math.min(0.88, ((avgHf - 8) / 28) * 0.88);
+
+    // Check if an outer strip is mostly a solid black/white panel border so we never mirror panel frames inward
+    const isUsableTextureStrip = (isVertStrip, fixedCoord, start, end, avail) => {
+      if (avail < 8 || end - start < 8) return false;
+      let lumSum = 0;
+      let darkCnt = 0;
+      let whiteCnt = 0;
+      let n = 0;
+      for (let t = start; t < end; t += 3) {
+        const sx = isVertStrip ? fixedCoord : t;
+        const sy = isVertStrip ? t : fixedCoord;
+        const o = (sy * rw + sx) * 4;
+        const lum = rgbLuminance(src[o], src[o + 1], src[o + 2]);
+        lumSum += lum;
+        if (lum < 32) darkCnt++;
+        else if (lum > 240) whiteCnt++;
+        n++;
+      }
+      if (n < 3) return false;
+      if (darkCnt / n >= 0.65 && lumSum / n < 55) return false;
+      if (whiteCnt / n >= 0.92) return false;
+      return true;
+    };
+
+    const useLeftStrip = textureGain > 0.02 && isUsableTextureStrip(true, leftSampleX, iy1, iy2, availL);
+    const useRightStrip = textureGain > 0.02 && isUsableTextureStrip(true, rightSampleX, iy1, iy2, availR);
+    const useTopStrip = textureGain > 0.02 && isUsableTextureStrip(false, topSampleY, ix1, ix2, availT);
+    const useBotStrip = textureGain > 0.02 && isUsableTextureStrip(false, botSampleY, ix1, ix2, availB);
+    const hasAnyTextureStrip = useLeftStrip || useRightStrip || useTopStrip || useBotStrip;
+
+    // Lazy O(1) residual cache allocated ONLY when texture synthesis is actually active
+    const detailCache = hasAnyTextureStrip ? new Int16Array(rw * rh * 3) : null;
+    const detailDone = hasAnyTextureStrip ? new Uint8Array(rw * rh) : null;
+    const getStripDetailOffset = (sx, sy) => {
+      const idx = sy * rw + sx;
+      const cOff = idx * 3;
+      if (!detailDone[idx]) {
+        const o = idx * 4;
+        let mr = 0, mg = 0, mb = 0, cnt = 0;
+        for (let dy = -3; dy <= 3; dy += 2) {
+          const yy = clampCoord(sy + dy, 0, rh - 1);
+          for (let dx = -3; dx <= 3; dx += 2) {
+            const xx = clampCoord(sx + dx, 0, rw - 1);
+            if (xx >= ix1 && xx < ix2 && yy >= iy1 && yy < iy2) continue;
+            const oo = (yy * rw + xx) * 4;
+            mr += src[oo];
+            mg += src[oo + 1];
+            mb += src[oo + 2];
+            cnt++;
+          }
+        }
+        if (cnt > 0) {
+          detailCache[cOff] = Math.round(src[o] - mr / cnt);
+          detailCache[cOff + 1] = Math.round(src[o + 1] - mg / cnt);
+          detailCache[cOff + 2] = Math.round(src[o + 2] - mb / cnt);
+        }
+        detailDone[idx] = 1;
+      }
+      return cOff;
+    };
+
+    const fx1 = Math.max(0, ix1 - pad);
+    const fy1 = Math.max(0, iy1 - pad);
+    const fx2 = Math.min(rw, ix2 + pad);
+    const fy2 = Math.min(rh, iy2 + pad);
     const spanW = Math.max(1, fx2 - fx1);
     const spanH = Math.max(1, fy2 - fy1);
+    const maxL = Math.max(1, Math.min(availL - 3, stripDepth - 2));
+    const maxR = Math.max(1, Math.min(availR - 3, stripDepth - 2));
+    const maxT = Math.max(1, Math.min(availT - 3, stripDepth - 2));
+    const maxB = Math.max(1, Math.min(availB - 3, stripDepth - 2));
 
     for (let py = fy1; py < fy2; py++) {
       const v = (py - fy1) / spanH;
       const le = leftEdge[py];
       const re = rightEdge[py];
+      const dTop = py - iy1;
+      const dBot = iy2 - 1 - py;
       const outY = py < iy1 ? iy1 - py : py >= iy2 ? py - iy2 + 1 : 0;
+
       for (let px = fx1; px < fx2; px++) {
         const u = (px - fx1) / spanW;
         const te = topEdge[px];
         const be = botEdge[px];
-        const wx = 1 / (Math.min(u, 1 - u) + 0.15);
-        const wy = 1 / (Math.min(v, 1 - v) + 0.15);
+        const wx = 1 / (Math.min(u, 1 - u) + 0.14);
+        const wy = 1 / (Math.min(v, 1 - v) + 0.14);
         const wSum = wx + wy;
-        const hr = le[0] * (1 - u) + re[0] * u;
-        const hg = le[1] * (1 - u) + re[1] * u;
-        const hb = le[2] * (1 - u) + re[2] * u;
-        const vr = te[0] * (1 - v) + be[0] * v;
-        const vg = te[1] * (1 - v) + be[1] * v;
-        const vb = te[2] * (1 - v) + be[2] * v;
+        const uEff = availL === 0 ? 1 : availR === 0 ? 0 : u;
+        const vEff = availT === 0 ? 1 : availB === 0 ? 0 : v;
+        const hr = le[0] * (1 - uEff) + re[0] * uEff;
+        const hg = le[1] * (1 - uEff) + re[1] * uEff;
+        const hb = le[2] * (1 - uEff) + re[2] * uEff;
+        const vr = te[0] * (1 - vEff) + be[0] * vEff;
+        const vg = te[1] * (1 - vEff) + be[1] * vEff;
+        const vb = te[2] * (1 - vEff) + be[2] * vEff;
 
-        const nr = (hr * wx + vr * wy) / wSum;
-        const ng = (hg * wx + vg * wy) / wSum;
-        const nb = (hb * wx + vb * wy) / wSum;
+        let nr = (hr * wx + vr * wy) / wSum;
+        let ng = (hg * wx + vg * wy) / wSum;
+        let nb = (hb * wx + vb * wy) / wSum;
+
+        // Re-inject reflected high-frequency texture using zero-allocation scalar candidate tracking
+        if (hasAnyTextureStrip) {
+          let bestDist = 1e9, bestSx = 0, bestSy = 0;
+          let secDist = 1e9, secSx = 0, secSy = 0;
+
+          if (useLeftStrip) {
+            const dist = px > ix1 ? px - ix1 : 0;
+            const sx = clampCoord(ix1 - 2 - mirrorIdx(dist, maxL), 1, ix1 - 1);
+            bestDist = dist; bestSx = sx; bestSy = py;
+          }
+          if (useRightStrip) {
+            const dist = ix2 - 1 > px ? ix2 - 1 - px : 0;
+            const sx = clampCoord(ix2 + 1 + mirrorIdx(dist, maxR), ix2, rw - 2);
+            if (dist < bestDist) {
+              secDist = bestDist; secSx = bestSx; secSy = bestSy;
+              bestDist = dist; bestSx = sx; bestSy = py;
+            } else if (dist < secDist) {
+              secDist = dist; secSx = sx; secSy = py;
+            }
+          }
+          if (useTopStrip) {
+            const dist = dTop > 0 ? dTop : 0;
+            const sy = clampCoord(iy1 - 2 - mirrorIdx(dist, maxT), 1, iy1 - 1);
+            if (dist < bestDist) {
+              secDist = bestDist; secSx = bestSx; secSy = bestSy;
+              bestDist = dist; bestSx = px; bestSy = sy;
+            } else if (dist < secDist) {
+              secDist = dist; secSx = px; secSy = sy;
+            }
+          }
+          if (useBotStrip) {
+            const dist = dBot > 0 ? dBot : 0;
+            const sy = clampCoord(iy2 + 1 + mirrorIdx(dist, maxB), iy2, rh - 2);
+            if (dist < bestDist) {
+              secDist = bestDist; secSx = bestSx; secSy = bestSy;
+              bestDist = dist; bestSx = px; bestSy = sy;
+            } else if (dist < secDist) {
+              secDist = dist; secSx = px; secSy = sy;
+            }
+          }
+
+          if (bestDist < 1e9) {
+            const c1 = getStripDetailOffset(bestSx, bestSy);
+            let dr = detailCache[c1];
+            let dg = detailCache[c1 + 1];
+            let db = detailCache[c1 + 2];
+            if (secDist < 1e9 && secDist - bestDist < 8) {
+              const t = 0.5 * (1 - (secDist - bestDist) / 8);
+              const c2 = getStripDetailOffset(secSx, secSy);
+              dr = dr * (1 - t) + detailCache[c2] * t;
+              dg = dg * (1 - t) + detailCache[c2 + 1] * t;
+              db = db * (1 - t) + detailCache[c2 + 2] * t;
+            }
+            nr = Math.max(0, Math.min(255, nr + dr * textureGain));
+            ng = Math.max(0, Math.min(255, ng + dg * textureGain));
+            nb = Math.max(0, Math.min(255, nb + db * textureGain));
+          }
+        }
 
         const outX = px < ix1 ? ix1 - px : px >= ix2 ? px - ix2 + 1 : 0;
-        const outDist = Math.max(outX, outY);
-        // 框内 100% 彻底擦除原字；框外 1~2px 柔和羽化过渡
-        const blend = outDist === 0 ? 1 : outDist === 1 ? 0.65 : 0.3;
+        // 框内 100% 彻底擦除（绝不在四角残留原字）；框外用欧氏圆角距离做柔和羽化过渡
+        const outDist = outX === 0 && outY === 0 ? 0 : Math.hypot(outX, outY);
+        const blend = outDist <= 0 ? 1 : Math.max(0, 1 - outDist / (pad + 1));
         const o = (py * rw + px) * 4;
         dst[o] = Math.round(src[o] * (1 - blend) + nr * blend);
         dst[o + 1] = Math.round(src[o + 1] * (1 - blend) + ng * blend);
@@ -2566,6 +2774,7 @@
     breakTextIntoVerticalColumns,
     breakTextIntoHorizontalLines,
     eraseSolidBubbleContourAware,
+    inpaintBoxBilinearEdge,
     probeSafeBubbleTextRect,
     refineInteriorTextColor,
     detectInkOrientation,
