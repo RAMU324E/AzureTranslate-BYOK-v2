@@ -19,6 +19,10 @@
   <a href="LICENSE">📄 MIT License</a>
 </p>
 
+<p align="center">
+  <img src="docs/images/manga-demo-showcase.jpg" alt="译 BYOK 漫画与彩色图文视觉精翻效果全景（日漫竖排 · Pixiv 图文混排 · 韩漫条漫）" />
+</p>
+
 ---
 
 ## 漫画精翻实景对比

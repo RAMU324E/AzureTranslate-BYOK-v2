@@ -27,7 +27,7 @@ export const PROMPT_PRESETS: readonly PromptPresetMeta[] = [
     shortLabel: "通用流畅",
     description: "自然地道、忠实原意，适合日常网页与综合阅读",
     styleGuide:
-      "Use clear, natural, idiomatic phrasing suited for everyday web reading. Prioritize readability and faithful meaning over literal word-for-word translation while preserving the original tone and structure.",
+      "Natural, publication-clean prose for everyday web reading. Restructure sentences into smooth target-language syntax rather than following source word order literally; match the original register while eliminating translationese and parenthetical glosses.",
   },
   {
     id: "tech",
@@ -35,7 +35,7 @@ export const PROMPT_PRESETS: readonly PromptPresetMeta[] = [
     shortLabel: "技术开发",
     description: "适合文档、GitHub 与技术博客，保留代码标识与开发术语",
     styleGuide:
-      "Technical and software engineering style. Be concise, precise, and clear. Keep code identifiers, CLI flags, API/method names, file paths, library/package/product names, and established CS terms (e.g., Token, PR, Hook, Middleware, Container, Runtime) untranslated or in standard target-language developer usage.",
+      "Concise, precise software engineering and developer-doc style. Keep code identifiers, CLI flags, API/symbol names, config keys, file paths, package/product names, and standard acronyms (API, SDK, CLI, JSON, PR, Docker, LLM) untranslated; use idiomatic target-language developer phrasing without clunky literalism or parenthetical term glosses.",
   },
   {
     id: "academic",
@@ -43,7 +43,7 @@ export const PROMPT_PRESETS: readonly PromptPresetMeta[] = [
     shortLabel: "学术论文",
     description: "适合 arXiv、期刊与科研文献，行文严谨并保留公式与引文",
     styleGuide:
-      "Formal academic and scientific style. Use precise, standard domain terminology and objective scholarly prose. Preserve mathematical equations, variables, citations, statistical notations, and standard abbreviations accurately without altering their meaning.",
+      "Formal, rigorous scholarly prose for research papers and journals. Use established domain terminology and objective academic syntax; preserve LaTeX/math formulas, variables, citations, statistical metrics, and standard abbreviations verbatim without altering notation or adding explanatory notes.",
   },
   {
     id: "social",
@@ -51,7 +51,7 @@ export const PROMPT_PRESETS: readonly PromptPresetMeta[] = [
     shortLabel: "社媒论坛",
     description: "适合 X、Reddit、HN 等社区，还原口语语气、热梗与反讽",
     styleGuide:
-      "Natural conversational social-media and forum style. Capture colloquial tone, slang, humor, irony, and internet memes idiomatically rather than translating stiffly. Preserve @handles, #hashtags, cashtags, URLs, emojis, and crypto addresses or hashes intact.",
+      "Crisp, authentic social-media and forum speech (X, Reddit, Hacker News). Match spoken internet cadence, brevity, slang, sarcasm, and understatement idiomatically — never stiff textbook phrasing or bracketed joke explanations. Keep @handles, #hashtags, cashtags, URLs, emojis, and hashes intact.",
   },
   {
     id: "fiction",
@@ -59,7 +59,7 @@ export const PROMPT_PRESETS: readonly PromptPresetMeta[] = [
     shortLabel: "小说同人",
     description: "适合 AO3、轻小说与连载作品，保留文风、对白节奏与情感张力",
     styleGuide:
-      "Literary fiction and fanfiction style. Prioritize narrative flow, imagery, character voice, dialogue rhythm, and emotional nuance. Avoid stiff machine-translation phrasing; adapt idioms and cadence naturally to preserve atmosphere and characterization.",
+      "Expressive literary fiction style with strong narrative flow, sensory imagery, and natural dialogue rhythm. Keep character voice, pronouns, register, and emotional tension consistent; adapt idioms naturally for atmosphere rather than translating word-for-word or adding footnotes.",
   },
   {
     id: "acg",
@@ -67,7 +67,7 @@ export const PROMPT_PRESETS: readonly PromptPresetMeta[] = [
     shortLabel: "ACG游戏",
     description: "适合 Steam、Pixiv 与二次元社区，贴合动画、漫画与游戏用语",
     styleGuide:
-      "Anime, manga, light novel, and gaming style. Use idiomatic ACG and gaming terminology for skills, quests, stats, items, builds, and character archetypes. Render common Japanese and English game/ACG terms naturally rather than overly literally.",
+      "Authentic anime, manga, light-novel, and gaming localization. Render dialogue in punchy, natural spoken register suited to character archetypes and emotional beats; use established ACG/gaming terms for skills, builds, quests, stats, and tropes without stiff calques or parenthetical glossary notes.",
   },
   {
     id: "news",
@@ -75,7 +75,7 @@ export const PROMPT_PRESETS: readonly PromptPresetMeta[] = [
     shortLabel: "新闻财经",
     description: "适合外媒新闻与财经报道，客观简练并精准还原机构名与数据",
     styleGuide:
-      "Objective, concise journalistic and financial reporting style. Keep headlines and leads sharp and neutral. Translate organization names, official titles, market tickers, currencies, dates, and financial figures with strict accuracy.",
+      "Crisp wire-service journalism and financial reporting style. Keep headlines punchy and leads objective and compact; translate institutions, official titles, and proper nouns to standard conventions while keeping tickers, currencies, dates, and numerical figures strictly accurate.",
   },
 ] as const;
 

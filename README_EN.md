@@ -19,6 +19,10 @@
   <a href="LICENSE">📄 MIT License</a>
 </p>
 
+<p align="center">
+  <img src="docs/images/manga-demo-showcase.jpg" alt="BYOK Translate Manga & Illustrated Page Vision Showcase (Japanese Manga · Pixiv Mixed Layout · Vertical Manhwa)" />
+</p>
+
 ---
 
 ## Manga Visual Translation Showcase

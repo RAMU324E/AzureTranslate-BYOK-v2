@@ -52,6 +52,7 @@ import {
   initTranslationServices,
   listServices,
 } from "./services";
+import { buildTranslateInstruction } from "./services/assistant";
 import { TranslateError, type TranslationService } from "./services/base";
 import { runServiceTest } from "./service-test";
 
@@ -336,13 +337,19 @@ browser.runtime.onConnect.addListener((port) => {
           }
         };
         const promptPreset = resolvePromptPreset(config.promptPreset);
-        const streamingRequest: AssistantRequest =
-          request.kind === "translate" &&
-          !request.instruction?.trim() &&
+        const presetMeta =
           promptPreset !== "general"
+            ? getPromptPresetMeta(promptPreset)
+            : undefined;
+        const streamingRequest: AssistantRequest =
+          request.kind === "translate" && !request.instruction?.trim()
             ? {
                 ...request,
-                instruction: `把用户文本从 ${request.from ?? config.sourceLanguage} 翻译为 ${request.to ?? config.targetLanguage}。只输出译文，不要解释。\nTranslation style (${getPromptPresetMeta(promptPreset).label}): ${getPromptPresetMeta(promptPreset).styleGuide}`,
+                instruction: buildTranslateInstruction(
+                  request.from ?? config.sourceLanguage,
+                  request.to ?? config.targetLanguage,
+                  presetMeta,
+                ),
               }
             : request;
         const text = service.onPartial

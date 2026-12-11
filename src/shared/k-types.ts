@@ -22,10 +22,14 @@ export const DEFAULT_INPUT_LANGUAGE_ALIASES: Record<string, string[]> = {
 };
 
 export const DEFAULT_AI_WRITING_PROMPTS: AiWritingPrompts = {
-  summarize: "用简洁的语言总结以下内容，保留关键事实。",
-  polish: "润色以下内容，使表达自然、清楚，不改变原意。",
-  translate: "把以下内容翻译成目标语言，只输出译文。",
-  suggestions: "根据以下内容给出 3 个可直接使用的写作建议。",
+  summarize:
+    "用精炼自然的语言提炼核心结论与关键事实，保留重要数据与专有名词；只输出摘要正文，不要开场白或额外说明。",
+  polish:
+    "在不改变原意与关键信息的前提下润色以下内容，理顺语序、消除冗余与生硬表达；只输出润色后的正文，不要附带说明或括号备注。",
+  translate:
+    "将以下内容地道地翻译为目标语言，按目标语言语法与语境自然重组句式，避免直译翻译腔；只输出最终译文，不要夹带括号注释、备选译法或开场白。",
+  suggestions:
+    "针对以下内容提供 3 条具体、可直接采纳的改写或写作建议，每条占一行（1. 2. 3.）；不要输出开场白或总结。",
 };
 
 /** Compatibility helper for callers that already hold a schema-validated config. */

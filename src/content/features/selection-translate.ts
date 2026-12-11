@@ -30,7 +30,7 @@ export interface SelectionOptions {
   speech?: SpeechSynthesis;
 }
 
-export const DICTIONARY_PROMPT = `Return strict compact JSON for the selected word using this shape: {"word":"","phonetic":"","parts":[{"partOfSpeech":"","definitions":[""],"examples":[""]}]}. Give 1-2 concise definitions in the target language. Each item in "examples" (at most 1 short example per part) must be a concise natural sentence in the original word's language, followed by its brief translation in the target language in parentheses (e.g. "The compiled binary runs twice as fast. （编译后的二进制文件运行速度快了一倍。）"). Do not add markdown or extra text.`;
+export const DICTIONARY_PROMPT = `Return ONLY raw compact JSON (no markdown fences, no commentary) with exact keys: {"word":"","phonetic":"","parts":[{"partOfSpeech":"","definitions":[""],"examples":[""]}]}. Give 1-2 crisp, accurate definitions in the target language without wordy filler or redundant synonym notes. Each "examples" array (at most 1 short item per part) must hold one natural, idiomatic sentence in the original word's language followed by its concise target-language translation in parentheses (e.g. "The compiled binary runs twice as fast. （编译后的二进制文件运行速度快了一倍。）").`;
 
 const SELECTION_TIMEOUT_MS = 35_000;
 
@@ -367,7 +367,7 @@ export function init(
         ? runAssistant(assistant, {
             kind: "dictionary",
             text,
-            instruction: `${DICTIONARY_PROMPT} Target language: ${config.targetLanguage} (write all definitions in ${config.targetLanguage}, and write each example in the original word's language followed by its brief ${config.targetLanguage} translation).`,
+            instruction: `${DICTIONARY_PROMPT} Target language: ${config.targetLanguage}. Write every definition and every parenthetical example translation strictly in ${config.targetLanguage}.`,
             service: config.service,
             from: config.sourceLanguage,
             to: config.targetLanguage,
