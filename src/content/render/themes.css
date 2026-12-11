@@ -1,7 +1,6 @@
 :root,
 :host {
   --imt-target-color: inherit;
-  --imt-target-font: inherit;
   --imt-target-font-size: inherit;
   --imt-target-line-height: inherit;
   --imt-accent-color: #c25a43;
@@ -18,6 +17,35 @@
   font-family: var(--imt-target-font, inherit) !important;
   font-size: var(--imt-target-font-size, inherit) !important;
   line-height: var(--imt-target-line-height, inherit) !important;
+}
+
+.imt-target:lang(zh-CN),
+.imt-target:lang(zh-Hans),
+.imt-target:lang(zh) {
+  font-family: var(
+    --imt-target-font,
+    -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    "Microsoft YaHei UI",
+    "Microsoft YaHei",
+    "Noto Sans SC",
+    sans-serif
+  ) !important;
+}
+
+.imt-target:lang(zh-TW),
+.imt-target:lang(zh-Hant) {
+  font-family: var(
+    --imt-target-font,
+    -apple-system,
+    BlinkMacSystemFont,
+    "PingFang TC",
+    "Microsoft JhengHei UI",
+    "Microsoft JhengHei",
+    "Noto Sans TC",
+    sans-serif
+  ) !important;
 }
 
 .imt-source-hidden {

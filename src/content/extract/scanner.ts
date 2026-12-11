@@ -85,6 +85,28 @@ function isVisible(element: Element): boolean {
   return true;
 }
 
+function shouldSkipPreLikeElement(element: Element, rule: Rule): boolean {
+  if (!isVisible(element)) return true;
+
+  let current: Element | null = element;
+  while (current) {
+    const translate = current.getAttribute("translate")?.toLowerCase();
+    if (
+      current.tagName.toUpperCase() === "IFRAME" ||
+      matchesAny(current, rule.excludeSelectors ?? []) ||
+      current.hasAttribute("contenteditable") ||
+      translate === "no" ||
+      current.classList.contains("notranslate") ||
+      current.hasAttribute("data-imt")
+    ) {
+      return true;
+    }
+    current = current.parentElement;
+  }
+
+  return false;
+}
+
 function shouldSkipElement(element: Element, rule: Rule): boolean {
   if (!isVisible(element)) return true;
 
@@ -256,13 +278,31 @@ export function extractParagraphs(root: Node, rule: Rule): Paragraph[] {
     });
   };
 
+  const readPreLikeText = (rootEl: Element): string => {
+    const read = (node: Node): string => {
+      if (node.nodeType === 3) return node.nodeValue ?? "";
+      if (node.nodeType !== 1 && node.nodeType !== 11) return "";
+      if (node.nodeType === 11) {
+        return Array.from(node.childNodes, read).join("");
+      }
+      const el = node as Element;
+      if (el.hasAttribute("data-imt")) return "";
+      if (el.tagName === "BR") return "\n";
+      return Array.from(el.childNodes, read).join("");
+    };
+    return Array.from(rootEl.childNodes, read).join("");
+  };
+
   const emitPreLike = (element: Element): void => {
-    const text = element.textContent ?? "";
+    if (shouldSkipPreLikeElement(element, rule)) return;
+    const text = readPreLikeText(element);
     if (text.trim().length < minimumLength) return;
     const paragraph: AdvancedParagraph = {
       id: paragraphId(element, text),
       container: element,
-      nodes: [...element.childNodes],
+      nodes: [...element.childNodes].filter(
+        (node) => !(node.nodeType === 1 && (node as Element).hasAttribute("data-imt")),
+      ),
       text,
       placeholders: new Map(),
       preformatted: true,
@@ -325,8 +365,10 @@ export function extractParagraphs(root: Node, rule: Rule): Paragraph[] {
 
       const element = child as Element;
       if (isPreLikeElement(element, advancedRule)) {
-        flush();
-        emitPreLike(element);
+        if (!shouldSkipPreLikeElement(element, rule)) {
+          flush();
+          emitPreLike(element);
+        }
         continue;
       }
       if (shouldSkipElement(element, rule)) continue;

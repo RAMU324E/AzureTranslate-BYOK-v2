@@ -216,7 +216,7 @@ export const configSchema: z.ZodType<Config> = z.object({
     .array(z.object({ from: langCodeSchema, to: langCodeSchema }))
     .optional(),
   translationMode: z.enum(["dual", "translation"]).default("dual"),
-  theme: z.string().default("underline"),
+  theme: z.string().default("none"),
   uiTheme: z.enum(["system", "light", "dark"]).default("system"),
   font: z.string().optional(),
   service: z.string().default("google"),
@@ -353,9 +353,9 @@ export const configSchema: z.ZodType<Config> = z.object({
     .object({
       interceptLinks: z.boolean().default(false),
       mode: z.enum(["dual", "translation"]).default("dual"),
-      theme: z.string().default("underline"),
+      theme: z.string().default("none"),
     })
-    .default({ interceptLinks: false, mode: "dual", theme: "underline" }),
+    .default({ interceptLinks: false, mode: "dual", theme: "none" }),
   sidePanel: z
     .object({
       enabled: z.boolean().default(true),

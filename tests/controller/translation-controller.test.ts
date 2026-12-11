@@ -201,18 +201,19 @@ describe("TranslationController", () => {
         paragraphs: Array<{ id: string; text: string }>;
       } => (item as { type?: string }).type === "translate",
     );
-    expect(requests.map((request) => request.paragraphs[0]?.text)).toEqual([
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.paragraphs.map((p) => p.text)).toEqual([
       "first line",
       "second line",
     ]);
     for (const request of requests) {
-      const source = request.paragraphs[0]!;
       portListeners[0]?.({
         type: "translateResult",
         requestId: request.requestId,
-        results: [
-          { id: source.id, text: source.text === "first line" ? "一" : "二" },
-        ],
+        results: request.paragraphs.map((source) => ({
+          id: source.id,
+          text: source.text === "first line" ? "一" : "二",
+        })),
         done: true,
       });
     }

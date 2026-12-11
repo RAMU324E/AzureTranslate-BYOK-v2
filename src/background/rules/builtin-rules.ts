@@ -64,7 +64,7 @@ const twitter: Rule = {
     "[role='progressbar']",
   ],
   injectedCss: [
-    "[data-testid='tweetText'] > .imt-target { display: block; margin-top: 0.35em; }",
+    "[data-testid='tweetText'] > .imt-target { display: block; margin-top: 0.35em; white-space: pre-wrap; }",
   ],
 };
 

@@ -32,4 +32,26 @@ describe("pre-like translation", () => {
     expect(paragraphs[0]?.text).toBe("  first line\n    second line");
     expect(paragraphs[0]?.preformatted).toBe(true);
   });
+
+  it("ignores injected [data-imt] target nodes so pre-like ids stay stable on rescan", () => {
+    document.body.innerHTML = "<pre>hello\nworld</pre>";
+    const rule = {
+      ...generalRule,
+      isTranslateTitle: false,
+      isTransformPreTagNewLine: true,
+      likePreSelectors: ["pre", "pre *"],
+    } as AdvancedPageRule;
+    const before = extractParagraphs(document.body, rule) as AdvancedParagraph[];
+    expect(before).toHaveLength(1);
+
+    const target = document.createElement("font");
+    target.dataset.imt = "target";
+    target.textContent = "你好\n世界";
+    document.querySelector("pre")!.append(target);
+
+    const after = extractParagraphs(document.body, rule) as AdvancedParagraph[];
+    expect(after).toHaveLength(1);
+    expect(after[0]?.text).toBe("hello\nworld");
+    expect(after[0]?.id).toBe(before[0]?.id);
+  });
 });

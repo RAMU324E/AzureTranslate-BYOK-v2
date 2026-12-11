@@ -4,7 +4,7 @@ import type { PdfConfig } from "./types";
 export const DEFAULT_PDF_CONFIG: PdfConfig = {
   interceptLinks: false,
   mode: "dual",
-  theme: "underline",
+  theme: "none",
 };
 
 export function readPdfConfig(config: Config): PdfConfig {

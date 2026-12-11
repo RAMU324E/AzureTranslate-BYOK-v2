@@ -568,19 +568,14 @@ export class TranslationController implements PageControllerActions {
       const sources = lines
         .filter((line) => line.text)
         .map((line) => line.text);
-      const translations = new Array<string>(sources.length);
-      await translateImmediately(
-        sources.map((source, index) => ({ source, index })),
-        async ({ source, index }) => {
-          translations[index] = await this.requestText(
-            source,
+      const translations = sources.length
+        ? await this.requestTextsBatch(
+            sources,
             this.config.sourceLanguage,
             this.config.targetLanguage,
             priority,
-          );
-        },
-        { concurrency: this.config.immediateTranslationConcurrency ?? 4 },
-      );
+          )
+        : [];
       if (generation !== this.generation) return;
       this.renderText(
         paragraph,
@@ -596,6 +591,46 @@ export class TranslationController implements PageControllerActions {
       });
       this.emitState();
     }
+  }
+
+  private requestTextsBatch(
+    texts: readonly string[],
+    from: string,
+    to: string,
+    priority: TranslationPriority,
+  ): Promise<string[]> {
+    if (!texts.length) return Promise.resolve([]);
+    const entries = texts.map((text) => ({
+      id: `text-${Date.now().toString(36)}-${++this.sequence}`,
+      text,
+      priority,
+    }));
+    const requestId = this.newRequestId();
+    const message: TranslatePortMessage = {
+      type: "translate",
+      requestId,
+      paragraphs: entries,
+      from: normalizeLang(from),
+      to: normalizeLang(to),
+      service: this.runtimeService ?? this.rule.service ?? this.config.service,
+      glossary: this.glossary(),
+      context: this.context(),
+      promptPreset: this.promptPreset(),
+      priority,
+    };
+    const promises = entries.map(
+      ({ id }) =>
+        new Promise<string>((resolve, reject) => {
+          this.textWaiters.set(id, { resolve, reject });
+        }),
+    );
+    this.requests.set(requestId, {
+      message,
+      remaining: new Set(entries.map(({ id }) => id)),
+      resolve: () => undefined,
+    });
+    this.post(message);
+    return Promise.all(promises);
   }
 
   private requestText(
@@ -778,6 +813,7 @@ export class TranslationController implements PageControllerActions {
             ? this.rule.wrapperPrefix
             : "smart",
         preformatted: paragraph.preformatted,
+        lang: normalizeLang(this.config.targetLanguage),
         style: {
           font: this.config.font,
           fontSize:

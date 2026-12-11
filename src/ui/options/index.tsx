@@ -326,6 +326,7 @@ interface PanelProps {
 }
 
 const CURATED_THEMES = [
+  ["none", "无样式"],
   ["underline", "下划线"],
   ["dashed", "虚线"],
   ["thinDashed", "细虚线"],

@@ -73,7 +73,8 @@ describe("v1 full parity builtin webpage rules", () => {
 
     const xPost = matchRule("https://x.com/user/status/1");
     expect(xPost.id).toBe("twitter");
-    expect(xPost.likePreSelectors).toContain("[data-testid=tweetText]");
+    expect(xPost.selectors).toContain("[data-testid='tweetText']");
+    expect(xPost.injectedCss?.join("\n")).toContain("white-space: pre-wrap");
     expect(xPost.isTransformPreTagNewLine).toBe(true);
 
     const googleNews = matchRule("https://news.google.com/home?hl=en-US");

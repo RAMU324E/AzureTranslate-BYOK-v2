@@ -60,7 +60,7 @@ export function PdfReader(): preact.JSX.Element {
   const [service, setService] = useState("google");
   const [target, setTarget] = useState<LangCode>("zh-CN");
   const [mode, setMode] = useState<TranslationMode>("dual");
-  const [theme, setTheme] = useState("underline");
+  const [theme, setTheme] = useState("none");
   const [zoom, setZoom] = useState(1);
   const [currentPage, setCurrentPage] = useState(1);
   const [eager, setEager] = useState(false);

@@ -191,11 +191,10 @@ export const portedWebRules = [
       "[data-testid=\"tweetText\"] div.r-6koalj"
     ],
     "likePreSelectors": [
-      "[data-testid=tweetText]",
-      "[data-testid=tweetText] *",
       "[data-testid=longformRichTextComponent] .longform-unstyled span[data-text]"
     ],
     "additionalInjectedCss": [
+      "[data-testid='tweetText'] .imt-target { white-space: pre-wrap; }",
       "[data-testid='card.layoutLarge.detail'] > div:nth-child(2) {-webkit-line-clamp: unset!important;}",
       "[data-testid='card.layoutSmall.detail'] > div:nth-child(2) {-webkit-line-clamp: unset!important;}",
       "[data-testid='tweetText'],[style*='-webkit-line-clamp'] {-webkit-line-clamp: unset!important;}",

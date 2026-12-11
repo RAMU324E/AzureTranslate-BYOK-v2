@@ -152,7 +152,7 @@ export const generalRule: Rule = {
   enableRichTranslate: true,
   glossaries: [],
   translationMode: "dual",
-  theme: "underline",
+  theme: "none",
   mainFrameMinTextCount: 50,
   likePreSelectors: ["pre"],
   isTransformPreTagNewLine: false,

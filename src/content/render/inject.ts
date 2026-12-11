@@ -41,6 +41,7 @@ export interface RenderTranslationOptions {
   prefix: "smart" | "block" | "inline";
   style?: TargetStyleOptions;
   preformatted?: boolean;
+  lang?: string;
 }
 
 interface SourceElementState {
@@ -320,6 +321,7 @@ export function renderTranslation(
   );
   target.classList.add("imt-target", `imt-theme-${options.theme}`);
   if (options.preformatted) target.classList.add("imt-preformatted");
+  if (options.lang) target.lang = options.lang;
   target.dataset.imt = "target";
   target.append(fragment);
   applyTargetStyle(target, options.style);
