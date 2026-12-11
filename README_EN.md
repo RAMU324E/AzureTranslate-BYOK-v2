@@ -90,17 +90,17 @@
 
 ---
 
-## Installation
+## Quickstart
 
-### Option 1: Download Prebuilt Release ZIP (Recommended)
+> Full guide (Chinese): **[docs/QUICKSTART.md](docs/QUICKSTART.md)**
 
-1. Download the latest `byok-translate-v0.1.0.zip` from [Releases](https://github.com/RAMU324E/byok-translate/releases) and extract it to a permanent folder.
-2. Open your browser's extension page (`chrome://extensions` or `edge://extensions`) and enable **Developer mode**.
+### 1. Install the Extension (Chrome / Edge)
+
+1. Download `byok-translate-v0.1.0.zip` from [Releases](https://github.com/RAMU324E/byok-translate/releases) and extract it to a permanent folder.
+2. Open `chrome://extensions` (or `edge://extensions`) and enable **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder.
 
-### Option 2: Build from Source
-
-Requires Node.js 20+ and pnpm (via `corepack`):
+Or build from source (requires Node.js 20+ and pnpm via `corepack`):
 
 ```bash
 git clone https://github.com/RAMU324E/byok-translate.git
@@ -110,6 +110,19 @@ corepack pnpm build
 ```
 
 Load the generated `dist/` directory as an unpacked extension in Chrome or Edge.
+
+### 2. Configure Your API Key
+
+1. Click the **`译 BYOK`** toolbar icon → gear icon → **Services**.
+2. Choose a protocol (**OpenAI Compatible** for DeepSeek / OpenRouter / proxies, or **OpenAI Responses / Claude / Gemini** / custom profiles), toggle **Enabled**, and enter your **API Key**, **Base URL**, and **Model**.
+3. Pick a multimodal vision model to share one setup across both web and manga; `reasoningEffort` defaults to `medium` (switch to `low` or `none` for faster speed); web concurrency and RPS can be tuned under **Advanced settings**.
+4. Click **Test connection**, then click **Set as default web service** / **Set as manga vision**.
+
+### 3. Everyday Usage (Web / Manga / Video)
+
+- **Web**: Click the floating dock button or press `Alt+A` (main content) / `Alt+W` (full page), `Alt+T` for bilingual / translation-only; select text for streaming dictionary lookup, or triple-space / `//zh <text>` + Enter inside input boxes.
+- **Manga & Images**: Open a manga chapter and click **`M`** (or press `Alt+M`) for concurrent chapter translation; right-click any web image for **Translate / Restore image**; hold `Alt` while hovering to peek at the original; use **Clear 30m cache** in Popup to retry; add custom manga domains under **Options → Manga / Image**.
+- **Video Subtitles**: Automatic bilingual subtitles on 200+ sites (YouTube, Netflix, etc.); for captionless foreign videos on Windows, run `native-asr/install-native-host.bat` once, enter a Groq / OpenAI Whisper key under **Options → Video subtitles**, and click **AI Sub** on the video (`Alt+[` / `Alt+]` to adjust timing, `Alt+Shift+D` to export `.srt`).
 
 ---
 

@@ -90,17 +90,17 @@
 
 ---
 
-## 安装方式
+## 快速开始
 
-### 方式一：直接下载 Release ZIP（推荐，无需编译）
+> 完整图文版见 **[docs/QUICKSTART.md](docs/QUICKSTART.md)**。
 
-1. 前往 [Releases](https://github.com/RAMU324E/byok-translate/releases) 下载 `byok-translate-v0.1.0.zip` 并解压到本地固定目录。
-2. 打开 Chrome / Edge 扩展管理页（`chrome://extensions` 或 `edge://extensions`），开启右上角 **开发者模式**。
+### 1. 安装扩展（Chrome / Edge）
+
+1. 前往 [Releases](https://github.com/RAMU324E/byok-translate/releases) 下载 `byok-translate-v0.1.0.zip` 并解压到本地固定目录（之后不要删除该目录）。
+2. 打开 `chrome://extensions`（Edge 打开 `edge://extensions`），开启右上角 **开发者模式**。
 3. 点击 **加载已解压的扩展程序**，选择解压后的目录即可。
 
-### 方式二：从源码构建
-
-需要 Node.js 20+ 与 pnpm（内置 `corepack`）：
+如需从源码构建（Node.js 20+ / pnpm）：
 
 ```bash
 git clone https://github.com/RAMU324E/byok-translate.git
@@ -110,6 +110,19 @@ corepack pnpm build
 ```
 
 构建产物输出至 `dist/`，在浏览器加载该目录即可。
+
+### 2. 配置自己的 API Key
+
+1. 点击工具栏 **`译 BYOK`** 图标 → 右上角齿轮 → 左侧 **翻译服务**。
+2. 选择协议（DeepSeek / OpenRouter / 中转站直接选 **OpenAI 兼容**，也支持 **OpenAI Responses / Claude / Gemini** 或新建自定义配置），打开 **启用** 开关，填入 **API Key**、**接口地址** 和 **模型名**。
+3. 选支持视觉的多模态模型可同时用于网页和漫画；**翻译思考强度** 默认推荐 `medium`，追求速度可选 `low` 或 `none`；网页并发数与 RPS 可在卡片下方 **高级参数** 中调整。
+4. 点 **测试连接** 通过后，点 **设为默认网页服务** / **设为漫画视觉模型** 即可。
+
+### 3. 日常使用（网页 / 漫画 / 视频）
+
+- **网页双语**：点右侧悬浮球或按 `Alt+A`（主内容）/ `Alt+W`（整页），按 `Alt+T` 切换双语 / 仅译文；选中文字可流式查词翻译，输入框连按三空格或 `//zh 文本` 回车可自动中↔英互译。
+- **漫画 / 图片**：打开漫画章节页点右侧 **`M`** 按钮或按 `Alt+M` 整章并发翻译；任意网页图片 **右键 → 翻译图片 / 还原图片**；悬停按住 `Alt` 瞬切原图；翻错了可在 Popup 底部点 **清30分缓存** 重翻；自建或小众漫画站可在 **设置 → 漫画 / 图片 → 站点白名单** 每行填域名（支持 `*.example.com`、`-排除域名`）。
+- **视频字幕**：YouTube / Netflix 等 200 个站点自动显示双语字幕；无字幕外语视频可双击运行 `native-asr/install-native-host.bat` 并在 **设置 → 视频字幕** 填入 Groq / OpenAI Whisper Key，播放时点右上角 **AI 字幕** 按需转录（`Alt+[` / `Alt+]` 调轴，`Alt+Shift+D` 导出双语 `.srt`）。
 
 ---
 
