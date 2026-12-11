@@ -32,8 +32,23 @@ function hasTag(element: Element, tags: readonly string[]): boolean {
 }
 
 function isVisible(element: Element): boolean {
+  let isContents =
+    (element as HTMLElement).style?.display?.toLowerCase() === "contents";
+  if (!isContents) {
+    try {
+      isContents =
+        element.ownerDocument.defaultView
+          ?.getComputedStyle(element)
+          .display.toLowerCase() === "contents";
+    } catch {
+      // Detached jsdom nodes may not have a usable Window.
+    }
+  }
+
   const checkVisibility = (element as CheckVisibilityElement).checkVisibility;
-  if (typeof checkVisibility === "function") {
+  // Chromium returns false from checkVisibility() for `display: contents` wrappers
+  // even though their children render normally (e.g. BBC News / Tailwind grids).
+  if (!isContents && typeof checkVisibility === "function") {
     try {
       if (
         !checkVisibility.call(element, {
@@ -139,6 +154,16 @@ function isStayOriginal(element: Element, rule: Rule): boolean {
 
 function isAtomic(element: Element, rule: Rule): boolean {
   return matchesAny(element, rule.atomicBlockSelectors ?? []);
+}
+
+function containsBlockDescendant(element: Element, rule: Rule): boolean {
+  if (element.children.length === 0) return false;
+  for (const child of Array.from(element.children)) {
+    if (isBlockElement(child, rule) || containsBlockDescendant(child, rule)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isBreak(node: Node): boolean {
@@ -389,7 +414,10 @@ export function extractParagraphs(root: Node, rule: Rule): Paragraph[] {
         visitElement(element);
         continue;
       }
-      if (isBlockElement(element, rule)) {
+      if (
+        isBlockElement(element, rule) ||
+        containsBlockDescendant(element, rule)
+      ) {
         flush();
         visitElement(element);
         continue;
@@ -421,7 +449,10 @@ export function extractParagraphs(root: Node, rule: Rule): Paragraph[] {
     }
     if (isStayOriginal(element, rule)) return;
 
-    if (isBlockElement(element, rule)) {
+    if (
+      isBlockElement(element, rule) ||
+      containsBlockDescendant(element, rule)
+    ) {
       visitChildren(element, element);
     } else {
       addParagraph(element, Array.from(element.childNodes));

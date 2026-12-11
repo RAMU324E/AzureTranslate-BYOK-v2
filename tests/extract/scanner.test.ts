@@ -263,4 +263,43 @@ describe("paragraph scanner rules", () => {
       ),
     ).toEqual(["Fixture title", "Body paragraph."]);
   });
+
+  it("extracts visible paragraphs inside display:contents wrappers even when checkVisibility returns false", () => {
+    const doc = load(
+      `<section id="outer" style="display: contents"><article><h2>Breaking headline</h2><p>Summary body text.</p></article></section>`,
+    );
+    const outer = doc.getElementById("outer") as Element & {
+      checkVisibility?: () => boolean;
+    };
+    outer.checkVisibility = () => false;
+
+    const paragraphs = extractParagraphs(doc, rule());
+    expect(paragraphs.map((p) => p.text)).toEqual([
+      "Breaking headline",
+      "Summary body text.",
+    ]);
+  });
+
+  it("descends into inline anchors that wrap block-level headline and summary elements", () => {
+    const doc = load(
+      `<div class="card"><a href="/news/1" style="display: inline"><div><h2>Card Headline</h2><p>Card summary paragraph.</p></div></a></div>`,
+    );
+
+    const paragraphs = extractParagraphs(doc, rule());
+    expect(paragraphs.map((p) => ({ tag: p.container.tagName, text: p.text }))).toEqual([
+      { tag: "H2", text: "Card Headline" },
+      { tag: "P", text: "Card summary paragraph." },
+    ]);
+  });
+
+  it("preserves inline math formulas as placeholders instead of dropping them", () => {
+    const doc = load(
+      `<p>Hidden states <math class="ltx_Math"><msub><mi>h</mi><mi>t</mi></msub></math> depend on time.</p>`,
+    );
+
+    const paragraphs = extractParagraphs(doc, rule());
+    expect(paragraphs).toHaveLength(1);
+    expect(paragraphs[0]?.text).toBe("Hidden states {1} depend on time.");
+    expect(paragraphs[0]?.placeholders.get("1")?.tagName.toLowerCase()).toBe("math");
+  });
 });

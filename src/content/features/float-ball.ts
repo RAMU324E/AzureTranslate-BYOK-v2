@@ -728,12 +728,27 @@ export function init(ctx: FeatureContext): () => void {
       .catch(() => undefined);
   };
 
+  const isContextInvalidated = (): boolean => {
+    try {
+      const rt = (
+        globalThis as unknown as { chrome?: { runtime?: { id?: string } } }
+      ).chrome?.runtime;
+      return Boolean(rt && !rt.id);
+    } catch {
+      return true;
+    }
+  };
+
   const onClick = (): void => {
     if (suppressClick) {
       suppressClick = false;
       return;
     }
     closeMenu();
+    if (isContextInvalidated()) {
+      showDockToast("扩展已更新，请刷新页面或右键翻译");
+      return;
+    }
     try {
       ctx.toggleTranslate();
     } finally {
@@ -743,6 +758,10 @@ export function init(ctx: FeatureContext): () => void {
 
   const onMangaSlotClick = (): void => {
     closeMenu();
+    if (isContextInvalidated()) {
+      showDockToast("扩展已更新，请刷新页面或右键翻译");
+      return;
+    }
     mangaClickHandler?.();
   };
 

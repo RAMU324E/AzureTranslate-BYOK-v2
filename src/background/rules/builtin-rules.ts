@@ -6,10 +6,16 @@ const github: Rule = {
   id: "github",
   matches: ["*://github.com/*"],
   selectors: [
+    ".markdown-body",
     ".js-comment-body",
     "[data-testid='issue-body']",
     "[data-testid='issue-comment-body']",
-    "#readme .markdown-body",
+    ".js-issue-title",
+    "[data-testid='issue-title']",
+    ".markdown-title",
+    ".BorderGrid-cell p.f4",
+    ".f4.my-3",
+    "[itemprop='description']",
   ],
   excludeSelectors: [
     "nav",
@@ -21,16 +27,16 @@ const github: Rule = {
     ".blob-wrapper",
     ".highlight",
     "pre",
-    "code",
     ".diff-table",
     ".js-diff-entry",
     "[data-testid='diff-view']",
   ],
+  stayOriginalTags: ["CODE", "KBD", "SAMP"],
   atomicBlockSelectors: [
     ".js-comment-body > p",
     "[data-testid='issue-body'] p",
     "[data-testid='issue-comment-body'] p",
-    "#readme .markdown-body > p",
+    ".markdown-body > p",
   ],
   mutationExcludeSelectors: [
     ".js-notification-shelf",
@@ -213,11 +219,13 @@ const wikipedia: Rule = {
   mutationExcludeSelectors: [".mw-portlet", ".vector-sticky-header"],
 };
 
-/** arXiv: translate abstract text and descriptive fields on result listings, not formulae. */
+/** arXiv: translate abstracts, result listings, and HTML paper prose while preserving equations. */
 const arxiv: Rule = {
   id: "arxiv",
   matches: ["*://arxiv.org/*", "*://*.arxiv.org/*"],
   selectors: [
+    "h1.title",
+    ".title.mathjax",
     "blockquote.abstract",
     ".abstract.mathjax",
     ".list-title",
@@ -225,8 +233,24 @@ const arxiv: Rule = {
     ".list-comments",
     ".list-journal-ref",
     ".list-subjects",
+    ".ltx_title",
+    ".ltx_abstract",
+    ".ltx_p",
+    ".ltx_caption",
+    ".ltx_theorem",
+    ".ltx_proof",
   ],
-  excludeSelectors: [".MathJax", "math", "pre", "code", "nav"],
+  excludeSelectors: [
+    ".ltx_equation",
+    ".ltx_equationgroup",
+    ".ltx_page_navbar",
+    ".ltx_bibliography",
+    ".ltx_authors",
+    "pre",
+    "nav",
+  ],
+  stayOriginalTags: ["MATH", "CODE"],
+  stayOriginalSelectors: [".MathJax", ".ltx_Math", ".katex", ".ltx_cite"],
   atomicBlockSelectors: [
     "blockquote.abstract",
     ".list-title",
@@ -234,6 +258,8 @@ const arxiv: Rule = {
     ".list-comments",
     ".list-journal-ref",
     ".list-subjects",
+    ".ltx_p",
+    ".ltx_caption",
   ],
 };
 

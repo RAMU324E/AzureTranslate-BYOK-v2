@@ -54,7 +54,7 @@ describe("builtinRules", () => {
       builtinRules.map((rule) => [rule.id, rule]),
     );
 
-    expect(byId.github.selectors).toContain("#readme .markdown-body");
+    expect(byId.github.selectors).toContain(".markdown-body");
     expect(byId.github.excludeSelectors).toContain(".diff-table");
     expect(byId.twitter.selectors).toEqual(["[data-testid='tweetText']"]);
     expect(byId.twitter.excludeSelectors).toContain(

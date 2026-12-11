@@ -127,14 +127,10 @@ export function Popup(): preact.JSX.Element {
       return;
     }
     try {
-      await sendTabMessageWithRecover(
-        activeTab.id,
-        {
-          type: "toggleTranslate",
-          tabId: activeTab.id,
-        },
-        { frameId: 0 },
-      );
+      await sendTabMessageWithRecover(activeTab.id, {
+        type: "toggleTranslate",
+        tabId: activeTab.id,
+      });
       setTranslated((value) => !value);
       setToggleError(false);
     } catch {
@@ -145,13 +141,9 @@ export function Popup(): preact.JSX.Element {
   const triggerManga = async (): Promise<void> => {
     if (activeTab.id === undefined) return;
     try {
-      await sendTabMessageWithRecover(
-        activeTab.id,
-        {
-          type: "byok_manga_toggle_chapter",
-        },
-        { frameId: 0 },
-      );
+      await sendTabMessageWithRecover(activeTab.id, {
+        type: "byok_manga_toggle_chapter",
+      });
       setMenuStatus("已触发当前页漫画翻译");
     } catch {
       setMenuStatus("当前页面未就绪，请刷新后重试");

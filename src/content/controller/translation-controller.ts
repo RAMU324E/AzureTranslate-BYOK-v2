@@ -36,6 +36,7 @@ import {
   injectStyles,
   markTranslated,
   removeAll as removeRenderedTranslations,
+  removeTranslation,
   renderTranslation,
   setError,
   setLoading,
@@ -799,12 +800,26 @@ export class TranslationController implements PageControllerActions {
     decode: boolean,
   ): void {
     try {
+      const mode = this.currentMode();
+      const normalizeCompare = (value: string) =>
+        value.replace(/\s+/g, " ").trim().toLowerCase();
+      if (
+        mode === "dual" &&
+        normalizeCompare(text) === normalizeCompare(paragraph.text)
+      ) {
+        removeTranslation(paragraph as Paragraph);
+        this.pendingIds.delete(paragraph.id);
+        this.errorIds.delete(paragraph.id);
+        this.renderedIds.add(paragraph.id);
+        this.emitState();
+        return;
+      }
       const fragment = decode
         ? decodePlaceholders(text, paragraph.placeholders, PLACEHOLDER_STYLE)
         : document.createDocumentFragment();
       if (!decode) fragment.append(text);
       renderTranslation(paragraph as Paragraph, fragment, {
-        mode: this.currentMode(),
+        mode,
         theme: this.currentTheme(),
         wrapperTag: "font",
         prefix:

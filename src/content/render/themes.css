@@ -211,13 +211,28 @@
   white-space: pre-wrap !important;
 }
 
+.imt-loading {
+  display: inline-flex !important;
+  align-items: center !important;
+  vertical-align: middle !important;
+  min-height: 1.1em;
+}
+
 .imt-loading::after {
+  content: "";
   display: inline-block;
-  min-width: 1.2em;
-  animation: imt-loading-dots 1s steps(4, end) infinite;
-  content: "…";
-  overflow: hidden;
-  vertical-align: bottom;
+  width: 0.85em;
+  height: 0.85em;
+  min-width: 11px;
+  min-height: 11px;
+  max-width: 16px;
+  max-height: 16px;
+  margin-inline-start: 0.22em;
+  border: 1.8px solid rgba(140, 125, 114, 0.32);
+  border-top-color: var(--imt-accent-color, #c25a43);
+  border-radius: 50%;
+  box-sizing: border-box;
+  animation: imt-spin 0.72s linear infinite;
 }
 
 .imt-error {
@@ -236,13 +251,9 @@
   padding: 0 0.2em;
 }
 
-@keyframes imt-loading-dots {
-  0% {
-    width: 0;
-  }
-
-  100% {
-    width: 1.2em;
+@keyframes imt-spin {
+  to {
+    transform: rotate(360deg);
   }
 }
 
