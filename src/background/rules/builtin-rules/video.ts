@@ -74,10 +74,6 @@ export const videoRules = [
     matches: ["*://www.primevideo.com/*", "*://*.amazon.com/*video*"],
   },
   {
-    id: "ported-coursera",
-    matches: ["*://www.coursera.org/*", "*://*.coursera.org/*"],
-  },
-  {
     additionalExcludeSelectors: [
       "[data-purpose='captions-cue-text']",
       ".shaka-text-container",

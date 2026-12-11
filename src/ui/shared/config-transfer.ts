@@ -1,10 +1,356 @@
-import { migrateConfig } from "../../shared/config";
+import {
+  DEFAULT_MANGA_CONFIG,
+  DEFAULT_SERVICES,
+  migrateConfig,
+  reasoningEffortSchema,
+} from "../../shared/config";
 import type { KConfig } from "../../shared/k-types";
-import type { Config } from "../../shared/types";
+import { normalizeLang } from "../../shared/lang";
+import { DEFAULT_SUBTITLE_CONFIG } from "../../shared/subtitle-types";
+import type {
+  Config,
+  GlossaryEntry,
+  MangaConfig,
+  ReasoningEffort,
+  ServiceConfig,
+  ServiceKind,
+} from "../../shared/types";
 
 export type ConfigImportResult =
   | { ok: true; config: KConfig }
   | { ok: false; reason: "invalid-json" | "invalid-schema" };
+
+export interface ImportedConfigResult {
+  patch: Partial<Config>;
+  /** Partial fields extracted for v1 lossless merge without clobbering untouched v2 defaults. */
+  v1MangaPatch?: Partial<MangaConfig>;
+  v1SubtitlePatch?: Partial<Config["subtitle"]>;
+  sourceFormat: "v2" | "v1";
+  summary: string;
+}
+
+const RECOGNIZED_V2_KEYS = new Set<string>([
+  "version",
+  "targetLanguage",
+  "sourceLanguage",
+  "translationMode",
+  "theme",
+  "font",
+  "service",
+  "services",
+  "shortcuts",
+  "alwaysTranslateSites",
+  "neverTranslateSites",
+  "alwaysTranslateLangs",
+  "neverTranslateLangs",
+  "glossaries",
+  "userRules",
+  "uiLanguage",
+  "uiTheme",
+  "input",
+  "hover",
+  "selection",
+  "floatBall",
+  "subtitle",
+  "manga",
+  "pdf",
+  "sidePanel",
+  "aiWriting",
+  "translationModeUrlPattern",
+  "translationModeLanguagePattern",
+  "translationThemePatterns",
+  "translateMainOnly",
+  "translateToPageEndImmediately",
+  "immediateTranslationConcurrency",
+  "translationMask",
+  "enableEditTranslation",
+  "hoverTranslateDirectly",
+  "videoSubtitlePreTranslation",
+  "mainFrameMinTextCount",
+  "contextWordLimit",
+  "translationFontSize",
+  "translationColor",
+  "translationLineHeight",
+  "globalCustomCss",
+  "remoteRules",
+  "searchEnhancement",
+  "cache",
+]);
+
+const VALID_SERVICE_KINDS = new Set<string>([
+  "openai-compatible",
+  "claude",
+  "gemini",
+  "google",
+  "bing",
+  "azure-translator",
+  "deepl",
+  "deepl-pro",
+  "deeplx",
+  "volc",
+  "tencent",
+  "baidu",
+  "youdao",
+  "caiyun",
+  "aliyun",
+  "papago",
+  "yandex-free",
+  "transmart",
+  "niutrans",
+  "openl",
+  "azure-openai",
+  "custom-http",
+  "mock",
+]);
+
+const OPENAI_PRESET_IDS = new Set([
+  "deepseek",
+  "qwen",
+  "kimi",
+  "zhipu",
+  "siliconcloud",
+  "groq",
+  "openrouter",
+  "grok",
+  "ollama",
+  "mistral",
+  "doubao",
+  "hunyuan",
+  "lingyiwanwu",
+  "stepfun",
+  "qianfan",
+  "minimax",
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
+}
+
+function finiteNumber(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim()) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+function stringList(value: unknown): string[] | undefined {
+  if (Array.isArray(value)) {
+    const list = value
+      .map((item) => nonEmptyString(item))
+      .filter((item): item is string => Boolean(item));
+    return list.length ? Array.from(new Set(list)) : undefined;
+  }
+  if (typeof value === "string") {
+    const list = value
+      .split(/[\r\n,]+/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    return list.length ? Array.from(new Set(list)) : undefined;
+  }
+  return undefined;
+}
+
+function parseReasoningEffort(value: unknown): ReasoningEffort | undefined {
+  const parsed = reasoningEffortSchema.safeParse(value);
+  return parsed.success ? parsed.data : undefined;
+}
+
+function splitApiUrl(rawUrl: string): { baseUrl?: string; apiPath?: string } {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return {};
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return {};
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return {};
+
+  const pathname = parsed.pathname.replace(/\/+$/, "");
+  const suffixMatchers = [
+    /\/chat\/completions$/i,
+    /\/responses$/i,
+    /\/messages$/i,
+    /\/completions$/i,
+  ];
+  for (const matcher of suffixMatchers) {
+    const match = pathname.match(matcher);
+    if (match) {
+      const apiPath = match[0];
+      const prefix = pathname.slice(0, pathname.length - apiPath.length);
+      return {
+        baseUrl: `${parsed.origin}${prefix}`,
+        apiPath,
+      };
+    }
+  }
+
+  const geminiModelMatch = pathname.match(/^(.*)\/models\/[^/]+(?::[a-z]+)?$/i);
+  if (geminiModelMatch) {
+    return {
+      baseUrl: `${parsed.origin}${geminiModelMatch[1] ?? ""}`,
+    };
+  }
+
+  return {
+    baseUrl: `${parsed.origin}${pathname}`,
+  };
+}
+
+function stripOAuthFields(
+  services: Record<string, ServiceConfig>,
+): Record<string, ServiceConfig> {
+  return Object.fromEntries(
+    Object.entries(services).map(([id, service]) => {
+      const copy = { ...service } as Record<string, unknown>;
+      delete copy.accessToken;
+      delete copy.refreshToken;
+      delete copy.idToken;
+      delete copy.access_token;
+      delete copy.refresh_token;
+      delete copy.id_token;
+      return [id, copy as unknown as ServiceConfig];
+    }),
+  );
+}
+
+function mapV1ServiceIdAndKind(
+  rawId: string,
+  rawConfig: Record<string, unknown>,
+): { id: string; kind: ServiceKind } | undefined {
+  const normalizedId = rawId.trim();
+  if (!normalizedId) return undefined;
+  const lower = normalizedId.toLowerCase();
+  const explicitKind = nonEmptyString(
+    rawConfig.kind ?? rawConfig.type ?? rawConfig.provider,
+  )?.toLowerCase();
+
+  if (explicitKind && VALID_SERVICE_KINDS.has(explicitKind)) {
+    const targetId = lower === "openai" ? "openai-compatible" : normalizedId;
+    return { id: targetId, kind: explicitKind as ServiceKind };
+  }
+  if (
+    lower === "openai" ||
+    lower === "openai-compatible" ||
+    lower === "chatgpt"
+  ) {
+    return { id: "openai-compatible", kind: "openai-compatible" };
+  }
+  if (lower === "claude" || lower.includes("claude") || lower.includes("anthropic")) {
+    return { id: lower === "claude" ? "claude" : normalizedId, kind: "claude" };
+  }
+  if (lower === "gemini" || lower.includes("gemini")) {
+    return { id: lower === "gemini" ? "gemini" : normalizedId, kind: "gemini" };
+  }
+  if (OPENAI_PRESET_IDS.has(lower)) {
+    return { id: lower, kind: "openai-compatible" };
+  }
+  if (
+    lower.startsWith("custom-openai") ||
+    lower.startsWith("openai-") ||
+    /^custom\d*$/i.test(lower)
+  ) {
+    return { id: normalizedId, kind: "openai-compatible" };
+  }
+  if (lower === "custom-http" || explicitKind === "custom") {
+    return { id: normalizedId, kind: "custom-http" };
+  }
+  if (VALID_SERVICE_KINDS.has(lower)) {
+    return { id: lower, kind: lower as ServiceKind };
+  }
+  if (
+    rawConfig.APIKEY !== undefined ||
+    rawConfig.apiKey !== undefined ||
+    rawConfig.apiUrl !== undefined ||
+    rawConfig.baseUrl !== undefined ||
+    rawConfig.model !== undefined
+  ) {
+    return { id: normalizedId, kind: "openai-compatible" };
+  }
+  return undefined;
+}
+
+function isV2Payload(obj: Record<string, unknown>): boolean {
+  if (isRecord(obj.services)) {
+    const entries = Object.values(obj.services);
+    if (
+      entries.some(
+        (entry) => isRecord(entry) && typeof entry.kind === "string",
+      )
+    ) {
+      return true;
+    }
+  }
+  if (typeof obj.version === "number" && !isV1Payload(obj)) {
+    return true;
+  }
+  return false;
+}
+
+function isV1Payload(obj: Record<string, unknown>): boolean {
+  const v1Keys = [
+    "translationServices",
+    "userTranslationServices",
+    "generalRule",
+    "clientImageTranslationService",
+    "translationTheme",
+    "customMangaSites",
+    "byokMangaCustomSites",
+    "mangaCustomSites",
+    "mangaConcurrency",
+    "mangaTextDirection",
+    "mangaFontFamily",
+    "mangaFontScale",
+    "mangaGlossary",
+    "mangaPreloadScreens",
+    "byokAsrApiUrl",
+    "byokAsrApiKey",
+    "byokAsrModel",
+    "byokAsrLanguage",
+    "asrApiUrl",
+    "asrApiKey",
+    "asrModel",
+    "asrLanguage",
+    "userConfig",
+    "fullLocalUserConfig",
+  ];
+  return v1Keys.some((key) => key in obj);
+}
+
+function unwrapV1Root(obj: Record<string, unknown>): Record<string, unknown> {
+  const fullLocal = isRecord(obj.fullLocalUserConfig)
+    ? obj.fullLocalUserConfig
+    : undefined;
+  const userCfg = isRecord(obj.userConfig) ? obj.userConfig : undefined;
+  if (!fullLocal && !userCfg) return obj;
+  return {
+    ...(fullLocal ?? {}),
+    ...(userCfg ?? {}),
+    ...obj,
+  };
+}
+
+function parseGlossaries(value: unknown): GlossaryEntry[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const entries: GlossaryEntry[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) continue;
+    const k = nonEmptyString(item.k ?? item.source ?? item.from ?? item.term);
+    const v = nonEmptyString(item.v ?? item.target ?? item.to ?? item.translation);
+    if (!k || !v) continue;
+    const domain = nonEmptyString(item.domain);
+    entries.push(domain ? { k, v, domain } : { k, v });
+  }
+  return entries.length ? entries : undefined;
+}
 
 export function serializeConfig(
   config: Config | KConfig,
@@ -46,4 +392,431 @@ export function parseConfigImport(text: string): ConfigImportResult {
   } catch {
     return { ok: false, reason: "invalid-schema" };
   }
+}
+
+/**
+ * Parse either a v2 exported config or a legacy v1 / BYOK config JSON string
+ * into a safe partial v2 config patch with a human-readable, secret-free summary.
+ */
+export function parseImportedConfig(raw: string): ImportedConfigResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("无效的 JSON 配置文件");
+  }
+  if (!isRecord(parsed)) {
+    throw new Error("配置文件必须是 JSON 对象");
+  }
+
+  if (isV2Payload(parsed)) {
+    const migrated = migrateConfig(parsed);
+    const { version: _version, ...rest } = migrated;
+    const patch: Partial<Config> = {
+      ...rest,
+      services: stripOAuthFields(migrated.services),
+    };
+    const enabledCount = Object.values(migrated.services).filter(
+      (svc) => svc.enabled,
+    ).length;
+    const sections = [`${enabledCount} 个已启用翻译服务`];
+    if (migrated.manga?.customSites) sections.push("漫画站点");
+    if (migrated.subtitle?.asrApiKey || migrated.subtitle?.asrApiUrl) {
+      sections.push("ASR 设置");
+    }
+    return {
+      patch,
+      sourceFormat: "v2",
+      summary: `已导入 v2 配置：${sections.join("、")}`,
+    };
+  }
+
+  if (!isV1Payload(parsed)) {
+    const hasRecognizedKey = Object.keys(parsed).some((key) =>
+      RECOGNIZED_V2_KEYS.has(key),
+    );
+    if (!hasRecognizedKey) {
+      throw new Error("未识别的配置格式");
+    }
+    // Attempt v2 schema validation for minimal partial v2 objects (e.g. targetLanguage / theme)
+    const migrated = migrateConfig(parsed);
+    const { version: _version, ...rest } = migrated;
+    return {
+      patch: {
+        ...rest,
+        services: stripOAuthFields(migrated.services),
+      },
+      sourceFormat: "v2",
+      summary: "已导入 v2 配置",
+    };
+  }
+
+  const root = unwrapV1Root(parsed);
+  const patch: Partial<Config> = {};
+  const summaryParts: string[] = [];
+  const serviceSummaryLabels = new Set<string>();
+
+  // 1. Services from translationServices / userTranslationServices
+  const importedServices: Record<string, ServiceConfig> = {};
+  let importedAnyService = false;
+  const rawServiceBuckets: Array<Record<string, unknown>> = [];
+  if (isRecord(root.translationServices)) {
+    rawServiceBuckets.push(root.translationServices);
+  }
+  if (isRecord(root.userTranslationServices)) {
+    rawServiceBuckets.push(root.userTranslationServices);
+  }
+
+  for (const bucket of rawServiceBuckets) {
+    for (const [rawId, rawEntry] of Object.entries(bucket)) {
+      if (!isRecord(rawEntry)) continue;
+      const mapped = mapV1ServiceIdAndKind(rawId, rawEntry);
+      if (!mapped) continue;
+
+      const apiKey = nonEmptyString(
+        rawEntry.APIKEY ?? rawEntry.apiKey ?? rawEntry.key,
+      );
+      const rawUrl = nonEmptyString(
+        rawEntry.apiUrl ?? rawEntry.baseUrl ?? rawEntry.url,
+      );
+      const splitUrl = rawUrl ? splitApiUrl(rawUrl) : {};
+      const explicitPath = nonEmptyString(rawEntry.apiPath);
+      const model = nonEmptyString(rawEntry.model);
+      const name = nonEmptyString(
+        rawEntry.name ?? rawEntry.label ?? rawEntry.displayName,
+      );
+      const promptSystem = nonEmptyString(
+        rawEntry.promptSystem ?? rawEntry.systemPrompt ?? rawEntry.prompt,
+      );
+      const promptUser = nonEmptyString(
+        rawEntry.promptUser ?? rawEntry.userPrompt,
+      );
+      const temperature = finiteNumber(rawEntry.temperature);
+      const maxTokensRaw = finiteNumber(rawEntry.maxTokens);
+      const maxTokens =
+        maxTokensRaw !== undefined && maxTokensRaw > 0
+          ? Math.round(maxTokensRaw)
+          : undefined;
+      const reasoningEffort = parseReasoningEffort(rawEntry.reasoningEffort);
+      const hasCredentialsOrEndpoint = Boolean(
+        apiKey || splitUrl.baseUrl || model || promptSystem,
+      );
+      if (!hasCredentialsOrEndpoint && rawEntry.enabled !== true) continue;
+
+      const existing = importedServices[mapped.id] ?? DEFAULT_SERVICES[mapped.id];
+      const nextService: ServiceConfig = {
+        ...(existing ?? {}),
+        kind: mapped.kind,
+        enabled:
+          typeof rawEntry.enabled === "boolean"
+            ? rawEntry.enabled
+            : hasCredentialsOrEndpoint,
+      };
+      if (name) nextService.name = name;
+      if (apiKey) nextService.apiKey = apiKey;
+      if (splitUrl.baseUrl) nextService.baseUrl = splitUrl.baseUrl;
+      if (explicitPath ?? splitUrl.apiPath) {
+        nextService.apiPath = explicitPath ?? splitUrl.apiPath;
+      }
+      if (model) nextService.model = model;
+      if (promptSystem) {
+        nextService.prompt = promptSystem;
+        nextService.promptSystem = promptSystem;
+      }
+      if (promptUser) nextService.promptUser = promptUser;
+      if (temperature !== undefined) nextService.temperature = temperature;
+      if (maxTokens !== undefined) nextService.maxTokens = maxTokens;
+      if (reasoningEffort) nextService.reasoningEffort = reasoningEffort;
+
+      importedServices[mapped.id] = nextService;
+      importedAnyService = true;
+
+      if (mapped.id === "deepseek") serviceSummaryLabels.add("DeepSeek 服务");
+      else if (mapped.kind === "claude") serviceSummaryLabels.add("Claude 服务");
+      else if (mapped.kind === "gemini") serviceSummaryLabels.add("Gemini 服务");
+      else if (mapped.kind === "openai-compatible") {
+        serviceSummaryLabels.add("OpenAI 兼容服务");
+      } else {
+        serviceSummaryLabels.add("翻译服务");
+      }
+    }
+  }
+
+  if (importedAnyService) {
+    patch.services = importedServices;
+    summaryParts.push(...serviceSummaryLabels);
+  }
+
+  const rawActiveService = nonEmptyString(
+    root.translationService ??
+      (isRecord(root.userTranslationServices)
+        ? root.userTranslationServices.translationService
+        : undefined),
+  );
+  if (rawActiveService) {
+    const normalizedService =
+      rawActiveService.toLowerCase() === "openai"
+        ? "openai-compatible"
+        : rawActiveService;
+    if (
+      importedServices[normalizedService] ||
+      DEFAULT_SERVICES[normalizedService]
+    ) {
+      patch.service = normalizedService;
+    }
+  }
+
+  // 2. General translation preferences
+  const preferenceImported: string[] = [];
+  const rawTargetLang = nonEmptyString(root.targetLanguage);
+  if (rawTargetLang) {
+    const normalized = normalizeLang(rawTargetLang);
+    if (normalized !== "auto") {
+      patch.targetLanguage = normalized;
+      preferenceImported.push("targetLanguage");
+    }
+  }
+  const rawSourceLang = nonEmptyString(root.sourceLanguage);
+  if (rawSourceLang) {
+    patch.sourceLanguage = normalizeLang(rawSourceLang);
+  }
+  const rawMode = nonEmptyString(root.translationMode)?.toLowerCase();
+  if (rawMode === "dual") {
+    patch.translationMode = "dual";
+    preferenceImported.push("translationMode");
+  } else if (rawMode === "translation" || rawMode === "only") {
+    patch.translationMode = "translation";
+    preferenceImported.push("translationMode");
+  }
+  const rawTheme = nonEmptyString(root.translationTheme ?? root.theme);
+  if (rawTheme) {
+    patch.theme = rawTheme;
+    preferenceImported.push("theme");
+  }
+  if (
+    root.uiTheme === "system" ||
+    root.uiTheme === "light" ||
+    root.uiTheme === "dark"
+  ) {
+    patch.uiTheme = root.uiTheme;
+  }
+  if (preferenceImported.length) {
+    summaryParts.push("翻译偏好");
+  }
+
+  // 3. Manga settings
+  const generalRule = isRecord(root.generalRule) ? root.generalRule : {};
+  const imageRuleBase = isRecord(generalRule.imageRule)
+    ? generalRule.imageRule
+    : {};
+  const imageRuleAdd = isRecord(generalRule["imageRule.add"])
+    ? generalRule["imageRule.add"]
+    : {};
+  const mangaRaw = isRecord(root.manga) ? root.manga : {};
+  const mangaSources = [imageRuleBase, imageRuleAdd, mangaRaw, root];
+
+  const pickManga = (...keys: string[]): unknown => {
+    for (let i = mangaSources.length - 1; i >= 0; i -= 1) {
+      const source = mangaSources[i]!;
+      for (const key of keys) {
+        if (source[key] !== undefined && source[key] !== null) {
+          return source[key];
+        }
+      }
+    }
+    return undefined;
+  };
+
+  const mangaPatch: Partial<MangaConfig> = {};
+  const rawVisionService = nonEmptyString(
+    pickManga("clientImageTranslationService", "visionService") ??
+      (isRecord(root.userTranslationServices)
+        ? root.userTranslationServices.clientImageTranslationService
+        : undefined),
+  );
+  if (rawVisionService) {
+    mangaPatch.visionService =
+      rawVisionService.toLowerCase() === "openai"
+        ? "openai-compatible"
+        : rawVisionService;
+  }
+
+  const rawCustomSites = pickManga(
+    "customMangaSites",
+    "byokMangaCustomSites",
+    "mangaCustomSites",
+    "customSites",
+  );
+  if (Array.isArray(rawCustomSites)) {
+    const joined = rawCustomSites
+      .map((s) => nonEmptyString(s))
+      .filter((s): s is string => Boolean(s))
+      .join("\n");
+    if (joined) mangaPatch.customSites = joined;
+  } else {
+    const str = nonEmptyString(rawCustomSites);
+    if (str) mangaPatch.customSites = str;
+  }
+
+  const rawConcurrency = finiteNumber(
+    pickManga("mangaConcurrency", "concurrency"),
+  );
+  if (rawConcurrency !== undefined) {
+    mangaPatch.concurrency = Math.min(20, Math.max(1, Math.round(rawConcurrency)));
+  }
+
+  const rawDirection = nonEmptyString(
+    pickManga("mangaTextDirection", "mangaDirection", "direction"),
+  )?.toLowerCase();
+  if (
+    rawDirection === "vertical" ||
+    rawDirection === "horizontal" ||
+    rawDirection === "auto"
+  ) {
+    mangaPatch.direction = rawDirection;
+  }
+
+  const rawFontFamily = nonEmptyString(
+    pickManga("mangaFontFamily", "fontFamily"),
+  )?.toLowerCase();
+  if (
+    rawFontFamily === "default" ||
+    rawFontFamily === "rounded" ||
+    rawFontFamily === "serif" ||
+    rawFontFamily === "yahei" ||
+    rawFontFamily === "custom"
+  ) {
+    mangaPatch.fontFamily = rawFontFamily;
+  }
+
+  const rawCustomFont = nonEmptyString(
+    pickManga("mangaCustomFont", "customFont"),
+  );
+  if (rawCustomFont) mangaPatch.customFont = rawCustomFont;
+
+  const rawFontScale = finiteNumber(pickManga("mangaFontScale", "fontScale"));
+  if (rawFontScale !== undefined) {
+    mangaPatch.fontScale = Math.min(1.35, Math.max(0.75, rawFontScale));
+  }
+
+  const rawMangaGlossary = pickManga("mangaGlossary", "glossary");
+  if (Array.isArray(rawMangaGlossary)) {
+    const joined = rawMangaGlossary
+      .map((s) => nonEmptyString(s))
+      .filter((s): s is string => Boolean(s))
+      .join("\n");
+    if (joined) mangaPatch.glossary = joined;
+  } else {
+    const str = nonEmptyString(rawMangaGlossary);
+    if (str) mangaPatch.glossary = str;
+  }
+
+  const rawPreloadScreens = pickManga("mangaPreloadScreens", "preloadScreens");
+  if (typeof rawPreloadScreens === "number" && Number.isFinite(rawPreloadScreens)) {
+    mangaPatch.preloadScreens = String(rawPreloadScreens);
+  } else {
+    const str = nonEmptyString(rawPreloadScreens);
+    if (str) mangaPatch.preloadScreens = str;
+  }
+
+  let v1MangaPatch: Partial<MangaConfig> | undefined;
+  if (Object.keys(mangaPatch).length > 0) {
+    v1MangaPatch = mangaPatch;
+    patch.manga = {
+      ...DEFAULT_MANGA_CONFIG,
+      ...mangaPatch,
+    };
+    if (mangaPatch.customSites) summaryParts.push("漫画站点");
+    if (
+      Object.keys(mangaPatch).some((key) => key !== "customSites")
+    ) {
+      summaryParts.push("漫画设置");
+    }
+  }
+
+  // 4. Video ASR settings
+  const subtitleRuleBase = isRecord(generalRule.subtitleRule)
+    ? generalRule.subtitleRule
+    : {};
+  const subtitleRuleAdd = isRecord(generalRule["subtitleRule.add"])
+    ? generalRule["subtitleRule.add"]
+    : {};
+  const subtitleRaw = isRecord(root.subtitle) ? root.subtitle : {};
+  const subtitleSources = [subtitleRuleBase, subtitleRuleAdd, subtitleRaw, root];
+
+  const pickAsr = (...keys: string[]): string | undefined => {
+    for (let i = subtitleSources.length - 1; i >= 0; i -= 1) {
+      const source = subtitleSources[i]!;
+      for (const key of keys) {
+        const val = nonEmptyString(source[key]);
+        if (val) return val;
+      }
+    }
+    return undefined;
+  };
+
+  const asrApiUrl = pickAsr("byokAsrApiUrl", "asrApiUrl");
+  const asrApiKey = pickAsr("byokAsrApiKey", "asrApiKey");
+  const asrModel = pickAsr("byokAsrModel", "asrModel");
+  const asrLanguage = pickAsr("byokAsrLanguage", "asrLanguage");
+
+  let v1SubtitlePatch: Partial<Config["subtitle"]> | undefined;
+  if (asrApiUrl || asrApiKey || asrModel || asrLanguage) {
+    v1SubtitlePatch = {
+      asrEnabled: true,
+      ...(asrApiUrl ? { asrApiUrl } : {}),
+      ...(asrApiKey ? { asrApiKey } : {}),
+      ...(asrModel ? { asrModel } : {}),
+      ...(asrLanguage ? { asrLanguage } : {}),
+    };
+    patch.subtitle = {
+      ...DEFAULT_SUBTITLE_CONFIG,
+      ...v1SubtitlePatch,
+    };
+    summaryParts.push("ASR 设置");
+  }
+
+  // 5. Always / Never translate sites & glossaries
+  const urlPattern = isRecord(generalRule.translationUrlPattern)
+    ? generalRule.translationUrlPattern
+    : {};
+  const alwaysSites = stringList(
+    root.alwaysTranslateSites ?? urlPattern.matches,
+  );
+  const neverSites = stringList(
+    root.neverTranslateSites ?? urlPattern.excludeMatches,
+  );
+  if (alwaysSites) patch.alwaysTranslateSites = alwaysSites;
+  if (neverSites) patch.neverTranslateSites = neverSites;
+  if (alwaysSites || neverSites) {
+    summaryParts.push("站点规则");
+  }
+
+  const glossaries = parseGlossaries(root.glossaries ?? root.customTerms);
+  if (glossaries) {
+    patch.glossaries = glossaries;
+    summaryParts.push("术语表");
+  }
+
+  // Validate merged result through migrateConfig so downstream saveConfig never fails
+  migrateConfig({
+    ...patch,
+    services: {
+      ...DEFAULT_SERVICES,
+      ...(patch.services ?? {}),
+    },
+  });
+
+  const uniqueSummary = Array.from(new Set(summaryParts));
+  const summary = uniqueSummary.length
+    ? `已导入 v1 配置：${uniqueSummary.join("、")}`
+    : "已导入 v1 配置";
+
+  return {
+    patch,
+    ...(v1MangaPatch ? { v1MangaPatch } : {}),
+    ...(v1SubtitlePatch ? { v1SubtitlePatch } : {}),
+    sourceFormat: "v1",
+    summary,
+  };
 }

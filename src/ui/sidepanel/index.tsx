@@ -18,6 +18,7 @@ import {
   t,
 } from "../shared/i18n";
 import { useKConfig } from "../shared/k-config";
+import { applyUiTheme, type UiTheme } from "../shared/theme";
 import "../shared/styles.css";
 import "./sidepanel.css";
 
@@ -51,6 +52,10 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
     [assistant],
   );
   const { config, error, updateConfig } = useKConfig();
+  const uiTheme = (config as { uiTheme?: UiTheme } | undefined)?.uiTheme;
+  useEffect(() => {
+    applyUiTheme(uiTheme);
+  }, [uiTheme]);
   const [activeTab, setActiveTab] = useState<PanelTab>("translate");
   const [tabId, setTabId] = useState<number>();
   const [page, setPage] = useState<PageState>();
@@ -108,9 +113,9 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
   const service = config.sidePanel.service ?? config.service;
   const targetLanguage =
     config.sidePanel.targetLanguage ?? config.targetLanguage;
-  const serviceOptions = Object.keys(config.services).map((id) => ({
+  const serviceOptions = Object.entries(config.services).map(([id, svc]) => ({
     value: id,
-    label: serviceName(id),
+    label: (svc as { name?: string }).name || serviceName(id),
   }));
   const languageOptions = LANGUAGE_CODES.filter((code) => code !== "auto").map(
     (code) => ({ value: code, label: languageName(code) }),

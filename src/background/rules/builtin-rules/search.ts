@@ -39,6 +39,14 @@ export const searchRules = [
     matches: ["*://*.bing.com/*"],
   },
   {
+    additionalExcludeSelectors: [
+      "[data-testid='result-extras-url-link']",
+      "header",
+      ".header-wrap",
+    ],
+    additionalInjectedCss: [
+      "[data-result='snippet'] { -webkit-line-clamp: unset !important; max-height: unset !important; }",
+    ],
     id: "ported-duckduckgo",
     matches: ["*://duckduckgo.com/*", "*://*.duckduckgo.com/*"],
   },
@@ -60,10 +68,6 @@ export const searchRules = [
     atomicBlockSelectors: ["h3 a[data-clk]"],
     id: "ported-google-scholar",
     matches: ["*://scholar.google.*/*"],
-  },
-  {
-    id: "ported-brave-search",
-    matches: ["*://search.brave.com/*"],
   },
   {
     excludeMatches: ["https://followin.io/*"],
@@ -97,13 +101,5 @@ export const searchRules = [
     ],
     id: "ported-you-search",
     matches: ["*://you.com/search*"],
-  },
-  {
-    id: "ported-kagi",
-    matches: ["*://kagi.com/*"],
-  },
-  {
-    id: "ported-baidu",
-    matches: ["*://www.baidu.com/*"],
   },
 ] as const satisfies readonly Rule[];

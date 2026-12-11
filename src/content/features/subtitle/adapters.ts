@@ -22,9 +22,18 @@ export interface SubtitleAdapterContext {
   captures: SubtitleCaptureHub;
 }
 
+export interface SubtitleMountConfig {
+  videoSelector?: string;
+  containerSelector?: string;
+  controlBarSelector?: string;
+  insertBeforeSelector?: string;
+  asrCompatible?: boolean;
+}
+
 export interface SubtitleAdapter {
   id: string;
   experimental?: boolean;
+  mountConfig?: SubtitleMountConfig;
   capturePatterns: SubtitleCapturePattern[];
   matches(url: URL): boolean;
   hook(context: SubtitleAdapterContext): SubtitleCueSource;
@@ -53,13 +62,40 @@ export class SubtitleCaptureHub {
   }
 }
 
-function hostMatches(url: URL, hosts: readonly string[]): boolean {
+function hostMatches(
+  url: URL,
+  hosts: readonly string[],
+  hostPattern?: RegExp,
+): boolean {
+  if (hostPattern && hostPattern.test(url.hostname)) return true;
   return hosts.some(
     (host) => url.hostname === host || url.hostname.endsWith(`.${host}`),
   );
 }
 
-function largestMedia(document: Document): HTMLMediaElement | undefined {
+function largestMedia(
+  document: Document,
+  videoSelector?: string,
+): HTMLMediaElement | undefined {
+  if (videoSelector) {
+    try {
+      const preferred = Array.from(
+        document.querySelectorAll<HTMLMediaElement>(videoSelector),
+      ).filter(
+        (el) => el.nodeName === "VIDEO" || el.nodeName === "AUDIO",
+      );
+      if (preferred.length) {
+        preferred.sort((a, b) => {
+          const aRect = a.getBoundingClientRect();
+          const bRect = b.getBoundingClientRect();
+          return bRect.width * bRect.height - aRect.width * aRect.height;
+        });
+        return preferred[0];
+      }
+    } catch {
+      // Fall back to generic video/audio query.
+    }
+  }
   const video = Array.from(document.querySelectorAll("video")).sort((a, b) => {
     const aRect = a.getBoundingClientRect();
     const bRect = b.getBoundingClientRect();
@@ -68,19 +104,30 @@ function largestMedia(document: Document): HTMLMediaElement | undefined {
   return video ?? document.querySelector("audio") ?? undefined;
 }
 
+interface NetworkAdapterOptions {
+  path?: RegExp;
+  hostPattern?: RegExp;
+  experimental?: boolean;
+  mountConfig?: SubtitleMountConfig;
+}
+
 function networkAdapter(
   id: string,
   hosts: readonly string[],
   urlPattern: string,
   format: SubtitleNetworkFormat,
-  options: { path?: RegExp; experimental?: boolean } = {},
+  options: NetworkAdapterOptions = {},
 ): SubtitleAdapter {
+  const mountConfig = options.mountConfig
+    ? { asrCompatible: true, ...options.mountConfig }
+    : undefined;
   return {
     id,
     experimental: options.experimental,
+    mountConfig,
     capturePatterns: [{ adapterId: id, urlPattern, format }],
     matches: (url) =>
-      hostMatches(url, hosts) &&
+      hostMatches(url, hosts, options.hostPattern) &&
       (!options.path || options.path.test(url.pathname)),
     hook: ({ document, captures }) => ({
       subscribe: (listener) =>
@@ -90,7 +137,7 @@ function networkAdapter(
             listener({
               adapterId: id,
               cues,
-              media: largestMedia(document),
+              media: largestMedia(document, mountConfig?.videoSelector),
               experimental: options.experimental,
             });
           }
@@ -190,6 +237,8 @@ function trackSource(document: Document): SubtitleCueSource {
 }
 
 const VTT_PATTERN = "(?:\\.vtt(?:$|[?#])|subtitle|caption|texttrack)";
+const VTT_SRT_PATTERN =
+  "(?:\\.(?:vtt|srt|webvtt)(?:$|[?#])|subtitle|caption|texttrack)";
 const TTML_PATTERN =
   "(?:\\.ttml(?:$|[?#])|\\.dfxp(?:$|[?#])|timedtext|subtitle)";
 
@@ -199,6 +248,13 @@ export const SUBTITLE_ADAPTERS: readonly SubtitleAdapter[] = [
     ["youtube.com", "youtubekids.com"],
     "(?:youtube\\.com|youtubekids\\.com)/api/timedtext",
     "youtube-json3",
+    {
+      mountConfig: {
+        videoSelector: "video.html5-main-video, video",
+        containerSelector: "#movie_player, .html5-video-player",
+        controlBarSelector: ".ytp-right-controls",
+      },
+    },
   ),
   networkAdapter(
     "netflix",
@@ -245,10 +301,231 @@ export const SUBTITLE_ADAPTERS: readonly SubtitleAdapter[] = [
     ["bilibili.com", "bilivideo.com", "hdslb.com"],
     "(?:api\\.bilibili\\.com/x/player/|(?:hdslb|bilivideo)\\.com/.+\\.json|subtitle_url)",
     "bilibili-json",
+    {
+      mountConfig: {
+        videoSelector: ".bpx-player-video-wrap video, video",
+        containerSelector: ".bpx-player-video-area, #bilibili-player",
+        controlBarSelector: ".bpx-player-control-bottom-right",
+      },
+    },
   ),
   networkAdapter("twitter", ["twitter.com", "x.com"], VTT_PATTERN, "auto"),
   networkAdapter("facebook", ["facebook.com", "fb.watch"], VTT_PATTERN, "auto"),
   networkAdapter("dailymotion", ["dailymotion.com"], VTT_PATTERN, "auto"),
+  // Curated v1 video & anime/streaming adapters (native subtitles + BYOK ASR mount metadata)
+  networkAdapter("hanime1", ["hanime1.me", "hanime1.com"], VTT_SRT_PATTERN, "auto", {
+    mountConfig: {
+      videoSelector: ".plyr__video-wrapper video, video#player, video",
+      containerSelector: ".plyr--video",
+      controlBarSelector: ".plyr__controls",
+      insertBeforeSelector: '[data-plyr="fullscreen"]',
+    },
+  }),
+  networkAdapter("iwara", ["iwara.tv"], VTT_SRT_PATTERN, "auto", {
+    mountConfig: {
+      videoSelector: ".video-js video, video",
+      containerSelector: ".video-js",
+      controlBarSelector: ".vjs-control-bar",
+      insertBeforeSelector: ".vjs-fullscreen-control",
+    },
+  }),
+  networkAdapter("nicovideo", ["nicovideo.jp"], VTT_SRT_PATTERN, "auto", {
+    mountConfig: {
+      videoSelector: "video",
+      containerSelector: "[class*='PlayerContainer'], .MainVideoPlayer",
+      controlBarSelector: ".ControllerContainer-right",
+    },
+  }),
+  networkAdapter("bahamut-ani", ["ani.gamer.com.tw"], VTT_SRT_PATTERN, "auto", {
+    mountConfig: {
+      videoSelector: ".video-js video, video",
+      containerSelector: ".video-js",
+      controlBarSelector: ".vjs-control-bar",
+      insertBeforeSelector: ".vjs-fullscreen-control",
+    },
+  }),
+  networkAdapter(
+    "pornhub",
+    ["pornhub.com", "pornhubpremium.com"],
+    VTT_SRT_PATTERN,
+    "auto",
+    {
+      mountConfig: {
+        videoSelector: "video",
+        containerSelector: "#player",
+        controlBarSelector: ".mhp1138_controlBar",
+      },
+    },
+  ),
+  networkAdapter(
+    "xvideos",
+    ["xvideos.com", "xvideos2.com", "xvideos3.com", "xnxx.com"],
+    VTT_SRT_PATTERN,
+    "auto",
+    {
+      mountConfig: {
+        videoSelector: "#html5video video, video",
+        containerSelector: "#html5video",
+        controlBarSelector: "#html5video .buttons-bar",
+      },
+    },
+  ),
+  networkAdapter("spankbang", ["spankbang.com"], VTT_SRT_PATTERN, "auto", {
+    mountConfig: {
+      videoSelector: ".video-js video, video",
+      containerSelector: ".video-js",
+      controlBarSelector: ".vjs-control-bar",
+      insertBeforeSelector: ".vjs-fullscreen-control",
+    },
+  }),
+  networkAdapter("jable", ["jable.tv", "fs1.app"], VTT_SRT_PATTERN, "auto", {
+    mountConfig: {
+      videoSelector: ".plyr__video-wrapper video, video",
+      containerSelector: ".plyr--video",
+      controlBarSelector: ".plyr__controls",
+      insertBeforeSelector: '[data-plyr="fullscreen"]',
+    },
+  }),
+  networkAdapter(
+    "missav",
+    ["missav.com", "missav.ws", "missav.ai", "missav.live", "missav123.com"],
+    VTT_SRT_PATTERN,
+    "auto",
+    {
+      hostPattern: /(?:^|\.)missav[0-9]*\.[a-z]{2,}$/i,
+      mountConfig: {
+        videoSelector: ".plyr__video-wrapper video, video",
+        containerSelector: ".plyr--video",
+        controlBarSelector: ".plyr__controls",
+        insertBeforeSelector: '[data-plyr="captions"], [data-plyr="fullscreen"]',
+      },
+    },
+  ),
+  networkAdapter("twitch", ["twitch.tv"], VTT_PATTERN, "auto", {
+    mountConfig: {
+      videoSelector: "video",
+      containerSelector: ".video-player__container",
+      controlBarSelector: ".player-controls__right-control-group",
+    },
+  }),
+  networkAdapter("kick", ["kick.com"], VTT_PATTERN, "auto", {
+    mountConfig: {
+      videoSelector: "video",
+      containerSelector: ".video-js, [data-vjs-player]",
+      controlBarSelector: ".vjs-control-bar",
+      insertBeforeSelector: ".vjs-fullscreen-control",
+    },
+  }),
+  networkAdapter("odysee", ["odysee.com"], VTT_SRT_PATTERN, "auto", {
+    mountConfig: {
+      videoSelector: ".video-js video, video",
+      containerSelector: ".video-js",
+      controlBarSelector: ".vjs-control-bar",
+      insertBeforeSelector: ".vjs-fullscreen-control",
+    },
+  }),
+  networkAdapter(
+    "hianime",
+    [
+      "hianime.to",
+      "hianimez.to",
+      "aniwatchtv.to",
+      "kaido.to",
+      "9animetv.to",
+      "megacloud.tv",
+      "megacloud.blog",
+      "rabbitstream.net",
+      "vidplay.online",
+    ],
+    VTT_SRT_PATTERN,
+    "auto",
+    {
+      mountConfig: {
+        videoSelector: ".jw-wrapper video, video",
+        containerSelector: ".jw-wrapper",
+        controlBarSelector: ".jw-button-container",
+        insertBeforeSelector: ".jw-icon-cc, .jw-icon-fullscreen",
+      },
+    },
+  ),
+  networkAdapter("rule34video", ["rule34video.com"], VTT_SRT_PATTERN, "auto", {
+    mountConfig: {
+      videoSelector: "video",
+      containerSelector: ".fp-player, .flowplayer",
+      controlBarSelector: ".fp-controls",
+    },
+  }),
+  networkAdapter(
+    "reddit",
+    ["reddit.com"],
+    "(?:\\.vtt(?:$|[?#])|v\\.redd\\.it/.+\\.vtt|subtitle|caption)",
+    "auto",
+    {
+      mountConfig: {
+        videoSelector: "shreddit-player-2 video, video",
+        containerSelector: "shreddit-player-2, .media-element",
+        controlBarSelector: ".disappearing-controls",
+      },
+    },
+  ),
+  networkAdapter(
+    "crunchyroll",
+    ["crunchyroll.com"],
+    "(?:\\.vtt(?:$|[?#])|\\.ass(?:$|[?#])|subtitle|timedtext)",
+    "auto",
+    {
+      mountConfig: {
+        videoSelector: "#vilos video, video",
+        containerSelector: "#vilos",
+        controlBarSelector: "[data-testid='vilos-controls'], #vilos",
+      },
+    },
+  ),
+  networkAdapter(
+    "tver",
+    ["tver.jp"],
+    "(?:track.*(?:[0-9a-z]{12}\\.vtt|[0-9a-z-]{36}\\?ts=)|\\.vtt(?:$|[?#]))",
+    "auto",
+    {
+      mountConfig: {
+        videoSelector: "video",
+        containerSelector: "[class^='PlayerLayout_container']",
+        controlBarSelector: "[class^='VodController_buttons']",
+        insertBeforeSelector: "[class*='VodController_subtitle']",
+      },
+    },
+  ),
+  networkAdapter(
+    "hstream",
+    ["hstream.moe"],
+    "(?:/texttrack/.*\\.(?:vtt|webvtt)|\\.vtt(?:$|[?#]))",
+    "auto",
+    {
+      mountConfig: {
+        videoSelector: "video-js video, video",
+        containerSelector: "video-js[id^='vjs_video'], .video-container",
+        controlBarSelector: ".vjs-control-bar",
+        insertBeforeSelector: ".vjs-playback-rate",
+      },
+    },
+  ),
+  networkAdapter("rumble", ["rumble.com"], VTT_PATTERN, "auto", {
+    mountConfig: {
+      videoSelector: "video",
+      containerSelector: ".video-player",
+      controlBarSelector:
+        ".videoPlayer-Rumble-cls > div > div:nth-child(5) > div:nth-child(3)",
+      insertBeforeSelector: "[title='Playback settings']",
+    },
+  }),
+  networkAdapter("vk", ["vk.com", "vkvideo.ru"], VTT_PATTERN, "auto", {
+    mountConfig: {
+      videoSelector: ".videoplayer_media_provider video, video",
+      containerSelector: "#video_player, .videoplayer_media_provider",
+      controlBarSelector: ".videoplayer_controls",
+      insertBeforeSelector: ".videoplayer_btn_subtitles",
+    },
+  }),
   {
     id: "generic-track",
     capturePatterns: [],
@@ -267,4 +544,13 @@ export function matchingSubtitleAdapters(
     return [];
   }
   return SUBTITLE_ADAPTERS.filter((adapter) => adapter.matches(url));
+}
+
+export function getCuratedVideoSiteMount(
+  value: string | URL,
+): SubtitleMountConfig | undefined {
+  const matched = matchingSubtitleAdapters(value).find(
+    (adapter) => adapter.id !== "generic-track" && adapter.mountConfig,
+  );
+  return matched?.mountConfig;
 }

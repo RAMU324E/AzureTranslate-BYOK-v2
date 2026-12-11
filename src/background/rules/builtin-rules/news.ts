@@ -94,10 +94,6 @@ export const newsRules = [
     matches: ["*://*.bbc.com/*", "*://*.bbc.co.uk/*"],
   },
   {
-    id: "ported-guardian",
-    matches: ["*://www.theguardian.com/*", "*://theguardian.com/*"],
-  },
-  {
     excludeSelectors: [
       "[promotext]",
       "[data-testid=Leaderboard]",
@@ -133,26 +129,6 @@ export const newsRules = [
     matches: ["*://www.economist.com/*", "*://economist.com/*"],
   },
   {
-    id: "ported-techcrunch",
-    matches: ["*://techcrunch.com/*"],
-  },
-  {
-    id: "ported-the-verge",
-    matches: ["*://www.theverge.com/*", "*://theverge.com/*"],
-  },
-  {
-    id: "ported-wired",
-    matches: ["*://www.wired.com/*", "*://wired.com/*"],
-  },
-  {
-    id: "ported-ars-technica",
-    matches: ["*://arstechnica.com/*"],
-  },
-  {
-    id: "ported-ap-news",
-    matches: ["*://apnews.com/*"],
-  },
-  {
     additionalExcludeSelectors: [
       "footer:last-of-type",
       "nav",
@@ -175,26 +151,6 @@ export const newsRules = [
     ],
     id: "ported-wsj",
     matches: ["*://www.wsj.com/*", "*://cn.wsj.com/*"],
-  },
-  {
-    id: "ported-washington-post",
-    matches: ["*://www.washingtonpost.com/*"],
-  },
-  {
-    id: "ported-forbes",
-    matches: ["*://www.forbes.com/*"],
-  },
-  {
-    id: "ported-time",
-    matches: ["*://time.com/*"],
-  },
-  {
-    id: "ported-cnet",
-    matches: ["*://www.cnet.com/*"],
-  },
-  {
-    id: "ported-nikkei",
-    matches: ["*://www.nikkei.com/*"],
   },
   {
     additionalExcludeSelectors: ["[data-subtitles-container='true']"],

@@ -107,7 +107,7 @@ function countStopwords(text: string, language: DetectableLanguage): number {
 }
 
 function scriptLanguage(counts: ScriptCounts, total: number): LangCode | null {
-  if (counts.kana / total >= 0.03) return "ja";
+  if (counts.kana >= 1 && counts.kana / total >= 0.03) return "ja";
   if (counts.hangul / total >= 0.2) return "ko";
   if (counts.han / total >= 0.35) return "zh-CN";
   if (counts.cyrillic / total >= 0.45) return "ru";
@@ -136,25 +136,76 @@ export function detectTextLanguage(text: string): LangCode {
   return best.language;
 }
 
+const IGNORED_SAMPLE_TAGS = new Set([
+  "SCRIPT",
+  "STYLE",
+  "NOSCRIPT",
+  "TEMPLATE",
+  "SVG",
+]);
+const PAGE_SAMPLE_MIN_CHARS = 80;
+
+function extractVisibleText(root: Element | null, limit: number): string {
+  if (!root || limit <= 0) return "";
+  const chunks: string[] = [];
+  let length = 0;
+
+  const visit = (node: Node): void => {
+    if (length >= limit) return;
+    if (node.nodeType === 3) {
+      const value = (node.nodeValue ?? "").replace(/\s+/g, " ").trim();
+      if (!value) return;
+      const remaining = limit - length;
+      const piece = value.length > remaining ? value.slice(0, remaining) : value;
+      chunks.push(piece);
+      length += piece.length + 1;
+      return;
+    }
+    if (node.nodeType !== 1) return;
+    const element = node as Element;
+    if (
+      IGNORED_SAMPLE_TAGS.has(element.tagName) ||
+      element.hasAttribute("hidden") ||
+      element.getAttribute("aria-hidden") === "true"
+    ) {
+      return;
+    }
+    if (element instanceof HTMLElement && element.style.display === "none") {
+      return;
+    }
+    for (const child of element.childNodes) {
+      visit(child);
+      if (length >= limit) return;
+    }
+  };
+
+  visit(root);
+  return chunks.join(" ").trim().slice(0, limit);
+}
+
 /**
- * Detect page language, guarding against UI-language `<html lang>` headers
- * (e.g., Chinese UI browsing English/Japanese feeds on X/Reddit/GitHub) when
- * substantial body text clearly disagrees with the declared tag.
+ * Detect page language without blindly short-circuiting on `<html lang>`
+ * when substantial visible main/article/body text (>= 80 chars) clearly
+ * detects as a different language (e.g. Chinese UI browsing English/Japanese
+ * feeds on X, Reddit, GitHub, or Pixiv).
  */
 export function detectPageLanguage(doc: Document, sampleLimit = 4000): LangCode {
   const declared = normalizeLang(doc.documentElement.lang);
-  const text = (doc.body?.textContent ?? "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, sampleLimit);
-  if (declared !== "auto") {
-    if (text.length >= 240) {
-      const sampled = detectTextLanguage(text);
-      if (sampled !== "auto" && sampled !== declared) return sampled;
-    }
-    return declared;
+  const primaryContainer = doc.querySelector("main, article, [role='main']");
+  const primarySample = extractVisibleText(primaryContainer, sampleLimit);
+  if (primarySample.length >= PAGE_SAMPLE_MIN_CHARS) {
+    const primaryDetected = detectTextLanguage(primarySample);
+    if (primaryDetected !== "auto") return primaryDetected;
   }
-  return detectTextLanguage(text);
+
+  const bodySample = extractVisibleText(doc.body, sampleLimit);
+  if (bodySample.length >= PAGE_SAMPLE_MIN_CHARS) {
+    const bodyDetected = detectTextLanguage(bodySample);
+    if (bodyDetected !== "auto") return bodyDetected;
+  }
+
+  if (declared !== "auto") return declared;
+  return detectTextLanguage(primarySample || bodySample);
 }
 
 /** Decide whether a paragraph already uses the configured target language. */

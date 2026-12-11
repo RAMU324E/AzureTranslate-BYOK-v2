@@ -305,3 +305,9 @@ export const builtinRules: readonly Rule[] = [
   medium,
   googleSearch,
 ];
+
+export const BUILTIN_RULE_STATS = {
+  total: builtinRules.length,
+  generated: generatedRules.length,
+  handWritten: 10,
+} as const;

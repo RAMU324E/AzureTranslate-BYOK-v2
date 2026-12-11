@@ -1,12 +1,14 @@
 import { ClaudeService } from "./claude";
 import { CustomHttpService } from "./custom-http";
 import { DeepLXService } from "./deeplx";
+import { GeminiService } from "./gemini";
 import { GoogleService } from "./google";
 import { OpenAICompatibleService } from "./openai-compatible";
 import { MockService } from "./mock";
 import { TranslateError, type TranslationService } from "./base";
 import type { ServiceConfig } from "../../shared/types";
 import { createPhase3Service, registerPhase3Services } from "./phase3";
+import { createPresetService, getPreset } from "./presets";
 export {
   getModels,
   serviceFields,
@@ -45,16 +47,23 @@ export function initTranslationServices(): void {
   });
 }
 
-/** Build an adapter from persisted settings while preserving its configured id. */
+/** Resolve a service adapter by id, creating a configured instance for custom profiles. */
+export function getServiceAdapter(
+  id: string,
+  config?: ServiceConfig,
+): TranslationService | undefined {
+  return config ? createService(id, config) : getService(id);
+}
+
+/** Build an adapter from persisted settings while preserving its configured id and label. */
 export function createService(
   id: string,
   config: ServiceConfig,
 ): TranslationService {
-  const phase3Service = createPhase3Service(id, config);
-  if (phase3Service) return phase3Service;
-
+  const displayName = config.name?.trim() || undefined;
   const common = {
     id,
+    name: displayName,
     apiKey: config.apiKey,
     baseUrl: config.baseUrl,
     model: config.model,
@@ -69,24 +78,64 @@ export function createService(
     stream: config.stream,
   };
 
-  switch (config.kind) {
-    case "openai-compatible":
-      return new OpenAICompatibleService({
+  if (config.kind === "openai-compatible") {
+    const preset = getPreset(id);
+    if (preset) {
+      return createPresetService(preset.id, {
         ...common,
+        id,
+        name: displayName,
         apiPath: config.apiPath,
         temperature: config.temperature,
         maxTokens: config.maxTokens,
         ignoreResRegexs: config.ignoreResRegexs,
         reasoningEffort: config.reasoningEffort,
-      });
-    case "claude":
-      return new ClaudeService({
-        ...common,
-        apiPath: config.apiPath,
-        temperature: config.temperature,
-        maxTokens: config.maxTokens,
-        ignoreResRegexs: config.ignoreResRegexs,
-      });
+      })!;
+    }
+    return new OpenAICompatibleService({
+      ...common,
+      apiPath: config.apiPath,
+      temperature: config.temperature,
+      maxTokens: config.maxTokens,
+      ignoreResRegexs: config.ignoreResRegexs,
+      reasoningEffort: config.reasoningEffort,
+    });
+  }
+
+  if (config.kind === "claude") {
+    return new ClaudeService({
+      ...common,
+      apiPath: config.apiPath,
+      temperature: config.temperature,
+      maxTokens: config.maxTokens,
+      ignoreResRegexs: config.ignoreResRegexs,
+    });
+  }
+
+  if (config.kind === "gemini") {
+    return new GeminiService({
+      ...common,
+      temperature: config.temperature,
+      maxTokens: config.maxTokens,
+      ignoreResRegexs: config.ignoreResRegexs,
+      reasoningEffort: config.reasoningEffort,
+    });
+  }
+
+  if (config.kind === "custom-http") {
+    return new CustomHttpService({
+      ...common,
+      url: config.baseUrl,
+      method: config.method,
+      requestBodyTemplate: config.requestBodyTemplate,
+      responseJsonPath: config.responseJsonPath,
+    });
+  }
+
+  const phase3Service = createPhase3Service(id, config);
+  if (phase3Service) return phase3Service;
+
+  switch (config.kind) {
     case "google":
       return new GoogleService({
         id,
@@ -97,14 +146,6 @@ export function createService(
       });
     case "deeplx":
       return new DeepLXService(common);
-    case "custom-http":
-      return new CustomHttpService({
-        ...common,
-        url: config.baseUrl,
-        method: config.method,
-        requestBodyTemplate: config.requestBodyTemplate,
-        responseJsonPath: config.responseJsonPath,
-      });
     case "mock":
       return new MockService({
         id,

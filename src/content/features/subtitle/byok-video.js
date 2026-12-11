@@ -38,75 +38,276 @@
     ".imt-caption-container { z-index: 2147483640; }",
   ];
 
-  // ===================== 1. 通用 HTML5 视频规则 =====================
+  // ===================== 1. 精选视频站与通用 HTML5 视频规则 =====================
 
-  function buildGenericSubtitleRule() {
-    return {
-      type: "text_track_dynamic",
-      isInject: false,
-      showQuickButton: true,
+  const CURATED_VIDEO_SITES = [
+    {
+      id: "hanime1",
+      hosts: ["hanime1.me", "hanime1.com"],
+      videoSelector: ".plyr__video-wrapper video, video#player, video",
+      containerSelector: ".plyr--video",
+      controlBarSelector: ".plyr__controls",
+      insertBeforeSelector: '[data-plyr="fullscreen"]',
+    },
+    {
+      id: "iwara",
+      hosts: ["iwara.tv"],
+      videoSelector: ".video-js video, video",
+      containerSelector: ".video-js",
+      controlBarSelector: ".vjs-control-bar",
+      insertBeforeSelector: ".vjs-fullscreen-control",
+    },
+    {
+      id: "nicovideo",
+      hosts: ["nicovideo.jp"],
       videoSelector: "video",
-      videoPlayerSelector: "video",
-      aiSubtitle: {
-        enable: true,
+      containerSelector: "[class*='PlayerContainer'], .MainVideoPlayer",
+      controlBarSelector: ".ControllerContainer-right",
+    },
+    {
+      id: "bahamut-ani",
+      hosts: ["ani.gamer.com.tw"],
+      videoSelector: ".video-js video, video",
+      containerSelector: ".video-js",
+      controlBarSelector: ".vjs-control-bar",
+      insertBeforeSelector: ".vjs-fullscreen-control",
+    },
+    {
+      id: "pornhub",
+      hosts: ["pornhub.com", "pornhubpremium.com"],
+      videoSelector: "video",
+      containerSelector: "#player",
+      controlBarSelector: ".mhp1138_controlBar",
+    },
+    {
+      id: "xvideos",
+      hosts: ["xvideos.com", "xvideos2.com", "xvideos3.com", "xnxx.com"],
+      videoSelector: "#html5video video, video",
+      containerSelector: "#html5video",
+      controlBarSelector: "#html5video .buttons-bar",
+    },
+    {
+      id: "spankbang",
+      hosts: ["spankbang.com"],
+      videoSelector: ".video-js video, video",
+      containerSelector: ".video-js",
+      controlBarSelector: ".vjs-control-bar",
+      insertBeforeSelector: ".vjs-fullscreen-control",
+    },
+    {
+      id: "jable",
+      hosts: ["jable.tv", "fs1.app"],
+      videoSelector: ".plyr__video-wrapper video, video",
+      containerSelector: ".plyr--video",
+      controlBarSelector: ".plyr__controls",
+      insertBeforeSelector: '[data-plyr="fullscreen"]',
+    },
+    {
+      id: "missav",
+      hosts: ["missav.com", "missav.ws", "missav.ai", "missav.live", "missav123.com"],
+      hostPattern: /(?:^|\.)missav[0-9]*\.[a-z]{2,}$/i,
+      videoSelector: ".plyr__video-wrapper video, video",
+      containerSelector: ".plyr--video",
+      controlBarSelector: ".plyr__controls",
+      insertBeforeSelector: '[data-plyr="captions"], [data-plyr="fullscreen"]',
+    },
+    {
+      id: "twitch",
+      hosts: ["twitch.tv"],
+      videoSelector: "video",
+      containerSelector: ".video-player__container",
+      controlBarSelector: ".player-controls__right-control-group",
+    },
+    {
+      id: "kick",
+      hosts: ["kick.com"],
+      videoSelector: "video",
+      containerSelector: ".video-js, [data-vjs-player]",
+      controlBarSelector: ".vjs-control-bar",
+      insertBeforeSelector: ".vjs-fullscreen-control",
+    },
+    {
+      id: "odysee",
+      hosts: ["odysee.com"],
+      videoSelector: ".video-js video, video",
+      containerSelector: ".video-js",
+      controlBarSelector: ".vjs-control-bar",
+      insertBeforeSelector: ".vjs-fullscreen-control",
+    },
+    {
+      id: "hianime",
+      hosts: [
+        "hianime.to",
+        "hianimez.to",
+        "aniwatchtv.to",
+        "kaido.to",
+        "9animetv.to",
+        "megacloud.tv",
+        "megacloud.blog",
+        "rabbitstream.net",
+        "vidplay.online",
+      ],
+      videoSelector: ".jw-wrapper video, video",
+      containerSelector: ".jw-wrapper",
+      controlBarSelector: ".jw-button-container",
+      insertBeforeSelector: ".jw-icon-cc, .jw-icon-fullscreen",
+    },
+    {
+      id: "rule34video",
+      hosts: ["rule34video.com"],
+      videoSelector: "video",
+      containerSelector: ".fp-player, .flowplayer",
+      controlBarSelector: ".fp-controls",
+    },
+    {
+      id: "reddit",
+      hosts: ["reddit.com"],
+      videoSelector: "shreddit-player-2 video, video",
+      containerSelector: "shreddit-player-2, .media-element",
+      controlBarSelector: ".disappearing-controls",
+    },
+    {
+      id: "crunchyroll",
+      hosts: ["crunchyroll.com"],
+      videoSelector: "#vilos video, video",
+      containerSelector: "#vilos",
+      controlBarSelector: "[data-testid='vilos-controls'], #vilos",
+    },
+    {
+      id: "tver",
+      hosts: ["tver.jp"],
+      videoSelector: "video",
+      containerSelector: "[class^='PlayerLayout_container']",
+      controlBarSelector: "[class^='VodController_buttons']",
+      insertBeforeSelector: "[class*='VodController_subtitle']",
+    },
+    {
+      id: "hstream",
+      hosts: ["hstream.moe"],
+      videoSelector: "video-js video, video",
+      containerSelector: "video-js[id^='vjs_video'], .video-container",
+      controlBarSelector: ".vjs-control-bar",
+      insertBeforeSelector: ".vjs-playback-rate",
+    },
+    {
+      id: "rumble",
+      hosts: ["rumble.com"],
+      videoSelector: "video",
+      containerSelector: ".video-player",
+      controlBarSelector: ".videoPlayer-Rumble-cls > div > div:nth-child(5) > div:nth-child(3)",
+      insertBeforeSelector: "[title='Playback settings']",
+    },
+    {
+      id: "vk",
+      hosts: ["vk.com", "vkvideo.ru"],
+      videoSelector: ".videoplayer_media_provider video, video",
+      containerSelector: "#video_player, .videoplayer_media_provider",
+      controlBarSelector: ".videoplayer_controls",
+      insertBeforeSelector: ".videoplayer_btn_subtitles",
+    },
+  ];
+
+  function matchCuratedVideoSite(rawHost) {
+    const host = String(rawHost || global.location?.hostname || "")
+      .trim()
+      .toLowerCase();
+    if (!host) return null;
+    for (const site of CURATED_VIDEO_SITES) {
+      if (site.hostPattern && site.hostPattern.test(host)) return site;
+      if (site.hosts.some((h) => host === h || host.endsWith("." + h))) {
+        return site;
+      }
+    }
+    return null;
+  }
+
+  function buildGenericSubtitleRule(hostname) {
+    const curated = matchCuratedVideoSite(hostname);
+    const defaultQuickRules = [
+      {
+        appendSelector: ".plyr__controls",
+        insertBeforeSelector: '[data-plyr="fullscreen"]',
+        retryCheckMs: 8000,
+        injectCSS: EMBEDDED_BAR_CSS,
       },
-      attachRule: {
-        appendSelector: "video<-parent",
-        isDelay: true,
-        injectedCSS: CAPTION_CSS.slice(),
+      {
+        appendSelector: ".vjs-control-bar",
+        insertBeforeSelector: ".vjs-fullscreen-control",
+        retryCheckMs: 8000,
+        injectCSS: EMBEDDED_BAR_CSS,
       },
-      quickButtonRule: {
+      {
+        appendSelector: ".dplayer-icons-right",
+        retryCheckMs: 8000,
+        injectCSS: EMBEDDED_BAR_CSS,
+      },
+      {
+        appendSelector: ".art-controls-right",
+        retryCheckMs: 8000,
+        injectCSS: EMBEDDED_BAR_CSS,
+      },
+      {
+        appendSelector: ".jw-button-container",
+        insertBeforeSelector: ".jw-icon-fullscreen",
+        retryCheckMs: 8000,
+        injectCSS: EMBEDDED_BAR_CSS,
+      },
+      {
+        appendSelector: ".xgplayer-controls .xg-right-grid",
+        retryCheckMs: 8000,
+        injectCSS: EMBEDDED_BAR_CSS,
+      },
+      {
+        appendSelector: ".shaka-controls-button-panel",
+        retryCheckMs: 8000,
+        injectCSS: EMBEDDED_BAR_CSS,
+      },
+      {
         appendSelector: "video<-parent",
         retryCheckMs: 12000,
         injectCSS: FLOATING_VIDEO_CSS,
         injectedGlobalCSS: FLOATING_HOST_GLOBAL_CSS,
       },
-      quickButtonRules: [
-        {
-          appendSelector: ".plyr__controls",
-          insertBeforeSelector: '[data-plyr="fullscreen"]',
-          retryCheckMs: 8000,
-          injectCSS: EMBEDDED_BAR_CSS,
-        },
-        {
-          appendSelector: ".vjs-control-bar",
-          insertBeforeSelector: ".vjs-fullscreen-control",
-          retryCheckMs: 8000,
-          injectCSS: EMBEDDED_BAR_CSS,
-        },
-        {
-          appendSelector: ".dplayer-icons-right",
-          retryCheckMs: 8000,
-          injectCSS: EMBEDDED_BAR_CSS,
-        },
-        {
-          appendSelector: ".art-controls-right",
-          retryCheckMs: 8000,
-          injectCSS: EMBEDDED_BAR_CSS,
-        },
-        {
-          appendSelector: ".jw-button-container",
-          insertBeforeSelector: ".jw-icon-fullscreen",
-          retryCheckMs: 8000,
-          injectCSS: EMBEDDED_BAR_CSS,
-        },
-        {
-          appendSelector: ".xgplayer-controls .xg-right-grid",
-          retryCheckMs: 8000,
-          injectCSS: EMBEDDED_BAR_CSS,
-        },
-        {
-          appendSelector: ".shaka-controls-button-panel",
-          retryCheckMs: 8000,
-          injectCSS: EMBEDDED_BAR_CSS,
-        },
-        {
-          appendSelector: "video<-parent",
-          retryCheckMs: 12000,
-          injectCSS: FLOATING_VIDEO_CSS,
-          injectedGlobalCSS: FLOATING_HOST_GLOBAL_CSS,
-        },
-      ],
+    ];
+
+    const quickButtonRules = curated?.controlBarSelector
+      ? [
+          {
+            appendSelector: curated.controlBarSelector,
+            ...(curated.insertBeforeSelector
+              ? { insertBeforeSelector: curated.insertBeforeSelector }
+              : {}),
+            retryCheckMs: 10000,
+            injectCSS: EMBEDDED_BAR_CSS,
+          },
+          ...defaultQuickRules,
+        ]
+      : defaultQuickRules;
+
+    return {
+      siteId: curated?.id || "generic",
+      type: "text_track_dynamic",
+      isInject: false,
+      showQuickButton: true,
+      videoSelector: curated?.videoSelector || "video",
+      videoPlayerSelector: curated?.videoSelector || "video",
+      aiSubtitle: {
+        enable: true,
+      },
+      attachRule: {
+        appendSelector: curated?.containerSelector || "video<-parent",
+        isDelay: true,
+        injectedCSS: CAPTION_CSS.slice(),
+      },
+      quickButtonRule: curated?.controlBarSelector
+        ? quickButtonRules[0]
+        : {
+            appendSelector: "video<-parent",
+            retryCheckMs: 12000,
+            injectCSS: FLOATING_VIDEO_CSS,
+            injectedGlobalCSS: FLOATING_HOST_GLOBAL_CSS,
+          },
+      quickButtonRules,
     };
   }
 
@@ -185,8 +386,18 @@
 
   function ensureAttachContainer(video) {
     if (!video || !video.parentElement) return null;
-    const container =
-      video.closest(".plyr--video, .plyr, .video-js, .dplayer, .artplayer-app, .jw-wrapper, .xgplayer") ||
+    const curated = matchCuratedVideoSite();
+    let container = null;
+    if (curated?.containerSelector) {
+      try {
+        container = video.closest(curated.containerSelector);
+      } catch (_) {}
+    }
+    container =
+      container ||
+      video.closest(
+        ".plyr--video, .plyr, .video-js, video-js, .dplayer, .artplayer-app, .jw-wrapper, .xgplayer, #player, #html5video, .video-player__container, #vilos, .video-player, #video_player, .fp-player"
+      ) ||
       video.parentElement;
     if (container && container instanceof HTMLElement) {
       try {
@@ -591,6 +802,8 @@
   }
 
   global.BYOKVideo = {
+    CURATED_VIDEO_SITES,
+    matchCuratedVideoSite,
     buildGenericSubtitleRule,
     isPlayableVideoElement,
     findBestVideo,

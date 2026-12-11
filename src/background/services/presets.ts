@@ -165,7 +165,7 @@ export function createPresetService(
   return new OpenAICompatibleService({
     ...options,
     id: options.id ?? preset.id,
-    name: options.name ?? preset.name,
+    name: options.name?.trim() || preset.name,
     baseUrl: options.baseUrl ?? preset.baseUrl,
     model: options.model ?? preset.defaultModel,
   });

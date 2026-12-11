@@ -77,6 +77,7 @@ const serviceConfigBaseSchema: z.ZodType<ServiceConfig> = z.object({
     "custom-http",
     "mock",
   ]),
+  name: z.string().optional(),
   enabled: z.boolean().optional(),
   apiKey: z.string().optional(),
   baseUrl: z.string().url().optional(),
@@ -213,8 +214,12 @@ export const configSchema: z.ZodType<Config> = z.object({
   version: z.number().int().nonnegative().default(CONFIG_VERSION),
   targetLanguage: langCodeSchema.default("zh-CN"),
   sourceLanguage: langCodeSchema.default("auto"),
+  translationLanguagePairs: z
+    .array(z.object({ from: langCodeSchema, to: langCodeSchema }))
+    .optional(),
   translationMode: z.enum(["dual", "translation"]).default("dual"),
   theme: z.string().default("underline"),
+  uiTheme: z.enum(["system", "light", "dark"]).default("system"),
   font: z.string().optional(),
   service: z.string().default("google"),
   services: z.record(z.string(), serviceConfigSchema).default(DEFAULT_SERVICES),

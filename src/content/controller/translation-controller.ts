@@ -451,14 +451,7 @@ export class TranslationController implements PageControllerActions {
       isParagraphTargetLanguage(
         paragraph.text,
         this.config.targetLanguage,
-        (
-          this.config as {
-            translationLanguagePairs?: Array<{
-              from: import("../../shared/types").LangCode;
-              to: import("../../shared/types").LangCode;
-            }>;
-          }
-        ).translationLanguagePairs,
+        this.config.translationLanguagePairs,
       )
     )
       return false;

@@ -8,7 +8,11 @@
  */
 
 import "../../../manga/manga-page-helper.js";
-import { matchMangaHost } from "../../../shared/manga-sites";
+import {
+  getMangaSiteSelectorRules,
+  isInvalidMangaImageSrc,
+  matchMangaHost,
+} from "../../../shared/manga-sites";
 import type { FeatureContext } from "../context";
 
 interface MangaPageHelperApi {
@@ -202,6 +206,7 @@ export function initManga(ctx: FeatureContext): () => void {
   let lastPointerX = 0;
   let lastPointerY = 0;
   let peekingImg: HTMLImageElement | null = null;
+  const siteSelectorRules = getMangaSiteSelectorRules(window.location.hostname);
 
   const updateButtonUi = (): void => {
     if (!buttonEl || !badgeEl) return;
@@ -227,6 +232,9 @@ export function initManga(ctx: FeatureContext): () => void {
 
     const realUrl = getRealImageUrl(img);
     if (!realUrl) return false;
+    if (!options.isPriority && siteSelectorRules.length > 0 && isInvalidMangaImageSrc(realUrl, siteSelectorRules)) {
+      return false;
+    }
 
     // Fast in-page cache hit
     const cachedUrl = existing?.translatedUrl || pageUrlCache.get(realUrl);
@@ -347,13 +355,63 @@ export function initManga(ctx: FeatureContext): () => void {
     updateButtonUi();
   };
 
+  const discoverSiteSpecificImages = (): HTMLImageElement[] => {
+    if (!siteSelectorRules.length) return [];
+    const seen = new Set<HTMLImageElement>();
+    const found: HTMLImageElement[] = [];
+
+    for (const rule of siteSelectorRules) {
+      for (const selector of rule.imageSelectors) {
+        let nodes: NodeListOf<Element>;
+        try {
+          nodes = document.querySelectorAll(selector);
+        } catch {
+          continue;
+        }
+        for (const node of nodes) {
+          if (!(node instanceof HTMLImageElement) || seen.has(node)) continue;
+          const src = getRealImageUrl(node);
+          if (!src || isInvalidMangaImageSrc(src, siteSelectorRules)) continue;
+          if (
+            node.complete &&
+            node.naturalWidth > 0 &&
+            (node.naturalWidth < 120 || node.naturalHeight < 120)
+          ) {
+            continue;
+          }
+          seen.add(node);
+          found.push(node);
+        }
+      }
+      if (found.length > 0) break;
+    }
+
+    found.sort((a, b) => {
+      const pos = a.compareDocumentPosition(b);
+      if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
+      if (pos & Node.DOCUMENT_POSITION_PRECEDING) return 1;
+      return 0;
+    });
+    return found;
+  };
+
   const startChapterTranslation = (): void => {
     const helper = getHelper();
-    const images = helper?.discoverMangaImagesSmart
-      ? helper.discoverMangaImagesSmart(document)
-      : Array.from(document.querySelectorAll("img")).filter(
-          (img) => img.naturalWidth >= 300 && img.naturalHeight >= 300,
-        );
+    let images = discoverSiteSpecificImages();
+    if (!images.length) {
+      const smartImages = helper?.discoverMangaImagesSmart
+        ? helper.discoverMangaImagesSmart(document)
+        : Array.from(document.querySelectorAll("img")).filter(
+            (img) => img.naturalWidth >= 300 && img.naturalHeight >= 300,
+          );
+      images =
+        siteSelectorRules.length > 0
+          ? smartImages.filter(
+              (img) =>
+                !isInvalidMangaImageSrc(getRealImageUrl(img), siteSelectorRules),
+            )
+          : smartImages;
+    }
 
     if (!images.length) {
       showToast("当前页面未检测到漫画章节图片，可右键单图翻译");
@@ -559,10 +617,33 @@ export function initManga(ctx: FeatureContext): () => void {
       return;
     }
 
+    if (data.type === "byok_manga_toggle_chapter") {
+      if (window === window.top) {
+        if (chapterActive) {
+          stopChapterTranslation(true);
+        } else {
+          startChapterTranslation();
+        }
+      }
+      return;
+    }
+
     if (data.type === "byok_manga_cache_purged") {
       pageUrlCache.clear();
     }
   };
+
+  const onFloatBallManga = (e: Event): void => {
+    if (window !== window.top) return;
+    e.preventDefault();
+    if (chapterActive) {
+      stopChapterTranslation(true);
+    } else {
+      startChapterTranslation();
+    }
+  };
+
+  window.addEventListener("byok:translate-manga", onFloatBallManga);
 
   try {
     chrome.runtime?.onMessage?.addListener(onRuntimeMessage);
@@ -628,5 +709,6 @@ export function initManga(ctx: FeatureContext): () => void {
     document.removeEventListener("keydown", onKeyDown, true);
     document.removeEventListener("keyup", onKeyUp, true);
     window.removeEventListener("blur", restorePeek);
+    window.removeEventListener("byok:translate-manga", onFloatBallManga);
   };
 }

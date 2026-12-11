@@ -66,14 +66,6 @@ export const commerceRules = [
     matches: ["*://shopee.*/*", "*://*.shopee.*/*"],
   },
   {
-    id: "ported-steam",
-    matches: ["*://store.steampowered.com/*", "*://steamcommunity.com/*"],
-  },
-  {
-    id: "ported-epic-games",
-    matches: ["*://store.epicgames.com/*", "*://www.epicgames.com/*"],
-  },
-  {
     selectors: [".message-body", "article[data-testid=index-container]"],
     additionalExcludeSelectors: [
       "[data-testid=basic-message-header]",
@@ -85,9 +77,5 @@ export const commerceRules = [
     ],
     id: "ported-fiverr",
     matches: ["*://www.fiverr.com/*", "*://*.fiverr.com/*"],
-  },
-  {
-    id: "ported-tripadvisor",
-    matches: ["*://www.tripadvisor.com/*", "*://*.tripadvisor.com/*"],
   },
 ] as const satisfies readonly Rule[];

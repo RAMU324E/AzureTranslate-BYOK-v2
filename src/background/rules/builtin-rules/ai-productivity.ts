@@ -3,10 +3,6 @@ import type { Rule } from "../../../shared/types";
 
 export const ai_productivityRules = [
   {
-    id: "ported-gmail",
-    matches: ["*://mail.google.com/*"],
-  },
-  {
     excludeSelectors: [
       ".jHAG3.XG5Jd",
       ".OZZZK",
@@ -30,10 +26,6 @@ export const ai_productivityRules = [
     matches: ["*://www.notion.so/*", "*://*.notion.site/*"],
   },
   {
-    id: "ported-figma",
-    matches: ["*://www.figma.com/*", "*://help.figma.com/*"],
-  },
-  {
     excludeSelectors: [
       "div.absolute.bottom-0.left-0.w-full",
       "h1",
@@ -51,12 +43,13 @@ export const ai_productivityRules = [
     matches: ["*://chatgpt.com/*", "*://chat.openai.com/*"],
   },
   {
+    excludeSelectors: [".contents *", ".code-block__code"],
+    injectedCss: [
+      "[data-testid='chat-menu-trigger'] br {display:none;}",
+      "[data-test-render-count] {overflow: scroll;}",
+    ],
     id: "ported-claude",
     matches: ["*://claude.ai/*"],
-  },
-  {
-    id: "ported-gemini",
-    matches: ["*://gemini.google.com/*"],
   },
   {
     excludeMatches: [
@@ -73,10 +66,6 @@ export const ai_productivityRules = [
     additionalExcludeSelectors: ["[data-framer-name='Desktop']"],
     id: "ported-perplexity",
     matches: ["*://www.perplexity.ai/*", "*://perplexity.ai/*"],
-  },
-  {
-    id: "ported-phind",
-    matches: ["*://www.phind.com/*", "*://phind.com/*"],
   },
   {
     excludeSelectors: [
@@ -134,10 +123,6 @@ export const ai_productivityRules = [
     ],
     id: "ported-jira",
     matches: ["*://*.atlassian.net/*", "*://jira.*.com/*"],
-  },
-  {
-    id: "ported-confluence",
-    matches: ["*://*.atlassian.net/wiki/*"],
   },
   {
     additionalExcludeSelectors: [

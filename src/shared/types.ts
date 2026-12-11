@@ -217,6 +217,7 @@ export type ServiceKind =
 /** User-editable settings for one translation service. */
 export interface ServiceConfig {
   kind: ServiceKind;
+  name?: string;
   enabled?: boolean;
   apiKey?: string;
   baseUrl?: string;
@@ -314,13 +315,18 @@ export interface TranslationModePattern {
   translationMatches: string[];
 }
 
+/** Visual theme preference for extension UI surfaces. */
+export type UiTheme = "system" | "light" | "dark";
+
 /** Complete local extension configuration. */
 export interface Config {
   version: number;
   targetLanguage: LangCode;
   sourceLanguage: LangCode;
+  translationLanguagePairs?: TranslationLanguagePair[];
   translationMode: TranslationMode;
   theme: string;
+  uiTheme: UiTheme;
   font?: string;
   service: string;
   services: Record<string, ServiceConfig>;

@@ -203,24 +203,27 @@ export const developerRules = [
     ],
   },
   {
-    id: "ported-hacker-news",
-    matches: ["*://news.ycombinator.com/*"],
-  },
-  {
+    additionalExcludeSelectors: [
+      "pre",
+      "code",
+      ".code-example",
+      ".bc-table",
+      "nav.sidebar",
+      ".toc-container",
+    ],
     id: "ported-mdn",
     matches: ["*://developer.mozilla.org/*"],
   },
   {
+    additionalExcludeSelectors: [
+      "div.highlight",
+      "pre",
+      "code",
+      ".sphinxsidebar",
+      ".related",
+    ],
     id: "ported-python-docs",
     matches: ["*://docs.python.org/*"],
-  },
-  {
-    id: "ported-npm",
-    matches: ["*://www.npmjs.com/*", "*://npmjs.com/*"],
-  },
-  {
-    id: "ported-pypi",
-    matches: ["*://pypi.org/*"],
   },
   {
     additionalInjectedCss: [
@@ -236,21 +239,6 @@ export const developerRules = [
     ],
     id: "ported-huggingface",
     matches: ["*://huggingface.co/*"],
-  },
-  {
-    id: "ported-openai-docs",
-    matches: ["*://platform.openai.com/docs*"],
-  },
-  {
-    id: "ported-anthropic-docs",
-    matches: ["*://docs.anthropic.com/*"],
-  },
-  {
-    id: "ported-android-developers",
-    matches: [
-      "*://developer.android.com/*",
-      "*://developer.android.google.cn/*",
-    ],
   },
   {
     additionalExcludeSelectors: [".mc-video--text-track"],
@@ -291,66 +279,10 @@ export const developerRules = [
     matches: ["*://tanstack.com/*", "*://*.tanstack.com/*"],
   },
   {
-    id: "ported-radix-ui",
-    matches: ["*://www.radix-ui.com/*"],
-  },
-  {
     additionalInjectedCss: [
       ".immersive-translate-target-translation-block-wrapper {display: inline !important;}",
     ],
     id: "ported-stripe-docs",
     matches: ["*://docs.stripe.com/*"],
-  },
-  {
-    id: "ported-cloudflare-docs",
-    matches: ["*://developers.cloudflare.com/*"],
-  },
-  {
-    id: "ported-aws-docs",
-    matches: ["*://docs.aws.amazon.com/*"],
-  },
-  {
-    id: "ported-azure-docs",
-    matches: ["*://learn.microsoft.com/azure/*"],
-  },
-  {
-    id: "ported-kubernetes-docs",
-    matches: ["*://kubernetes.io/docs/*"],
-  },
-  {
-    id: "ported-docker-docs",
-    matches: ["*://docs.docker.com/*"],
-  },
-  {
-    id: "ported-rust-docs",
-    matches: ["*://doc.rust-lang.org/*"],
-  },
-  {
-    id: "ported-go-docs",
-    matches: ["*://go.dev/doc*", "*://pkg.go.dev/*"],
-  },
-  {
-    id: "ported-react-docs",
-    matches: ["*://react.dev/*"],
-  },
-  {
-    id: "ported-vue-docs",
-    matches: ["*://vuejs.org/*", "*://*.vuejs.org/*"],
-  },
-  {
-    id: "ported-svelte-docs",
-    matches: ["*://svelte.dev/*"],
-  },
-  {
-    id: "ported-nextjs-docs",
-    matches: ["*://nextjs.org/docs*", "*://nextjs.org/learn*"],
-  },
-  {
-    id: "ported-vite-docs",
-    matches: ["*://vite.dev/*", "*://vitejs.dev/*"],
-  },
-  {
-    id: "ported-node-docs",
-    matches: ["*://nodejs.org/docs*", "*://nodejs.org/api/*"],
   },
 ] as const satisfies readonly Rule[];

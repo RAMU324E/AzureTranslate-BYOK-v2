@@ -4,19 +4,19 @@ import type { Rule } from "../../../shared/types";
 export const socialRules = [
   {
     excludeMatches: [
-      "twitter.com/i/premium_sign_up",
-      "twitter.com/settings/subscription",
-      "twitter.com/jobs/*",
-      "x.com/i/premium_sign_up",
-      "x.com/settings/subscription",
-      "x.com/settings/account",
-      "x.com/jobs/*",
-      "x.com/*/tos*",
-      "x.com/*/privacy*",
-      "x.com/account/access*",
-      "x.com/i/account_analytics*",
-      "x.com/i/chat*",
-      "x.com/settings*",
+      "*://twitter.com/i/premium_sign_up*",
+      "*://twitter.com/settings/subscription*",
+      "*://twitter.com/jobs/*",
+      "*://x.com/i/premium_sign_up*",
+      "*://x.com/settings/subscription*",
+      "*://x.com/settings/account*",
+      "*://x.com/jobs/*",
+      "*://x.com/*/tos*",
+      "*://x.com/*/privacy*",
+      "*://x.com/account/access*",
+      "*://x.com/i/account_analytics*",
+      "*://x.com/i/chat*",
+      "*://x.com/settings*",
     ],
     enableRichTranslate: true,
     additionalStayOriginalSelectors: [
@@ -238,21 +238,17 @@ export const socialRules = [
     matches: ["*://web.telegram.org/*"],
   },
   {
-    id: "ported-linkedin",
-    matches: ["*://www.linkedin.com/*", "*://linkedin.com/*"],
-  },
-  {
     excludeMatches: [
-      "www.facebook.com/business/*",
-      "business.facebook.com/*",
-      "www.facebook.com/help*",
-      "www.facebook.com/settings*",
-      "www.facebook.com/ads/library/*",
-      "developers.facebook.com/*",
-      "www.facebook.com/v20.0/plugins/*",
-      "www.facebook.com/support*",
-      "www.facebook.com/terms*",
-      "www.facebook.com/privacy*",
+      "*://www.facebook.com/business/*",
+      "*://business.facebook.com/*",
+      "*://www.facebook.com/help*",
+      "*://www.facebook.com/settings*",
+      "*://www.facebook.com/ads/library/*",
+      "*://developers.facebook.com/*",
+      "*://www.facebook.com/v20.0/plugins/*",
+      "*://www.facebook.com/support*",
+      "*://www.facebook.com/terms*",
+      "*://www.facebook.com/privacy*",
     ],
     selectors: [
       "div[dir=auto][style]",
@@ -322,27 +318,19 @@ export const socialRules = [
     ],
   },
   {
-    id: "ported-bluesky",
-    matches: ["*://bsky.app/*"],
-  },
-  {
-    id: "ported-v2ex",
-    matches: ["*://www.v2ex.com/*", "*://v2ex.com/*"],
-  },
-  {
+    additionalExcludeSelectors: [
+      ".AppHeader",
+      ".QuestionHeader-side",
+      ".ContentItem-actions",
+      ".CornerButtons",
+      "pre",
+      "code",
+    ],
     id: "ported-zhihu",
     matches: ["*://www.zhihu.com/*", "*://zhihu.com/*"],
   },
   {
-    id: "ported-juejin",
-    matches: ["*://juejin.cn/*"],
-  },
-  {
-    id: "ported-csdn",
-    matches: ["*://blog.csdn.net/*", "*://www.csdn.net/*"],
-  },
-  {
-    excludeMatches: ["passport.weibo.com/sso/signin*"],
+    excludeMatches: ["*://passport.weibo.com/sso/signin*"],
     selectors: [
       "div[class^='detail_wbtext']",
       ".weibo-text",
@@ -368,10 +356,6 @@ export const socialRules = [
     ],
     id: "ported-xiaohongshu",
     matches: ["*://www.xiaohongshu.com/*"],
-  },
-  {
-    id: "ported-douban",
-    matches: ["*://www.douban.com/*", "*://*.douban.com/*"],
   },
   {
     selectors: [

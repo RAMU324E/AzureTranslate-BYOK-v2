@@ -180,7 +180,7 @@ describe("Options", () => {
     render(<Options />);
     await screen.findByRole("heading", { name: "基本", level: 2 });
 
-    fireEvent.click(screen.getByRole("tab", { name: "视频 / 交互" }));
+    fireEvent.click(screen.getByRole("tab", { name: "交互与工具" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "中英自动目标语言" }));
     fireEvent.change(screen.getByLabelText("划词触发方式"), {
       target: { value: "direct" },
@@ -200,11 +200,18 @@ describe("Options", () => {
     fireEvent.input(screen.getByLabelText("总是翻译语言"), {
       target: { value: "en, ja" },
     });
+    fireEvent.input(screen.getByLabelText("始终自动翻译的网站（每行一个域名）"), {
+      target: { value: "github.com\nnews.ycombinator.com" },
+    });
     fireEvent.input(screen.getByLabelText("全局 CSS"), {
       target: { value: ".imt-target { color: red; }" },
     });
     await waitFor(() => {
       expect(stored.alwaysTranslateLangs).toEqual(["en", "ja"]);
+      expect(stored.alwaysTranslateSites).toEqual([
+        "github.com",
+        "news.ycombinator.com",
+      ]);
       expect(stored.globalCustomCss).toContain("red");
     });
   });
@@ -213,12 +220,14 @@ describe("Options", () => {
     render(<Options />);
     await screen.findByRole("heading", { name: "基本", level: 2 });
 
-    fireEvent.click(screen.getByRole("tab", { name: "视频 / 交互" }));
-    fireEvent.change(screen.getByLabelText("输入框目标语言"), {
-      target: { value: "ja" },
-    });
+    fireEvent.click(screen.getByRole("tab", { name: "视频字幕" }));
     fireEvent.input(screen.getByLabelText("字号"), {
       target: { value: "30" },
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "交互与工具" }));
+    fireEvent.change(screen.getByLabelText("输入框目标语言"), {
+      target: { value: "ja" },
     });
     fireEvent.change(screen.getByLabelText("PDF 显示模式"), {
       target: { value: "translation" },
@@ -232,11 +241,7 @@ describe("Options", () => {
     fireEvent.input(screen.getByLabelText("总结提示词"), {
       target: { value: "请压缩为三句话" },
     });
-    const searchCard = screen
-      .getByRole("heading", { name: "搜索增强" })
-      .closest("section");
-    if (!searchCard) throw new Error("找不到搜索增强设置");
-    fireEvent.click(within(searchCard).getByRole("checkbox", { name: "启用" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "启用搜索增强" }));
 
     await waitFor(() => {
       expect(stored.input.targetLanguage).toBe("ja");
@@ -282,6 +287,34 @@ describe("Options", () => {
       expect(stored.services["openai-compatible"]?.reasoningEffort).toBe(
         "medium",
       );
+    });
+  });
+
+  it("supports creating custom OpenAI-compatible profiles and switching UI themes", async () => {
+    render(<Options />);
+    await screen.findByRole("heading", { name: "基本", level: 2 });
+
+    const themeGroup = screen.getByRole("group", { name: "界面主题" });
+    fireEvent.click(within(themeGroup).getByRole("button", { name: "浅色" }));
+    await waitFor(() => {
+      expect((stored as unknown as { uiTheme?: string }).uiTheme).toBe("light");
+      expect(document.documentElement.dataset.theme).toBe("light");
+    });
+
+    fireEvent.click(within(themeGroup).getByRole("button", { name: "深色" }));
+    await waitFor(() => {
+      expect((stored as unknown as { uiTheme?: string }).uiTheme).toBe("dark");
+      expect(document.documentElement.dataset.theme).toBe("dark");
+    });
+
+    fireEvent.click(screen.getByRole("tab", { name: "翻译服务" }));
+    fireEvent.click(screen.getByRole("button", { name: "+ 新建自定义配置" }));
+    await waitFor(() => {
+      const customKey = Object.keys(stored.services).find((k) =>
+        k.startsWith("custom-openai-"),
+      );
+      expect(customKey).toBeTruthy();
+      expect(stored.services[customKey!]?.kind).toBe("openai-compatible");
     });
   });
 });

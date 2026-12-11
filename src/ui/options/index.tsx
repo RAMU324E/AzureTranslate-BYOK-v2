@@ -1,7 +1,11 @@
 import { render } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 
+import { EXTENSION_COMMAND_IDS } from "../../background/commands";
 import { builtinRules } from "../../background/rules/builtin-rules";
+import { SUBTITLE_ADAPTERS } from "../../content/features/subtitle/adapters";
+import { DEFAULT_SERVICES } from "../../shared/config";
+import { BUILTIN_MANGA_DOMAINS } from "../../shared/manga-sites";
 import {
   createService,
   DEFAULT_PROMPTS,
@@ -9,12 +13,12 @@ import {
   serviceFields,
   type ServiceFieldDescriptor,
 } from "../../background/services";
+import type { KConfig } from "../../shared/k-types";
 import { LANGUAGE_CODES } from "../../shared/lang";
 import {
   sendToBackground,
   type ServiceTestResult,
 } from "../../shared/messages";
-import { EXTENSION_COMMAND_IDS } from "../../background/commands";
 import type {
   JsonValue,
   LangCode,
@@ -22,12 +26,14 @@ import type {
   ServiceConfig,
   TranslationMode,
 } from "../../shared/types";
-import type { KConfig } from "../../shared/k-types";
 import { Button, Card, Field, Select, Toggle } from "../shared/components";
-import { parseConfigImport, serializeConfig } from "../shared/config-transfer";
 import {
-  languageName,
+  parseImportedConfig,
+  serializeConfig,
+} from "../shared/config-transfer";
+import {
   currentUiLocale,
+  languageName,
   serviceName,
   setUiLocaleOverride,
   t,
@@ -40,7 +46,12 @@ import {
   getCacheCount,
   testServiceConnection,
 } from "../shared/runtime";
-import { ExpandedFeatureCards, LanguageRuleCards } from "./expanded-panels";
+import { applyUiTheme, type UiTheme } from "../shared/theme";
+import {
+  ExpandedFeatureCards,
+  LanguageRuleCards,
+  VideoSubtitlePanel,
+} from "./expanded-panels";
 import { MangaPanel } from "./manga-panel";
 import "../shared/styles.css";
 import "./options.css";
@@ -49,26 +60,121 @@ type TabId =
   | "basic"
   | "services"
   | "manga"
+  | "video"
   | "features"
   | "rules"
   | "glossary"
   | "shortcuts"
   | "data";
 
-const tabs: readonly { id: TabId; label: I18nKey }[] = [
-  { id: "basic", label: "tab.basic" },
-  { id: "services", label: "tab.services" },
-  { id: "manga", label: "tab.manga" },
-  { id: "features", label: "tab.features" },
-  { id: "rules", label: "tab.rules" },
-  { id: "glossary", label: "tab.glossary" },
-  { id: "shortcuts", label: "tab.shortcuts" },
-  { id: "data", label: "tab.data" },
+const tabs: readonly { id: TabId; labelKey?: I18nKey; labelText?: string }[] = [
+  { id: "basic", labelKey: "tab.basic" },
+  { id: "services", labelKey: "tab.services" },
+  { id: "manga", labelKey: "tab.manga" },
+  { id: "video", labelText: "视频字幕" },
+  { id: "features", labelText: "交互与工具" },
+  { id: "rules", labelKey: "tab.rules" },
+  { id: "glossary", labelKey: "tab.glossary" },
+  { id: "shortcuts", labelKey: "tab.shortcuts" },
+  { id: "data", labelKey: "tab.data" },
 ];
+
+function tabLabel(tab: (typeof tabs)[number]): string {
+  return tab.labelKey ? t(tab.labelKey) : (tab.labelText ?? tab.id);
+}
 
 function tabFromHash(): TabId {
   const candidate = window.location.hash.slice(1) as TabId;
   return tabs.some((tab) => tab.id === candidate) ? candidate : "basic";
+}
+
+function TabIcon({ id }: { id: TabId }): preact.JSX.Element {
+  const props = {
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    "stroke-width": "1.8",
+    "stroke-linecap": "round" as const,
+    "stroke-linejoin": "round" as const,
+    "aria-hidden": true,
+  };
+  switch (id) {
+    case "basic":
+      return (
+        <svg {...props}>
+          <line x1="4" y1="6" x2="20" y2="6" />
+          <line x1="4" y1="12" x2="20" y2="12" />
+          <line x1="4" y1="18" x2="20" y2="18" />
+          <circle cx="9" cy="6" r="2" fill="currentColor" />
+          <circle cx="15" cy="12" r="2" fill="currentColor" />
+          <circle cx="10" cy="18" r="2" fill="currentColor" />
+        </svg>
+      );
+    case "services":
+      return (
+        <svg {...props}>
+          <path d="M12 2L2 7l10 5 10-5-10-5z" />
+          <path d="M2 17l10 5 10-5" />
+          <path d="M2 12l10 5 10-5" />
+        </svg>
+      );
+    case "manga":
+      return (
+        <svg {...props}>
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <circle cx="8.5" cy="8.5" r="1.5" />
+          <path d="M21 15l-5-5L5 21" />
+        </svg>
+      );
+    case "video":
+      return (
+        <svg {...props}>
+          <rect x="2" y="4" width="20" height="14" rx="2" />
+          <polygon points="10,8 15,11 10,14" fill="currentColor" stroke="none" />
+          <line x1="7" y1="21" x2="17" y2="21" />
+        </svg>
+      );
+    case "features":
+      return (
+        <svg {...props}>
+          <path d="M4 4l7 17 2.5-6.5L20 12 4 4z" />
+        </svg>
+      );
+    case "rules":
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="9" />
+          <line x1="3" y1="12" x2="21" y2="12" />
+          <path d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18" />
+        </svg>
+      );
+    case "glossary":
+      return (
+        <svg {...props}>
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+        </svg>
+      );
+    case "shortcuts":
+      return (
+        <svg {...props}>
+          <rect x="2" y="5" width="20" height="14" rx="2" />
+          <line x1="6" y1="9" x2="6.01" y2="9" />
+          <line x1="10" y1="9" x2="10.01" y2="9" />
+          <line x1="14" y1="9" x2="14.01" y2="9" />
+          <line x1="18" y1="9" x2="18.01" y2="9" />
+          <line x1="7" y1="15" x2="17" y2="15" />
+        </svg>
+      );
+    case "data":
+      return (
+        <svg {...props}>
+          <ellipse cx="12" cy="5" rx="8" ry="3" />
+          <path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+          <path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3" />
+        </svg>
+      );
+  }
 }
 
 export function Options(): preact.JSX.Element {
@@ -81,6 +187,11 @@ export function Options(): preact.JSX.Element {
     return () => window.removeEventListener("hashchange", updateFromHash);
   }, []);
 
+  const uiTheme = (config as { uiTheme?: UiTheme } | undefined)?.uiTheme;
+  useEffect(() => {
+    applyUiTheme(uiTheme);
+  }, [uiTheme]);
+
   if (!config) {
     return (
       <main class="options-loading">
@@ -92,6 +203,8 @@ export function Options(): preact.JSX.Element {
   }
 
   setUiLocaleOverride(config.uiLanguage);
+  const currentTab = tabs.find((tab) => tab.id === activeTab)!;
+  const currentTheme: UiTheme = uiTheme ?? "system";
 
   return (
     <main class="options-shell">
@@ -101,12 +214,12 @@ export function Options(): preact.JSX.Element {
             class="options-brand-icon"
             src="icons/icon-48.png"
             alt=""
-            width="30"
-            height="30"
+            width="26"
+            height="26"
           />
-          <div>
+          <div class="options-brand-text">
             <h1>{t("app.name")}</h1>
-            <span class="options-brand-sub">Clean BYOK v2</span>
+            <span class="options-brand-ver">v2.1</span>
           </div>
         </div>
         <nav role="tablist" aria-label={t("options.title")}>
@@ -120,10 +233,40 @@ export function Options(): preact.JSX.Element {
               aria-controls={`panel-${tab.id}`}
               onClick={() => setActiveTab(tab.id)}
             >
-              {t(tab.label)}
+              <TabIcon id={tab.id} />
+              <span>{tabLabel(tab)}</span>
             </button>
           ))}
         </nav>
+
+        <div class="sidebar-theme-footer">
+          <div
+            class="sidebar-theme-switch"
+            role="group"
+            aria-label="界面主题"
+          >
+            {(
+              [
+                ["system", "自动"],
+                ["light", "浅色"],
+                ["dark", "深色"],
+              ] as const
+            ).map(([mode, label]) => (
+              <button
+                key={mode}
+                type="button"
+                aria-pressed={currentTheme === mode}
+                onClick={() =>
+                  save(updateConfig, {
+                    uiTheme: mode,
+                  } as Partial<Omit<KConfig, "version">>)
+                }
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
       </aside>
 
       <div
@@ -133,7 +276,7 @@ export function Options(): preact.JSX.Element {
         aria-labelledby={`tab-${activeTab}`}
       >
         <header class="options-content-header">
-          <h2>{t(tabs.find((tab) => tab.id === activeTab)!.label)}</h2>
+          <h2>{tabLabel(currentTab)}</h2>
           {error && (
             <p role="alert" class="ui-status ui-status-error">
               {t("common.saveFailed")}
@@ -148,6 +291,9 @@ export function Options(): preact.JSX.Element {
         )}
         {activeTab === "manga" && (
           <MangaPanel config={config} onPatch={updateConfig} />
+        )}
+        {activeTab === "video" && (
+          <VideoSubtitlePanel config={config} onPatch={updateConfig} />
         )}
         {activeTab === "features" && (
           <FeaturesPanel config={config} onPatch={updateConfig} />
@@ -172,6 +318,21 @@ interface PanelProps {
   onPatch: KConfigUpdater;
 }
 
+const CURATED_THEMES = [
+  ["underline", "下划线"],
+  ["dashed", "虚线"],
+  ["thinDashed", "细虚线"],
+  ["wavy", "波浪线"],
+  ["highlight", "高亮"],
+  ["marker", "马克笔"],
+  ["paper", "纸张"],
+  ["blockquote", "引用"],
+  ["solidBorder", "实线框"],
+  ["weakening", "弱化"],
+  ["grey", "灰色"],
+  ["blur", "模糊遮罩"],
+] as const;
+
 function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
   const languageOptions = LANGUAGE_CODES.map((code) => ({
     value: code,
@@ -180,79 +341,125 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
   const targetLanguageOptions = languageOptions.filter(
     (option) => option.value !== "auto",
   );
-  const themeOptions = [
-    ["underline", "theme.underline"],
-    ["dashed", "theme.dashed"],
-    ["highlight", "theme.highlight"],
-    ["paper", "theme.paper"],
-    ["blockquote", "theme.blockquote"],
-    ["grey", "theme.grey"],
-  ] as const;
+  const currentTheme: UiTheme =
+    (config as { uiTheme?: UiTheme }).uiTheme ?? "system";
 
   return (
     <div class="options-stack">
-      <Card title={t("basic.language")}>
-        <div class="form-grid two-columns">
-          <Field label={t("basic.uiLanguage")} htmlFor="ui-language">
-            <Select
-              id="ui-language"
-              value={config.uiLanguage}
-              options={[
-                { value: "auto", label: t("common.auto") },
-                { value: "zh-CN", label: "简体中文" },
-                { value: "zh-TW", label: "繁體中文" },
-                { value: "ja", label: "日本語" },
-                { value: "en", label: "English" },
-              ]}
-              onChange={(uiLanguage) =>
-                save(onPatch, {
-                  uiLanguage: uiLanguage as KConfig["uiLanguage"],
-                })
-              }
-            />
-          </Field>
-          <Field label={t("basic.targetLanguage")} htmlFor="target-language">
-            <Select
-              id="target-language"
-              value={config.targetLanguage}
-              options={targetLanguageOptions}
-              onChange={(value) =>
-                save(onPatch, { targetLanguage: value as LangCode })
-              }
-            />
-          </Field>
-          <Field label={t("basic.sourceLanguage")} htmlFor="source-language">
-            <Select
-              id="source-language"
-              value={config.sourceLanguage}
-              options={languageOptions}
-              onChange={(value) =>
-                save(onPatch, { sourceLanguage: value as LangCode })
-              }
-            />
-          </Field>
-        </div>
-        <div class="segmented options-segmented" role="group">
-          {(["dual", "translation"] as const).map((mode) => (
-            <button
-              key={mode}
-              type="button"
-              aria-pressed={config.translationMode === mode}
-              onClick={() =>
-                save(onPatch, {
-                  translationMode: mode as TranslationMode,
-                })
-              }
-            >
-              {t(mode === "dual" ? "mode.dual" : "mode.translation")}
-            </button>
-          ))}
+      <Card title="语言与显示">
+        <div class="setting-rows">
+          <div class="setting-row">
+            <div class="setting-row-label">
+              <label for="ui-language">{t("basic.uiLanguage")}</label>
+            </div>
+            <div class="setting-row-control">
+              <Select
+                id="ui-language"
+                value={config.uiLanguage}
+                options={[
+                  { value: "auto", label: t("common.auto") },
+                  { value: "zh-CN", label: "简体中文" },
+                  { value: "zh-TW", label: "繁體中文" },
+                  { value: "ja", label: "日本語" },
+                  { value: "en", label: "English" },
+                ]}
+                onChange={(uiLanguage) =>
+                  save(onPatch, {
+                    uiLanguage: uiLanguage as KConfig["uiLanguage"],
+                  })
+                }
+              />
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-row-label">
+              <span>外观主题</span>
+              <small>支持跟随系统或手动固定为浅色 / 深色模式</small>
+            </div>
+            <div class="setting-row-control-compact">
+              <div class="segmented" role="group" aria-label="外观主题">
+                {(
+                  [
+                    ["system", "跟随系统"],
+                    ["light", "浅色"],
+                    ["dark", "深色"],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={currentTheme === mode}
+                    onClick={() =>
+                      save(onPatch, {
+                        uiTheme: mode,
+                      } as Partial<Omit<KConfig, "version">>)
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-row-label">
+              <label for="target-language">{t("basic.targetLanguage")}</label>
+            </div>
+            <div class="setting-row-control">
+              <Select
+                id="target-language"
+                value={config.targetLanguage}
+                options={targetLanguageOptions}
+                onChange={(value) =>
+                  save(onPatch, { targetLanguage: value as LangCode })
+                }
+              />
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-row-label">
+              <label for="source-language">{t("basic.sourceLanguage")}</label>
+            </div>
+            <div class="setting-row-control">
+              <Select
+                id="source-language"
+                value={config.sourceLanguage}
+                options={languageOptions}
+                onChange={(value) =>
+                  save(onPatch, { sourceLanguage: value as LangCode })
+                }
+              />
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-row-label">
+              <span>{t("popup.mode")}</span>
+            </div>
+            <div class="setting-row-control-compact">
+              <div class="segmented options-segmented" role="group">
+                {(["dual", "translation"] as const).map((mode) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={config.translationMode === mode}
+                    onClick={() =>
+                      save(onPatch, {
+                        translationMode: mode as TranslationMode,
+                      })
+                    }
+                  >
+                    {t(mode === "dual" ? "mode.dual" : "mode.translation")}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       </Card>
 
       <Card title={t("basic.theme")}>
         <div class="theme-picker">
-          {themeOptions.map(([theme, label]) => (
+          {CURATED_THEMES.map(([theme, label]) => (
             <button
               key={theme}
               type="button"
@@ -263,98 +470,422 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
               <span class={`theme-swatch theme-${theme}`} aria-hidden="true">
                 Aa
               </span>
-              <span>{t(label)}</span>
+              <span>{label}</span>
             </button>
           ))}
         </div>
-        <p
-          class={`theme-preview theme-${config.theme}`}
-          style={{ fontFamily: config.font || "inherit" }}
-        >
-          {t("basic.themePreview")}
-        </p>
-        <Field label={t("basic.font")} htmlFor="translation-font">
-          <Select
-            id="translation-font"
-            value={config.font || ""}
-            options={[
-              { value: "", label: t("basic.followPageFont") },
-              { value: "system-ui", label: t("basic.systemFont") },
-              { value: "PingFang SC", label: t("basic.chineseFont") },
-              { value: "serif", label: t("basic.serifFont") },
-              { value: "monospace", label: t("basic.monospaceFont") },
-            ]}
-            onChange={(font) => save(onPatch, { font: font || undefined })}
-          />
-        </Field>
+        <div class="theme-preview-box">
+          <p class="theme-preview-orig">
+            Clean typography makes reading across languages calm and effortless.
+          </p>
+          <p
+            class={`theme-preview theme-${config.theme}`}
+            style={{
+              fontFamily: config.font || "inherit",
+              fontSize: config.translationFontSize
+                ? String(config.translationFontSize)
+                : undefined,
+              color: config.translationColor || undefined,
+              lineHeight: config.translationLineHeight
+                ? String(config.translationLineHeight)
+                : undefined,
+            }}
+          >
+            {t("basic.themePreview")}
+          </p>
+        </div>
+
+        <div class="setting-rows">
+          <div class="setting-row">
+            <div class="setting-row-label">
+              <label for="translation-font">{t("basic.font")}</label>
+            </div>
+            <div class="setting-row-control">
+              <Select
+                id="translation-font"
+                value={config.font || ""}
+                options={[
+                  { value: "", label: t("basic.followPageFont") },
+                  { value: "system-ui", label: t("basic.systemFont") },
+                  { value: "PingFang SC", label: t("basic.chineseFont") },
+                  { value: "serif", label: t("basic.serifFont") },
+                  { value: "monospace", label: t("basic.monospaceFont") },
+                ]}
+                onChange={(font) => save(onPatch, { font: font || undefined })}
+              />
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-row-label">
+              <span>译文学习遮罩（鼠标悬停显示译文）</span>
+            </div>
+            <div class="setting-row-control-compact">
+              <Toggle
+                checked={config.translationMask}
+                label="遮罩模式"
+                onChange={(translationMask) =>
+                  save(onPatch, { translationMask })
+                }
+              />
+            </div>
+          </div>
+        </div>
+
+        <details class="ui-disclosure">
+          <summary>译文字号、颜色与行高微调</summary>
+          <div class="ui-disclosure-body">
+            <div class="form-grid three-columns">
+              <Field label="译文字号（如 14px / 0.95em）" htmlFor="translation-font-size">
+                <input
+                  id="translation-font-size"
+                  type="text"
+                  placeholder="默认跟随网页"
+                  value={String(config.translationFontSize ?? "")}
+                  onInput={(e) =>
+                    save(onPatch, {
+                      translationFontSize: e.currentTarget.value || undefined,
+                    })
+                  }
+                />
+              </Field>
+              <Field label="译文颜色（如 #64748b）" htmlFor="translation-color">
+                <input
+                  id="translation-color"
+                  type="text"
+                  placeholder="默认跟随主题"
+                  value={config.translationColor ?? ""}
+                  onInput={(e) =>
+                    save(onPatch, {
+                      translationColor: e.currentTarget.value || undefined,
+                    })
+                  }
+                />
+              </Field>
+              <Field label="译文行高（如 1.6）" htmlFor="translation-line-height">
+                <input
+                  id="translation-line-height"
+                  type="text"
+                  placeholder="默认跟随网页"
+                  value={String(config.translationLineHeight ?? "")}
+                  onInput={(e) =>
+                    save(onPatch, {
+                      translationLineHeight: e.currentTarget.value || undefined,
+                    })
+                  }
+                />
+              </Field>
+            </div>
+          </div>
+        </details>
       </Card>
 
-      <Card title={t("basic.floatBall")}>
-        <div class="form-stack">
-          <Toggle
-            checked={config.floatBall.enabled}
-            label={t("common.enabled")}
-            onChange={(enabled) =>
-              save(onPatch, {
-                floatBall: { ...config.floatBall, enabled },
-              })
-            }
-          />
-          <Field label={t("basic.floatBallPosition")} htmlFor="float-position">
-            <Select
-              id="float-position"
-              value={config.floatBall.position}
-              disabled={!config.floatBall.enabled}
-              options={[
-                { value: "left", label: t("position.left") },
-                { value: "right", label: t("position.right") },
-              ]}
-              onChange={(position) =>
-                save(onPatch, {
-                  floatBall: {
-                    ...config.floatBall,
-                    position: position as "left" | "right",
-                  },
-                })
-              }
-            />
-          </Field>
+      <Card title="悬浮球与网页翻译策略">
+        <div class="setting-rows">
+          <div class="setting-row">
+            <div class="setting-row-label">
+              <span>{t("basic.floatBall")}</span>
+              <small>页面侧边快捷球，悬停展开快捷菜单，点击一键双语翻译</small>
+            </div>
+            <div class="setting-row-control-compact">
+              <Toggle
+                checked={config.floatBall.enabled}
+                label={t("common.enabled")}
+                onChange={(enabled) =>
+                  save(onPatch, {
+                    floatBall: { ...config.floatBall, enabled },
+                  })
+                }
+              />
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-row-label">
+              <label for="float-position">{t("basic.floatBallPosition")}</label>
+            </div>
+            <div class="setting-row-control">
+              <Select
+                id="float-position"
+                value={config.floatBall.position}
+                disabled={!config.floatBall.enabled}
+                options={[
+                  { value: "left", label: t("position.left") },
+                  { value: "right", label: t("position.right") },
+                ]}
+                onChange={(position) =>
+                  save(onPatch, {
+                    floatBall: {
+                      ...config.floatBall,
+                      position: position as "left" | "right",
+                    },
+                  })
+                }
+              />
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-row-label">
+              <span>默认只翻译正文主区域</span>
+              <small>智能跳过侧边栏、导航栏与页脚干扰信息</small>
+            </div>
+            <div class="setting-row-control-compact">
+              <Toggle
+                checked={config.translateMainOnly}
+                label="默认只翻译正文"
+                onChange={(translateMainOnly) =>
+                  save(onPatch, { translateMainOnly })
+                }
+              />
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-row-label">
+              <span>立即翻译到页面底部</span>
+              <small>开启后不必等待滚动即可后台预翻译整页内容</small>
+            </div>
+            <div class="setting-row-control-compact">
+              <Toggle
+                checked={config.translateToPageEndImmediately}
+                label="立即翻译到页面底部"
+                onChange={(translateToPageEndImmediately) =>
+                  save(onPatch, { translateToPageEndImmediately })
+                }
+              />
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-row-label">
+              <span>允许双击编辑译文</span>
+            </div>
+            <div class="setting-row-control-compact">
+              <Toggle
+                checked={config.enableEditTranslation}
+                label="允许编辑译文"
+                onChange={(enableEditTranslation) =>
+                  save(onPatch, { enableEditTranslation })
+                }
+              />
+            </div>
+          </div>
         </div>
+
+        <details class="ui-disclosure">
+          <summary>网页扫描与并发高级参数</summary>
+          <div class="ui-disclosure-body">
+            <div class="form-grid three-columns">
+              <Field label="立即翻译并发数" htmlFor="immediate-concurrency">
+                <input
+                  id="immediate-concurrency"
+                  type="number"
+                  min="1"
+                  value={config.immediateTranslationConcurrency}
+                  onInput={(e) => {
+                    const v = Number(e.currentTarget.value);
+                    if (Number.isInteger(v) && v > 0) {
+                      save(onPatch, { immediateTranslationConcurrency: v });
+                    }
+                  }}
+                />
+              </Field>
+              <Field label="子框架最少字数" htmlFor="main-frame-minimum">
+                <input
+                  id="main-frame-minimum"
+                  type="number"
+                  min="0"
+                  value={config.mainFrameMinTextCount}
+                  onInput={(e) => {
+                    const v = Number(e.currentTarget.value);
+                    if (Number.isInteger(v) && v >= 0) {
+                      save(onPatch, { mainFrameMinTextCount: v });
+                    }
+                  }}
+                />
+              </Field>
+              <Field label="上下文词数上限" htmlFor="context-word-limit">
+                <input
+                  id="context-word-limit"
+                  type="number"
+                  min="1"
+                  value={config.contextWordLimit}
+                  onInput={(e) => {
+                    const v = Number(e.currentTarget.value);
+                    if (Number.isInteger(v) && v > 0) {
+                      save(onPatch, { contextWordLimit: v });
+                    }
+                  }}
+                />
+              </Field>
+            </div>
+          </div>
+        </details>
       </Card>
     </div>
   );
 }
 
+const PRIMARY_SERVICE_FIELDS = new Set<string>([
+  "apiKey",
+  "baseUrl",
+  "model",
+  "reasoningEffort",
+  "reasoningEffortAssistant",
+  "region",
+  "appId",
+  "secret",
+  "deployment",
+  "apiVersion",
+  "formality",
+  "method",
+]);
+
+const SERVICE_ORDER = [
+  "openai-compatible",
+  "claude",
+  "gemini",
+  "deepseek",
+  "openrouter",
+  "groq",
+  "ollama",
+  "google",
+  "bing",
+  "custom-http",
+];
+
+function sortServiceIds(ids: string[]): string[] {
+  return [...ids].sort((a, b) => {
+    const ia = SERVICE_ORDER.indexOf(a);
+    const ib = SERVICE_ORDER.indexOf(b);
+    if (ia !== -1 && ib !== -1) return ia - ib;
+    if (ia !== -1) return -1;
+    if (ib !== -1) return 1;
+    if (a.startsWith("custom-openai-") && !b.startsWith("custom-openai-")) {
+      return -1;
+    }
+    if (!a.startsWith("custom-openai-") && b.startsWith("custom-openai-")) {
+      return 1;
+    }
+    return a.localeCompare(b);
+  });
+}
+
 function ServicesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
-  const serviceIds = Object.keys(config.services);
+  const serviceIds = sortServiceIds(Object.keys(config.services));
   const [selectedService, setSelectedService] = useState(
     serviceIds.includes("openai-compatible")
       ? "openai-compatible"
       : (serviceIds[0] ?? ""),
   );
-  const service = config.services[selectedService];
+  const activeId = config.services[selectedService]
+    ? selectedService
+    : (serviceIds[0] ?? "");
+  const service = config.services[activeId];
+
+  const addCustomProfile = (): void => {
+    const id = `custom-openai-${Date.now().toString(36).slice(-5)}`;
+    const count =
+      serviceIds.filter((s) => s.startsWith("custom-openai-")).length + 1;
+    save(onPatch, (current) => ({
+      services: {
+        ...current.services,
+        [id]: {
+          kind: "openai-compatible",
+          name: `自定义兼容 ${count}`,
+          enabled: true,
+          baseUrl: "https://api.openai.com/v1",
+          model: "gpt-4o-mini",
+          reasoningEffort: "medium",
+        } as ServiceConfig,
+      },
+    }));
+    setSelectedService(id);
+  };
+
+  const deleteCustomProfile = (id: string): void => {
+    if (id in DEFAULT_SERVICES) return;
+    if (!window.confirm("确定删除此自定义服务配置吗？")) return;
+    save(onPatch, (current) => {
+      const next = { ...current.services };
+      delete next[id];
+      return {
+        services: next,
+        service: current.service === id ? "openai-compatible" : current.service,
+        manga:
+          current.manga.visionService === id
+            ? { ...current.manga, visionService: "" }
+            : current.manga,
+      };
+    });
+    setSelectedService("openai-compatible");
+  };
+
   return (
     <div class="options-stack">
-      <p class="ui-status">{t("services.description")}</p>
-      <Field label="选择服务" htmlFor="service-editor-select">
-        <Select
-          id="service-editor-select"
-          value={selectedService}
-          options={serviceIds.map((serviceId) => ({
-            value: serviceId,
-            label: serviceName(serviceId),
-          }))}
-          onChange={setSelectedService}
-        />
-      </Field>
+      <Card
+        title="已配置服务"
+        subtitle="支持 OpenAI 兼容 / Claude / Gemini 御三家与任意自建中转站"
+        actions={
+          <div style={{ width: "168px" }}>
+            <Select
+              id="service-editor-select"
+              ariaLabel="选择服务"
+              value={activeId}
+              options={serviceIds.map((serviceId) => ({
+                value: serviceId,
+                label:
+                  (config.services[serviceId] as { name?: string })?.name ||
+                  serviceName(serviceId),
+              }))}
+              onChange={setSelectedService}
+            />
+          </div>
+        }
+      >
+        <div class="service-pill-bar">
+          {serviceIds.map((id) => {
+            const svc = config.services[id]!;
+            const label =
+              (svc as { name?: string }).name || serviceName(id);
+            const hasConfig = Boolean(svc.enabled || svc.apiKey);
+            return (
+              <button
+                key={id}
+                type="button"
+                class="service-pill"
+                aria-pressed={activeId === id}
+                onClick={() => setSelectedService(id)}
+              >
+                {hasConfig && <span class="service-pill-dot" />}
+                <span>{label}</span>
+                {config.service === id && (
+                  <span class="service-pill-badge">网页</span>
+                )}
+                {config.manga.visionService === id && (
+                  <span class="service-pill-badge">漫画</span>
+                )}
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            class="service-pill service-pill-add"
+            onClick={addCustomProfile}
+          >
+            + 新建自定义配置
+          </button>
+        </div>
+      </Card>
+
       {service ? (
         <ServiceCard
-          key={selectedService}
-          serviceId={selectedService}
+          key={activeId}
+          serviceId={activeId}
           service={service}
+          isDefaultWeb={config.service === activeId}
+          isDefaultManga={config.manga.visionService === activeId}
+          isCustom={!(activeId in DEFAULT_SERVICES)}
           from={config.sourceLanguage}
           to={config.targetLanguage}
           onPatch={onPatch}
+          onDelete={() => deleteCustomProfile(activeId)}
         />
       ) : null}
     </div>
@@ -364,22 +895,44 @@ function ServicesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
 interface ServiceCardProps {
   serviceId: string;
   service: ServiceConfig;
+  isDefaultWeb: boolean;
+  isDefaultManga: boolean;
+  isCustom: boolean;
   from: LangCode;
   to: LangCode;
   onPatch: KConfigUpdater;
+  onDelete: () => void;
 }
 
 function ServiceCard({
   serviceId,
   service,
+  isDefaultWeb,
+  isDefaultManga,
+  isCustom,
   from,
   to,
   onPatch,
+  onDelete,
 }: ServiceCardProps): preact.JSX.Element {
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<ServiceTestResult>();
   const pairSupported = serviceSupportsPair(serviceId, service, from, to);
+
+  const displayName =
+    (service as { name?: string }).name || serviceName(serviceId);
+  const fieldLocale = currentUiLocale() === "en" ? "en" : "zh-CN";
+  const directFields = serviceFields(serviceId, fieldLocale);
+  const allFields = directFields.length
+    ? directFields
+    : serviceFields(service.kind, fieldLocale);
+  const primaryFields = allFields.filter((f) =>
+    PRIMARY_SERVICE_FIELDS.has(f.name),
+  );
+  const advancedFields = allFields.filter(
+    (f) => !PRIMARY_SERVICE_FIELDS.has(f.name),
+  );
 
   const updateService = (patch: Partial<ServiceConfig>): void => {
     save(onPatch, (current) => ({
@@ -416,25 +969,47 @@ function ServiceCard({
 
   return (
     <Card
-      title={serviceName(serviceId)}
+      title={displayName}
       actions={
-        <Toggle
-          checked={service.enabled ?? false}
-          label={t("common.enabled")}
-          onChange={(enabled) => updateService({ enabled })}
-        />
+        <div class="inline-actions">
+          <Toggle
+            checked={service.enabled ?? false}
+            label={t("common.enabled")}
+            onChange={(enabled) => updateService({ enabled })}
+          />
+          {isCustom && (
+            <Button variant="danger" onClick={onDelete}>
+              删除
+            </Button>
+          )}
+        </div>
       }
     >
       {!pairSupported && (
-        <p role="alert" class="ui-status ui-status-error">
+        <p role="alert" class="ui-status ui-status-error" style={{ marginBottom: "10px" }}>
           {t("services.unsupportedPair", { from, to })}
         </p>
       )}
+
+      {isCustom && (
+        <div style={{ marginBottom: "12px" }}>
+          <Field label="配置名称" htmlFor={`${serviceId}-custom-name`}>
+            <input
+              id={`${serviceId}-custom-name`}
+              type="text"
+              value={(service as { name?: string }).name ?? ""}
+              onInput={(e) =>
+                updateService({
+                  name: e.currentTarget.value,
+                } as Partial<ServiceConfig>)
+              }
+            />
+          </Field>
+        </div>
+      )}
+
       <div class="form-grid two-columns service-fields">
-        {serviceFields(
-          serviceId,
-          currentUiLocale() === "en" ? "en" : "zh-CN",
-        ).map((field) => (
+        {primaryFields.map((field) => (
           <ServiceField
             key={field.name}
             descriptor={field}
@@ -448,10 +1023,46 @@ function ServiceCard({
           />
         ))}
       </div>
-      <div class="service-test-row">
-        <Button disabled={testing} onClick={() => void runTest()}>
+
+      <div class="service-test-row" style={{ marginTop: "14px" }}>
+        <Button variant="primary" disabled={testing} onClick={() => void runTest()}>
           {t(testing ? "services.testing" : "services.test")}
         </Button>
+        <Button
+          disabled={isDefaultWeb}
+          onClick={() =>
+            save(onPatch, (current) => ({
+              service: serviceId,
+              services: {
+                ...current.services,
+                [serviceId]: { ...current.services[serviceId]!, enabled: true },
+              },
+            }))
+          }
+        >
+          {isDefaultWeb ? "当前默认网页服务" : "设为默认网页服务"}
+        </Button>
+        {(service.kind === "openai-compatible" ||
+          service.kind === "claude" ||
+          service.kind === "gemini") && (
+          <Button
+            disabled={isDefaultManga}
+            onClick={() =>
+              save(onPatch, (current) => ({
+                manga: { ...current.manga, visionService: serviceId },
+                services: {
+                  ...current.services,
+                  [serviceId]: {
+                    ...current.services[serviceId]!,
+                    enabled: true,
+                  },
+                },
+              }))
+            }
+          >
+            {isDefaultManga ? "当前漫画视觉模型" : "设为漫画视觉模型"}
+          </Button>
+        )}
         {testResult && (
           <p
             role="status"
@@ -471,6 +1082,29 @@ function ServiceCard({
           </p>
         )}
       </div>
+
+      {advancedFields.length > 0 && (
+        <details class="ui-disclosure">
+          <summary>高级参数（接口路径 / 批次 / 温度 / 提示词 / 超时）</summary>
+          <div class="ui-disclosure-body">
+            <div class="form-grid two-columns service-fields">
+              {advancedFields.map((field) => (
+                <ServiceField
+                  key={field.name}
+                  descriptor={field}
+                  serviceId={serviceId}
+                  service={service}
+                  showKey={showKey}
+                  onToggleKey={() => setShowKey((value) => !value)}
+                  onChange={(value) =>
+                    updateService(serviceFieldPatch(field.name, value))
+                  }
+                />
+              ))}
+            </div>
+          </div>
+        </details>
+      )}
     </Card>
   );
 }
@@ -557,7 +1191,10 @@ function ServiceField({
   }
   const modelOptions =
     descriptor.type === "model"
-      ? getModels(serviceId, service.models)
+      ? (() => {
+          const direct = getModels(serviceId, service.models);
+          return direct.length ? direct : getModels(service.kind, service.models);
+        })()
       : undefined;
   const input = (
     <input
@@ -575,7 +1212,7 @@ function ServiceField({
     />
   );
   return (
-    <Field label={label} htmlFor={id}>
+    <Field label={label} htmlFor={id} hint={hint}>
       {descriptor.type === "password" ? (
         <div class="password-field">
           {input}
@@ -653,83 +1290,13 @@ function serviceFieldPatch(
 function FeaturesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
   return (
     <div class="options-stack">
-      <Card title={t("features.input")}>
-        <div class="form-stack">
-          <Toggle
-            checked={config.input.enabled}
-            label={t("common.enabled")}
-            onChange={(enabled) =>
-              save(onPatch, { input: { ...config.input, enabled } })
-            }
-          />
-          <Field label={t("features.inputTrigger")} htmlFor="input-trigger">
-            <Select
-              id="input-trigger"
-              value={config.input.trigger}
-              disabled={!config.input.enabled}
-              options={[
-                { value: "//", label: t("features.triggerSlash") },
-                { value: "space3", label: t("features.triggerSpace") },
-              ]}
-              onChange={(trigger) =>
-                save(onPatch, {
-                  input: {
-                    ...config.input,
-                    trigger: trigger as "//" | "space3",
-                  },
-                })
-              }
-            />
-          </Field>
-        </div>
-      </Card>
-      <Card title={t("features.selection")}>
-        <Toggle
-          checked={config.selection.enabled}
-          label={t("common.enabled")}
-          onChange={(enabled) =>
-            save(onPatch, {
-              selection: { ...config.selection, enabled },
-            })
-          }
-        />
-      </Card>
-      <Card title={t("features.hover")}>
-        <div class="form-stack">
-          <Toggle
-            checked={config.hover.enabled}
-            label={t("common.enabled")}
-            onChange={(enabled) =>
-              save(onPatch, { hover: { ...config.hover, enabled } })
-            }
-          />
-          <Field label={t("features.holdKey")} htmlFor="hover-key">
-            <Select
-              id="hover-key"
-              value={config.hover.holdKey}
-              disabled={!config.hover.enabled}
-              options={["Alt", "Ctrl", "Shift"].map((key) => ({
-                value: key,
-                label: key,
-              }))}
-              onChange={(holdKey) =>
-                save(onPatch, {
-                  hover: {
-                    ...config.hover,
-                    holdKey: holdKey as "Alt" | "Ctrl" | "Shift",
-                  },
-                })
-              }
-            />
-          </Field>
-        </div>
-      </Card>
       <ExpandedFeatureCards config={config} onPatch={onPatch} />
     </div>
   );
 }
 
 function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
+  const [ruleSearch, setRuleSearch] = useState("");
   const [ruleText, setRuleText] = useState(() =>
     JSON.stringify(config.userRules, null, 2),
   );
@@ -739,6 +1306,15 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
   }>();
   const [remoteRules, setRemoteRules] = useState(config.remoteRules);
   const [remoteStatus, setRemoteStatus] = useState<string>();
+
+  const query = ruleSearch.trim().toLowerCase();
+  const matchedBuiltin = query
+    ? builtinRules.filter(
+        (r) =>
+          (r.id ?? "").toLowerCase().includes(query) ||
+          r.matches.some((m) => m.toLowerCase().includes(query)),
+      )
+    : builtinRules;
 
   const saveRemoteRules = async (): Promise<void> => {
     const valid = remoteRules.every(({ url }) => {
@@ -808,46 +1384,80 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
 
   return (
     <div class="options-stack rules-layout">
-      <Card title={t("rules.builtin")}>
-        {builtinRules.length ? (
-          <ul class="rule-list">
-            {builtinRules.map((rule, index) => (
-              <li key={rule.id || `${rule.matches.join("|")}-${index}`}>
-                <strong>{rule.id || rule.matches[0]}</strong>
-                <span>
-                  {t("rules.matches", { matches: rule.matches.join(", ") })}
-                </span>
-              </li>
-            ))}
-          </ul>
+      <LanguageRuleCards config={config} onPatch={onPatch} />
+
+      <Card
+        title={t("rules.builtin")}
+        subtitle="所有内置规则均已清洗空壳并按域名精准匹配选择器与防截断样式"
+      >
+        <div class="stats-strip">
+          <span class="stat-chip">
+            有效网页规则 <strong>{builtinRules.length}</strong> 条
+          </span>
+          <span class="stat-chip">
+            漫画内置站 <strong>{BUILTIN_MANGA_DOMAINS.length}</strong>
+          </span>
+          <span class="stat-chip">
+            视频专用适配 <strong>{SUBTITLE_ADAPTERS.length}</strong>
+          </span>
+        </div>
+        <input
+          type="text"
+          aria-label="搜索内置规则"
+          placeholder="输入域名或站点名搜索内置规则（如 reddit, github, pixiv, yahoo）…"
+          value={ruleSearch}
+          onInput={(e) => setRuleSearch(e.currentTarget.value)}
+        />
+        {matchedBuiltin.length ? (
+          <>
+            <ul class="rule-list">
+              {matchedBuiltin.slice(0, 40).map((rule, index) => (
+                <li key={rule.id || `${rule.matches.join("|")}-${index}`}>
+                  <strong>{rule.id || rule.matches[0]}</strong>
+                  <span>{rule.matches.slice(0, 3).join(", ")}</span>
+                </li>
+              ))}
+            </ul>
+            {matchedBuiltin.length > 40 && (
+              <p class="ui-status" style={{ marginTop: "6px" }}>
+                已展示前 40 条（共匹配 {matchedBuiltin.length} 条），输入关键词可精准定位。
+              </p>
+            )}
+          </>
         ) : (
-          <p class="ui-status">{t("rules.noBuiltin")}</p>
+          <p class="ui-status" style={{ marginTop: "8px" }}>
+            未匹配到相关内置规则
+          </p>
         )}
       </Card>
+
       <Card title={t("rules.user")}>
-        <textarea
-          class="rules-editor"
-          aria-label={t("rules.user")}
-          spellcheck={false}
-          value={ruleText}
-          onInput={(event) => setRuleText(event.currentTarget.value)}
-        />
-        <div class="rules-actions">
-          <Button variant="primary" onClick={() => void validateRules()}>
-            {t("common.validate")}
-          </Button>
-          {validation && (
-            <p
-              role={validation.ok ? "status" : "alert"}
-              class={`ui-status ${
-                validation.ok ? "ui-status-success" : "ui-status-error"
-              }`}
-            >
-              {validation.message}
-            </p>
-          )}
+        <div class="form-stack">
+          <textarea
+            class="rules-editor"
+            aria-label={t("rules.user")}
+            spellcheck={false}
+            value={ruleText}
+            onInput={(event) => setRuleText(event.currentTarget.value)}
+          />
+          <div class="rules-actions">
+            <Button variant="primary" onClick={() => void validateRules()}>
+              {t("common.validate")}
+            </Button>
+            {validation && (
+              <p
+                role={validation.ok ? "status" : "alert"}
+                class={`ui-status ${
+                  validation.ok ? "ui-status-success" : "ui-status-error"
+                }`}
+              >
+                {validation.message}
+              </p>
+            )}
+          </div>
         </div>
       </Card>
+
       <Card title="远程规则订阅">
         <div class="form-stack">
           {remoteRules.map((subscription, index) => (
@@ -905,10 +1515,9 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
               保存订阅
             </Button>
           </div>
-          {remoteStatus && <p role="status">{remoteStatus}</p>}
+          {remoteStatus && <p role="status" class="ui-status">{remoteStatus}</p>}
         </div>
       </Card>
-      <LanguageRuleCards config={config} onPatch={onPatch} />
     </div>
   );
 }
@@ -926,11 +1535,14 @@ function GlossaryPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
   };
 
   return (
-    <Card>
+    <Card
+      title="全局术语表"
+      subtitle="指定专有名词或人名固定译法，可按域名生效"
+    >
       <div class="glossary-header" aria-hidden="true">
         <span>{t("glossary.source")}</span>
         <span>{t("glossary.target")}</span>
-        <span>适用域名</span>
+        <span>适用域名（可选）</span>
         <span />
       </div>
       {config.glossaries.length ? (
@@ -956,6 +1568,7 @@ function GlossaryPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
               <input
                 type="text"
                 aria-label={`适用域名 ${index + 1}`}
+                placeholder="留空全局生效"
                 value={entry.domain ?? ""}
                 onInput={(event) =>
                   updateEntry(index, "domain", event.currentTarget.value)
@@ -978,7 +1591,9 @@ function GlossaryPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
           ))}
         </div>
       ) : (
-        <p class="ui-status glossary-empty">{t("glossary.empty")}</p>
+        <p class="ui-status" style={{ marginBottom: "12px" }}>
+          {t("glossary.empty")}
+        </p>
       )}
       <Button
         onClick={() =>
@@ -1009,10 +1624,8 @@ function ShortcutsPanel(): preact.JSX.Element {
   };
   const bindingsByName = new Map(bindings.map((item) => [item.name, item]));
   return (
-    <Card>
-      <p class="ui-status shortcuts-description">
-        {t("shortcuts.description")}
-      </p>
+    <Card title="浏览器快捷键">
+      <p class="ui-status">{t("shortcuts.description")}</p>
       <dl class="shortcut-list">
         {EXTENSION_COMMAND_IDS.map((command) => {
           const binding = bindingsByName.get(command);
@@ -1072,31 +1685,59 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "bilingual-translator-config.json";
+    anchor.download = "azure-translate-byok-config.json";
     anchor.click();
     URL.revokeObjectURL(url);
   };
 
   const importFile = async (file: File): Promise<void> => {
-    const result = parseConfigImport(await file.text());
-    if (!result.ok) {
+    const raw = await file.text();
+    try {
+      JSON.parse(raw);
+    } catch {
       setImportStatus({
         ok: false,
-        message: t(
-          result.reason === "invalid-json"
-            ? "data.importInvalidJson"
-            : "data.importInvalidSchema",
-        ),
+        message: t("data.importInvalidJson"),
       });
       return;
     }
+
+    let imported: ReturnType<typeof parseImportedConfig>;
+    try {
+      imported = parseImportedConfig(raw);
+    } catch {
+      setImportStatus({
+        ok: false,
+        message: t("data.importInvalidSchema"),
+      });
+      return;
+    }
+
     if (!window.confirm(t("data.importConfirm"))) return;
 
-    const { version: _version, ...patch } = result.config;
-    void _version;
     try {
-      await onPatch(patch);
-      setImportStatus({ ok: true, message: t("data.imported") });
+      const { version: _version, ...patch } = imported.patch as Partial<KConfig>;
+      void _version;
+      if (imported.sourceFormat === "v1") {
+        await onPatch((current) => ({
+          ...patch,
+          services: patch.services
+            ? { ...current.services, ...patch.services }
+            : current.services,
+          manga: imported.v1MangaPatch
+            ? { ...current.manga, ...imported.v1MangaPatch }
+            : current.manga,
+          subtitle: imported.v1SubtitlePatch
+            ? { ...current.subtitle, ...imported.v1SubtitlePatch }
+            : current.subtitle,
+        }));
+      } else {
+        await onPatch(patch);
+      }
+      setImportStatus({
+        ok: true,
+        message: imported.summary || t("data.imported"),
+      });
     } catch {
       setImportStatus({ ok: false, message: t("common.saveFailed") });
     }
@@ -1105,30 +1746,43 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
   return (
     <div class="options-stack">
       <Card title={t("data.cache")}>
-        <div class="form-grid two-columns">
-          <Toggle
-            checked={config.cache.enabled}
-            label="启用译文缓存"
-            onChange={(enabled) =>
-              void onPatch({ cache: { ...config.cache, enabled } })
-            }
-          />
-          <Field label="缓存保留天数" htmlFor="cache-max-age">
-            <input
-              id="cache-max-age"
-              type="number"
-              min="1"
-              value={config.cache.maxAgeDays}
-              onInput={(event) => {
-                const maxAgeDays = Number(event.currentTarget.value);
-                if (Number.isInteger(maxAgeDays) && maxAgeDays > 0) {
-                  void onPatch({
-                    cache: { ...config.cache, maxAgeDays },
-                  });
+        <div class="setting-rows">
+          <div class="setting-row">
+            <div class="setting-row-label">
+              <span>启用译文缓存</span>
+              <small>本地缓存网页译文以加快二次打开速度</small>
+            </div>
+            <div class="setting-row-control-compact">
+              <Toggle
+                checked={config.cache.enabled}
+                label="启用译文缓存"
+                onChange={(enabled) =>
+                  void onPatch({ cache: { ...config.cache, enabled } })
                 }
-              }}
-            />
-          </Field>
+              />
+            </div>
+          </div>
+          <div class="setting-row">
+            <div class="setting-row-label">
+              <label for="cache-max-age">缓存保留天数</label>
+            </div>
+            <div class="setting-row-control">
+              <input
+                id="cache-max-age"
+                type="number"
+                min="1"
+                value={config.cache.maxAgeDays}
+                onInput={(event) => {
+                  const maxAgeDays = Number(event.currentTarget.value);
+                  if (Number.isInteger(maxAgeDays) && maxAgeDays > 0) {
+                    void onPatch({
+                      cache: { ...config.cache, maxAgeDays },
+                    });
+                  }
+                }}
+              />
+            </div>
+          </div>
         </div>
         <div class="data-row">
           <div>
@@ -1144,44 +1798,59 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
           </Button>
         </div>
       </Card>
+
       <Card title={t("data.export")}>
-        <label class="checkbox-row">
-          <input
-            type="checkbox"
-            checked={redactApiKeys}
-            onChange={(event) => setRedactApiKeys(event.currentTarget.checked)}
-          />
-          <span>{t("data.redactApiKeys")}</span>
-        </label>
-        <Button onClick={download}>{t("data.exportButton")}</Button>
+        <div class="form-stack">
+          <label class="checkbox-row">
+            <input
+              type="checkbox"
+              checked={redactApiKeys}
+              onChange={(event) =>
+                setRedactApiKeys(event.currentTarget.checked)
+              }
+            />
+            <span>{t("data.redactApiKeys")}</span>
+          </label>
+          <div>
+            <Button onClick={download}>{t("data.exportButton")}</Button>
+          </div>
+        </div>
       </Card>
-      <Card title={t("data.import")}>
-        <label class="file-picker">
-          <span class="ui-button ui-button-secondary">
-            {t("data.importButton")}
-          </span>
-          <input
-            type="file"
-            accept="application/json,.json"
-            aria-label={t("data.importButton")}
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              if (file) void importFile(file);
-              event.currentTarget.value = "";
-            }}
-          />
-        </label>
-        {importStatus && (
-          <p
-            role={importStatus.ok ? "status" : "alert"}
-            class={`ui-status ${
-              importStatus.ok ? "ui-status-success" : "ui-status-error"
-            }`}
-          >
-            {importStatus.message}
-          </p>
-        )}
-        <p class="ui-status">{t("data.about")}</p>
+
+      <Card
+        title={t("data.import")}
+        subtitle="同时兼容导入本扩展 v2 备份与旧版 v1 导出的 JSON 配置文件（自动迁移 API / 漫画站点 / ASR 设置）"
+      >
+        <div class="form-stack">
+          <div>
+            <label class="file-picker">
+              <span class="ui-button ui-button-secondary">
+                {t("data.importButton")}
+              </span>
+              <input
+                type="file"
+                accept="application/json,.json"
+                aria-label={t("data.importButton")}
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  if (file) void importFile(file);
+                  event.currentTarget.value = "";
+                }}
+              />
+            </label>
+          </div>
+          {importStatus && (
+            <p
+              role={importStatus.ok ? "status" : "alert"}
+              class={`ui-status ${
+                importStatus.ok ? "ui-status-success" : "ui-status-error"
+              }`}
+            >
+              {importStatus.message}
+            </p>
+          )}
+          <p class="ui-status">{t("data.about")}</p>
+        </div>
       </Card>
     </div>
   );

@@ -5,7 +5,7 @@ import browser from "webextension-polyfill";
 import { LANGUAGE_CODES } from "../../shared/lang";
 import { sendToBackground, sendToTab } from "../../shared/messages";
 import type { LangCode, TranslationMode } from "../../shared/types";
-import { Button, Field, Select, Toggle } from "../shared/components";
+import { Button, Select, Toggle } from "../shared/components";
 import {
   languageName,
   serviceName,
@@ -14,6 +14,7 @@ import {
 } from "../shared/i18n";
 import { useKConfig } from "../shared/k-config";
 import { clearCache, getCacheCount } from "../shared/runtime";
+import { applyUiTheme, type UiTheme } from "../shared/theme";
 import "../shared/styles.css";
 import "./popup.css";
 
@@ -33,6 +34,11 @@ export function Popup(): preact.JSX.Element {
   useEffect(() => {
     void getActiveTab().then(setActiveTab).catch(console.error);
   }, []);
+
+  const uiTheme = (config as { uiTheme?: UiTheme } | undefined)?.uiTheme;
+  useEffect(() => {
+    applyUiTheme(uiTheme);
+  }, [uiTheme]);
 
   if (!config) {
     return (
@@ -60,9 +66,9 @@ export function Popup(): preact.JSX.Element {
   const never = hostname
     ? config.neverTranslateSites.includes(hostname)
     : false;
-  const services = Object.keys(config.services).map((id) => ({
+  const services = Object.entries(config.services).map(([id, svc]) => ({
     value: id,
-    label: serviceName(id),
+    label: (svc as { name?: string }).name || serviceName(id),
   }));
 
   const togglePage = async (): Promise<void> => {
@@ -80,6 +86,27 @@ export function Popup(): preact.JSX.Element {
     } catch {
       setToggleError(true);
     }
+  };
+
+  const triggerManga = async (): Promise<void> => {
+    if (activeTab.id === undefined) return;
+    try {
+      await browser.tabs.sendMessage(activeTab.id, {
+        type: "byok_manga_toggle_chapter",
+      });
+      setMenuStatus("已触发当前页漫画翻译");
+    } catch {
+      setMenuStatus("当前页面未就绪，请刷新后重试");
+    }
+  };
+
+  const cycleTheme = (): void => {
+    const order: UiTheme[] = ["system", "light", "dark"];
+    const current = uiTheme ?? "system";
+    const next = order[(order.indexOf(current) + 1) % order.length]!;
+    void updateConfig({ uiTheme: next } as Partial<typeof config>).catch(
+      console.error,
+    );
   };
 
   const setSiteRule = (kind: "always" | "never", checked: boolean): void => {
@@ -103,6 +130,13 @@ export function Popup(): preact.JSX.Element {
     }).catch(console.error);
   };
 
+  const themeTitle =
+    uiTheme === "dark"
+      ? "当前深色（点击切换）"
+      : uiTheme === "light"
+        ? "当前浅色（点击切换）"
+        : "跟随系统主题（点击切换）";
+
   return (
     <main class="popup-shell">
       <header class="popup-header">
@@ -116,16 +150,68 @@ export function Popup(): preact.JSX.Element {
           />
           <h1>{t("app.name")}</h1>
         </div>
-        {hostname && <span>{hostname}</span>}
+        <div class="popup-header-right">
+          {hostname && <span class="popup-host">{hostname}</span>}
+          <button
+            type="button"
+            class="popup-icon-btn"
+            title={themeTitle}
+            aria-label={themeTitle}
+            onClick={cycleTheme}
+          >
+            {uiTheme === "dark" ? (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            ) : uiTheme === "light" ? (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="5" />
+                <line x1="12" y1="1" x2="12" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="23" />
+                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+                <line x1="1" y1="12" x2="3" y2="12" />
+                <line x1="21" y1="12" x2="23" y2="12" />
+              </svg>
+            ) : (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="2" y="3" width="20" height="14" rx="2" />
+                <line x1="8" y1="21" x2="16" y2="21" />
+                <line x1="12" y1="17" x2="12" y2="21" />
+              </svg>
+            )}
+          </button>
+          <button
+            type="button"
+            class="popup-icon-btn"
+            title={t("popup.settings")}
+            aria-label={t("popup.settings")}
+            onClick={() => void browser.runtime.openOptionsPage()}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+        </div>
       </header>
 
-      <Button
-        variant="primary"
-        class="popup-toggle-button"
-        onClick={() => void togglePage()}
-      >
-        {translated ? t("popup.showOriginal") : t("popup.translate")}
-      </Button>
+      <div class="popup-primary-actions">
+        <Button
+          variant="primary"
+          class="popup-toggle-button"
+          onClick={() => void togglePage()}
+        >
+          {translated ? t("popup.showOriginal") : t("popup.translate")}
+        </Button>
+        <Button
+          variant="secondary"
+          title="翻译当前页面漫画"
+          onClick={() => void triggerManga()}
+        >
+          漫画
+        </Button>
+      </div>
       {toggleError && (
         <p role="alert" class="ui-status ui-status-error">
           {t("popup.toggleFailed")}
@@ -133,7 +219,8 @@ export function Popup(): preact.JSX.Element {
       )}
 
       <div class="popup-fields">
-        <Field label={t("popup.service")} htmlFor="popup-service">
+        <div class="popup-row-field">
+          <label for="popup-service">{t("popup.service")}</label>
           <Select
             id="popup-service"
             value={config.service}
@@ -142,8 +229,9 @@ export function Popup(): preact.JSX.Element {
               void updateConfig({ service }).catch(console.error);
             }}
           />
-        </Field>
-        <Field label={t("popup.targetLanguage")} htmlFor="popup-target">
+        </div>
+        <div class="popup-row-field">
+          <label for="popup-target">{t("popup.targetLanguage")}</label>
           <Select
             id="popup-target"
             value={config.targetLanguage}
@@ -154,11 +242,10 @@ export function Popup(): preact.JSX.Element {
               }).catch(console.error);
             }}
           />
-        </Field>
+        </div>
       </div>
 
-      <section class="popup-section">
-        <h2>{t("popup.mode")}</h2>
+      <div class="popup-mode-bar">
         <div class="segmented" role="group" aria-label={t("popup.mode")}>
           {(["dual", "translation"] as const).map((mode) => (
             <button
@@ -175,7 +262,9 @@ export function Popup(): preact.JSX.Element {
             </button>
           ))}
         </div>
-      </section>
+      </div>
+
+      <div class="popup-divider" />
 
       <section class="popup-section popup-site">
         <h2>{t("popup.currentSite")}</h2>
@@ -221,6 +310,20 @@ export function Popup(): preact.JSX.Element {
                   onClick={() => void browser.runtime.openOptionsPage()}
                 />
                 <MenuButton
+                  label={t("popup.openSidePanel")}
+                  onClick={() => void openSidePanel(activeTab.id)}
+                />
+                <MenuButton
+                  label={t("popup.translatePdf")}
+                  onClick={() => void openExtensionPage("src/pdf/index.html")}
+                />
+                <MenuButton
+                  label={t("popup.translateSubtitle")}
+                  onClick={() =>
+                    void openExtensionPage("src/subtitle-file/index.html")
+                  }
+                />
+                <MenuButton
                   label={t("popup.shortcuts")}
                   onClick={() =>
                     void browser.tabs.create({
@@ -238,7 +341,9 @@ export function Popup(): preact.JSX.Element {
                           return;
                         }
                         if (
-                          !window.confirm(t("popup.clearCacheConfirm", { count }))
+                          !window.confirm(
+                            t("popup.clearCacheConfirm", { count }),
+                          )
                         ) {
                           return;
                         }
@@ -253,30 +358,16 @@ export function Popup(): preact.JSX.Element {
                   }}
                 />
                 <MenuButton
+                  label={t("popup.configTransfer")}
+                  onClick={() => void openExtensionPage("options.html#data")}
+                />
+                <MenuButton
                   label={t("popup.feedback")}
                   onClick={() =>
                     void browser.tabs.create({
                       url: "https://github.com/RAMU324E/AzureTranslate-BYOK-v2/issues",
                     })
                   }
-                />
-                <MenuButton
-                  label={t("popup.openSidePanel")}
-                  onClick={() => void openSidePanel(activeTab.id)}
-                />
-                <MenuButton
-                  label={t("popup.translatePdf")}
-                  onClick={() => void openExtensionPage("src/pdf/index.html")}
-                />
-                <MenuButton
-                  label={t("popup.translateSubtitle")}
-                  onClick={() =>
-                    void openExtensionPage("src/subtitle-file/index.html")
-                  }
-                />
-                <MenuButton
-                  label={t("popup.configTransfer")}
-                  onClick={() => void openExtensionPage("options.html#data")}
                 />
               </div>
             )}
@@ -291,7 +382,9 @@ export function Popup(): preact.JSX.Element {
                   maxAgeMs: 30 * 60 * 1000,
                 })
                 .then((res: unknown) => {
-                  const data = res as { ok?: boolean; removed?: number } | undefined;
+                  const data = res as
+                    | { ok?: boolean; removed?: number }
+                    | undefined;
                   if (data?.ok) {
                     setMenuStatus(
                       data.removed
@@ -355,25 +448,25 @@ async function openSidePanel(tabId: number | undefined): Promise<void> {
     await sidePanel.open({ tabId });
     return;
   }
-  await browser.runtime.sendMessage({ type: "openSidePanel", tabId });
+  await sendToBackground({ type: "openSidePanel", tabId });
 }
 
 async function getActiveTab(): Promise<ActiveTab> {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-  if (!tab) return {};
+  if (!tab?.id) return {};
+  return { id: tab.id, hostname: hostnameFromUrl(tab.url) };
+}
 
-  let hostname: string | undefined;
-  if (tab.url) {
-    try {
-      const url = new URL(tab.url);
-      if (url.protocol === "http:" || url.protocol === "https:") {
-        hostname = url.hostname;
-      }
-    } catch {
-      hostname = undefined;
-    }
+function hostnameFromUrl(url: string | undefined): string | undefined {
+  if (!url) return undefined;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.hostname
+      : undefined;
+  } catch {
+    return undefined;
   }
-  return { id: tab.id, hostname };
 }
 
 const root = document.getElementById("app");

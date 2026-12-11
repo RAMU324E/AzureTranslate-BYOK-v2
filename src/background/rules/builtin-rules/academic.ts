@@ -85,7 +85,10 @@ export const academicRules = [
     matches: ["*://www.science.org/*", "*://science.org/*"],
   },
   {
-    excludeMatches: ["*.ncbi.nlm.nih.gov/*.pdf", "pubmed*.pubmed*/*.pdf"],
+    excludeMatches: [
+      "*://*.ncbi.nlm.nih.gov/*.pdf",
+      "*://pubmed*.pubmed*/*.pdf",
+    ],
     excludeSelectors: [
       ".docsum-journal-citation",
       ".citation-part",
@@ -120,25 +123,9 @@ export const academicRules = [
     matches: ["*://pubmed.ncbi.nlm.nih.gov/*", "*://*.ncbi.nlm.nih.gov/*"],
   },
   {
-    id: "ported-science-direct",
-    matches: ["*://www.sciencedirect.com/*", "*://sciencedirect.com/*"],
-  },
-  {
-    id: "ported-springer",
-    matches: ["*://link.springer.com/*", "*://*.springer.com/*"],
-  },
-  {
     additionalExtraBlockSelectors: ["small"],
     id: "ported-ieee",
     matches: ["*://ieeexplore.ieee.org/*"],
-  },
-  {
-    id: "ported-acm",
-    matches: ["*://dl.acm.org/*"],
-  },
-  {
-    id: "ported-semantic-scholar",
-    matches: ["*://www.semanticscholar.org/*", "*://semanticscholar.org/*"],
   },
   {
     selectorMatches: ["app-wos.mat-typography"],
@@ -170,21 +157,6 @@ export const academicRules = [
     matches: ["*://*.jmir.org/*"],
   },
   {
-    selectorMatches: [
-      "embed[type='application/pdf']",
-      "iframe[type='application/pdf']",
-      "[id=myPdfIframe][src*=pdf]",
-      "#article [type='application/pdf'][src*=pdf]",
-      ".textFrame [type='application/pdf'][src*=pdf]",
-      ".ggPdf",
-      "[id=pdfCanvasContainer] > iframe[src*=pdf]",
-      ".viewercontent-container  iframe[src*=documents]",
-      "object[type='application/pdf']",
-    ],
-    id: "ported-wiley",
-    matches: ["*://onlinelibrary.wiley.com/*"],
-  },
-  {
     excludeSelectors: [
       ".nova-legacy-v-publication-item__meta-data",
       ".nova-legacy-v-publication-item__person-list",
@@ -192,18 +164,6 @@ export const academicRules = [
     ],
     id: "ported-researchgate",
     matches: ["*://www.researchgate.net/*"],
-  },
-  {
-    id: "ported-academia",
-    matches: ["*://www.academia.edu/*"],
-  },
-  {
-    id: "ported-connected-papers",
-    matches: ["*://www.connectedpapers.com/*"],
-  },
-  {
-    id: "ported-x-mol",
-    matches: ["*://www.x-mol.com/*"],
   },
   {
     excludeTags: ["IMG", "SUB", "SUP", "CODE", "TT", "ASIDE", "FOOTER"],

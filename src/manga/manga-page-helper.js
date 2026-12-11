@@ -10,7 +10,7 @@
  * 2. 自定义漫画站点规则匹配（支持 * 通配符、路径匹配及 ! / - 排除规则）；
  * 3. 捕获阶段右键图片追踪与健壮目标定位（支持相对路径、data-src、srcset 与已译 .imt-img 还原）；
  * 4. 视口实时跟随的 fixed 加载层（彻底避免长条漫、overflow:hidden 或嵌套滚动容器吞掉加载转圈）；
- * 5. 清理 app.immersivetranslate.com(.cn) 文本翻译页上的登录/注册推广横幅。
+ * 5. 屏蔽第三方推广横幅干扰。
  */
 (function (global) {
   "use strict";

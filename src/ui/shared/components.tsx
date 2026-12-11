@@ -119,22 +119,25 @@ export function Button({
 
 interface CardProps {
   title?: string;
+  subtitle?: string;
   actions?: ComponentChildren;
   children: ComponentChildren;
-  className?: string;
 }
 
 export function Card({
   title,
+  subtitle,
   actions,
   children,
-  className,
 }: CardProps): JSX.Element {
   return (
-    <section class={["ui-card", className].filter(Boolean).join(" ")}>
+    <section class="ui-card">
       {(title || actions) && (
         <header class="ui-card-header">
-          {title && <h2>{title}</h2>}
+          <div>
+            {title && <h2>{title}</h2>}
+            {subtitle && <p class="ui-card-subtitle">{subtitle}</p>}
+          </div>
           {actions}
         </header>
       )}
