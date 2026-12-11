@@ -2,7 +2,7 @@
  * Sanitized BYOK Debug Log Ring Buffer + Optional Native Host Local File Sink.
  * - Never persists API keys, Authorization headers, or relay URLs.
  * - Keeps latest 200 entries in memory + chrome.storage.session.
- * - Optionally flushes to %LOCALAPPDATA%\AzureTranslate-BYOK\debug.log via Native Host (2MB auto-rotation).
+ * - Optionally flushes to %LOCALAPPDATA%\byok-translate\debug.log via Native Host (2MB auto-rotation).
  */
 
 export interface ByokLogEntry {

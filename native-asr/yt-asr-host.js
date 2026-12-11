@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * AzureTranslate BYOK - Native Messaging Host for Local Audio Extraction + Whisper ASR & Optional Debug Log Sink
+ * BYOK Translate - Native Messaging Host for Local Audio Extraction + Whisper ASR & Optional Debug Log Sink
  * 平时后台 0 进程常驻；仅当用户在视频上点击「请求 AI 字幕 (Beta)」时由浏览器按需唤醒，执行完毕立即退出。
  *
  * 音频抽取三级策略：
@@ -28,8 +28,8 @@ const DEBUG_LOG_TRIM_TO_BYTES = 1200 * 1024;
 function resolveDebugLogPath() {
   const baseDir =
     process.platform === "win32"
-      ? path.join(process.env.LOCALAPPDATA || os.tmpdir(), "AzureTranslate-BYOK")
-      : path.join(os.homedir(), ".local", "share", "AzureTranslate-BYOK");
+      ? path.join(process.env.LOCALAPPDATA || os.tmpdir(), "byok-translate")
+      : path.join(os.homedir(), ".local", "share", "byok-translate");
   try {
     fs.mkdirSync(baseDir, { recursive: true });
   } catch {}

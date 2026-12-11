@@ -252,7 +252,7 @@ export type UiLocale = "zh-CN" | "zh-TW" | "ja" | "en";
 export type UiLocaleSetting = UiLocale | "auto";
 
 const en: Record<I18nKey, string> = {
-  "app.name": "AzureTranslate BYOK",
+  "app.name": "BYOK Translate",
   "common.loading": "Loading…",
   "common.saveFailed": "Could not save",
   "common.none": "None",
@@ -294,7 +294,7 @@ const en: Record<I18nKey, string> = {
   "popup.configTransfer": "Export/import configuration",
   "mode.dual": "Bilingual",
   "mode.translation": "Translation only",
-  "options.title": "AzureTranslate BYOK Settings",
+  "options.title": "BYOK Translate Settings",
   "tab.basic": "General",
   "tab.services": "Services",
   "tab.manga": "Manga / Image",

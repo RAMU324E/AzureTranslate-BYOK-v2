@@ -494,7 +494,7 @@ export function Popup(): preact.JSX.Element {
                   label={t("popup.feedback")}
                   onClick={() =>
                     void browser.tabs.create({
-                      url: "https://github.com/RAMU324E/AzureTranslate-BYOK-v2/issues",
+                      url: "https://github.com/RAMU324E/byok-translate/issues",
                     })
                   }
                 />

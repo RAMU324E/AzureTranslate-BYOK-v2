@@ -1,4 +1,4 @@
-# 译 BYOK (`AzureTranslate BYOK v2`)
+# 译 BYOK (`byok-translate`)
 
 <p align="center">
   <img src="public/icons/icon-128.png" width="96" height="96" alt="译 BYOK" />
@@ -11,15 +11,15 @@
 
 <p align="center">
   <a href="docs/QUICKSTART.md">📖 快速上手教程</a> ·
-  <a href="https://github.com/RAMU324E/AzureTranslate-BYOK-v2/releases">📦 下载免构建 Release ZIP</a> ·
+  <a href="https://github.com/RAMU324E/byok-translate/releases">📦 下载免构建 Release ZIP</a> ·
   <a href="LICENSE">📄 MIT License</a>
 </p>
 
 ---
 
-## 核心特性（v2.2）
+## 核心特性
 
-`AzureTranslate BYOK v2` 以纯 TypeScript + Preact + Vite 8 + MV3 净室架构构建，所有配置与 API 密钥仅保存在本地浏览器，无账号体系、无会员弹窗、无远程遥测：
+`byok-translate`（译 BYOK）以纯 TypeScript + Preact + Vite 8 + MV3 净室架构构建，所有配置与 API 密钥仅保存在本地浏览器，无账号体系、无会员弹窗、无远程遥测：
 
 - **赤陶暖纸 / 暖炭双主题**：柔和低眩光的书页浅色与暖炭深色主题（支持浅色 / 深色 / 跟随系统），配套极简双色块 `译 BYOK` 图标、右侧贴边悬浮栏（双色块网页翻译 + `M` 漫画翻译）与直达一级右键菜单。
 - **三大厂四种原生协议 + 全兼容接口**：
@@ -28,7 +28,7 @@
   - 内置 `reasoningEffort` 翻译思考强度控制（`default / none / minimal / low / medium / high / max`）。
 - **智能场景专家预设 & 术语表**：
   - 内置 7 套翻译专家预设（通用、技术、学术、社媒、小说、ACG、资讯），默认 **智能自动** 按当前域名与页面语境自动切换风格；
-  - 术语表支持一键导入 `AI / 开发常用词库` 与 `ACG / 轻小说常用词库`，并支持 v1/v2 配置 JSON 一键无损迁移。
+  - 术语表支持一键导入 `AI / 开发常用词库` 与 `ACG / 轻小说常用词库`，并支持配置 JSON 一键导入导出。
 - **本地 RT-DETR v4-s INT8 + 多模态漫画 / 图片视觉精翻**：
   - 本地 ONNX Runtime Web (WASM) 自动检出气泡与无框自由嵌字，支持超长韩国条漫 1:1.45 重叠滑窗防截断；
   - 视觉识图阶段同时支持 **OpenAI 兼容 / OpenAI Responses / Claude / Gemini**，内置跨页角色记忆、术语表、量化主色分析、轮廓感知纯色气泡擦除与无框浮空字四边双线性边缘融合擦除（告别生硬灰贴片与原字重影）；
@@ -58,7 +58,7 @@
 
 ### 方式一：直接下载 Release ZIP（推荐，无需编译）
 
-1. 前往 [Releases](https://github.com/RAMU324E/AzureTranslate-BYOK-v2/releases) 下载 `AzureTranslate-BYOK-v2.2.0.zip` 并解压到本地固定目录。
+1. 前往 [Releases](https://github.com/RAMU324E/byok-translate/releases) 下载 `byok-translate-v0.1.0.zip` 并解压到本地固定目录。
 2. 打开 Chrome / Edge 扩展管理页（`chrome://extensions` 或 `edge://extensions`），开启右上角 **开发者模式**。
 3. 点击 **加载已解压的扩展程序**，选择解压后的目录即可。
 
@@ -67,8 +67,8 @@
 需要 Node.js 20+ 与 pnpm（内置 `corepack`）：
 
 ```bash
-git clone https://github.com/RAMU324E/AzureTranslate-BYOK-v2.git
-cd AzureTranslate-BYOK-v2
+git clone https://github.com/RAMU324E/byok-translate.git
+cd byok-translate
 corepack pnpm install
 corepack pnpm build
 ```

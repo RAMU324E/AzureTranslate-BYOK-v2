@@ -1,4 +1,4 @@
-# 译 BYOK (v2.2) 快速上手教程
+# 译 BYOK (`byok-translate`) 快速上手教程
 
 这份简短教程涵盖安装、配置 AI Key、智能场景专家预设、漫画 / 图片视觉精翻、自定义漫画白名单，以及无字幕视频 Whisper AI 字幕的全部常用操作，3 分钟即可上手。
 
@@ -6,7 +6,7 @@
 
 ## 一、安装扩展（1 分钟）
 
-1. 解压 `AzureTranslate-BYOK-v2.2.0.zip` 到固定文件夹（例如 `D:\Tools\AzureTranslate-BYOK-v2\`，之后不要删除该目录）。
+1. 解压 `byok-translate-v0.1.0.zip` 到固定文件夹（例如 `D:\Tools\byok-translate\`，之后不要删除该目录）。
 2. 打开 Chrome（`chrome://extensions`）或 Edge（`edge://extensions`）。
 3. 打开右上角 **开发者模式**。
 4. 点击 **加载已解压的扩展程序**，选中解压目录（含 `manifest.json` 的文件夹）。

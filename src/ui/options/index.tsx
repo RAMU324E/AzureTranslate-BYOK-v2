@@ -226,7 +226,7 @@ export function Options(): preact.JSX.Element {
           />
           <div class="options-brand-text">
             <h1>{t("app.name")}</h1>
-            <span class="options-brand-ver">v2.2</span>
+            <span class="options-brand-ver">v0.1</span>
           </div>
         </div>
         <nav role="tablist" aria-label={t("options.title")}>
@@ -2024,7 +2024,7 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = "azure-translate-byok-config.json";
+    anchor.download = "byok-translate-config.json";
     anchor.click();
     URL.revokeObjectURL(url);
   };

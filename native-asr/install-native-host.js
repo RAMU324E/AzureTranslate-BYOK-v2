@@ -1,6 +1,6 @@
 /**
  * One-click Chrome / Edge Native Messaging Host installer (com.immersive.byok.asr).
- * Supports both AzureTranslate BYOK v2 (dist/) and existing unpacked builds.
+ * Supports BYOK Translate (dist/) and existing unpacked builds.
  */
 const crypto = require("crypto");
 const fs = require("fs");
@@ -47,7 +47,7 @@ for (const uDir of browserDataDirs) {
       if (!fs.existsSync(pFile)) continue;
       try {
         const txt = fs.readFileSync(pFile, "utf8");
-        const re = /"([a-p]{32})"\s*:\s*\{[^{}]{0,3000}(?:AzureTranslate|译 BYOK|azure-translate|byok)/gi;
+        const re = /"([a-p]{32})"\s*:\s*\{[^{}]{0,3000}(?:BYOK Translate|译 BYOK|byok-translate|byok)/gi;
         for (const m of txt.matchAll(re)) origins.add(`chrome-extension://${m[1]}/`);
       } catch {}
     }
@@ -62,7 +62,7 @@ const hostName = "com.immersive.byok.asr";
 
 const manifest = {
   name: hostName,
-  description: "AzureTranslate BYOK - Local yt-dlp + Whisper ASR & Debug Log Host",
+  description: "BYOK Translate - Local yt-dlp + Whisper ASR & Debug Log Host",
   path: batPath,
   type: "stdio",
   allowed_origins: originList

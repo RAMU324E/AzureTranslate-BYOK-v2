@@ -148,7 +148,7 @@ describe("Popup", () => {
     });
     fireEvent.click(screen.getByRole("menuitem", { name: "反馈" }));
     expect(browserMock.tabs.create).toHaveBeenCalledWith({
-      url: "https://github.com/RAMU324E/AzureTranslate-BYOK-v2/issues",
+      url: "https://github.com/RAMU324E/byok-translate/issues",
     });
     fireEvent.click(screen.getByRole("menuitem", { name: "翻译本地 PDF" }));
     expect(browserMock.tabs.create).toHaveBeenCalledWith({
