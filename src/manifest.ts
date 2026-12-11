@@ -2,9 +2,9 @@ import { defineManifest } from "@crxjs/vite-plugin";
 
 export default defineManifest({
   manifest_version: 3,
-  name: "译 BYOK",
-  description:
-    "Open-source BYOK bilingual web, manga, PDF & video subtitle translator.",
+  default_locale: "zh_CN",
+  name: "__MSG_extName__",
+  description: "__MSG_extDesc__",
   version: "0.1.0",
   icons: {
     "16": "icons/icon-16.png",
@@ -67,46 +67,32 @@ export default defineManifest({
   commands: {
     toggleTranslatePage: {
       suggested_key: { default: "Alt+A" },
-      description: "Toggle page translation",
+      description: "__MSG_cmdToggleTranslatePage__",
     },
     toggleTranslateTheWholePage: {
       suggested_key: { default: "Alt+W" },
-      description: "Toggle whole-page translation",
-    },
-    toggleTranslateTheMainPage: {
-      suggested_key: { default: "Alt+M" },
-      description: "Toggle main-area translation",
+      description: "__MSG_cmdToggleTranslateWholePage__",
     },
     toggleOnlyTranslation: {
       suggested_key: { default: "Alt+T" },
-      description: "Toggle translation-only mode",
+      description: "__MSG_cmdToggleOnlyTranslation__",
     },
-    toggleTranslateToThePageEndImmediately: {
-      description: "Translate immediately to page end",
+    toggleMangaChapter: {
+      suggested_key: { default: "Alt+M" },
+      description: "__MSG_cmdToggleMangaChapter__",
     },
-    toggleTranslationMask: { description: "Toggle translation mask" },
-    toggleMouseHoverTranslateDirectly: {
-      description: "Toggle direct hover translation",
-    },
-    toggleVideoSubtitlePreTranslation: {
-      description: "Toggle video subtitle pre-translation",
-    },
-    translateWithGoogle: { description: "Translate with Google" },
-    translateWithBing: { description: "Translate with Bing" },
-    translateWithDeepL: { description: "Translate with DeepL" },
-    translateWithOpenAI: { description: "Translate with OpenAI" },
-    translateWithClaude: { description: "Translate with Claude" },
-    translateWithGemini: { description: "Translate with Gemini" },
-    translateWithCustom1: { description: "Translate with Custom 1" },
-    translateWithCustom2: { description: "Translate with Custom 2" },
-    translateWithCustom3: { description: "Translate with Custom 3" },
     translateInputBox: {
-      description: "Translate the active input",
+      description: "__MSG_cmdTranslateInputBox__",
     },
     toggleSidePanel: {
-      description: "Open the translation side panel",
+      description: "__MSG_cmdToggleSidePanel__",
     },
-    openAiWritingModal: { description: "Open AI writing" },
+    toggleMouseHoverTranslateDirectly: {
+      description: "__MSG_cmdToggleHoverDirect__",
+    },
+    openAiWritingModal: {
+      description: "__MSG_cmdOpenAiWriting__",
+    },
   },
   side_panel: {
     default_path: "src/ui/sidepanel/index.html",

@@ -6,7 +6,6 @@ import { LANGUAGE_CODES } from "../../shared/lang";
 import { sendToBackground } from "../../shared/messages";
 import { sendTabMessageWithRecover } from "../../shared/tab-messaging";
 import {
-  getPromptPresetMeta,
   PROMPT_PRESETS,
   resolvePromptPreset,
   type PromptPresetId,
@@ -15,6 +14,8 @@ import type { LangCode, TranslationMode } from "../../shared/types";
 import { Button, Select, Toggle } from "../shared/components";
 import {
   languageName,
+  promptPresetLabel,
+  promptPresetShortLabel,
   serviceName,
   setUiLocaleOverride,
   t,
@@ -144,9 +145,9 @@ export function Popup(): preact.JSX.Element {
       await sendTabMessageWithRecover(activeTab.id, {
         type: "byok_manga_toggle_chapter",
       });
-      setMenuStatus("已触发当前页漫画翻译");
+      setMenuStatus(t("popup.mangaTriggered"));
     } catch {
-      setMenuStatus("当前页面未就绪，请刷新后重试");
+      setMenuStatus(t("popup.pageNotReady"));
     }
   };
 
@@ -182,10 +183,10 @@ export function Popup(): preact.JSX.Element {
 
   const themeTitle =
     uiTheme === "dark"
-      ? "当前深色（点击切换）"
+      ? t("popup.themeDark")
       : uiTheme === "light"
-        ? "当前浅色（点击切换）"
-        : "跟随系统主题（点击切换）";
+        ? t("popup.themeLight")
+        : t("popup.themeSystem");
 
   return (
     <main class="popup-shell">
@@ -256,10 +257,10 @@ export function Popup(): preact.JSX.Element {
         </Button>
         <Button
           variant="secondary"
-          title="翻译当前页面漫画"
+          title={t("popup.mangaTitle")}
           onClick={() => void triggerManga()}
         >
-          漫画
+          {t("popup.manga")}
         </Button>
       </div>
       {toggleError && (
@@ -298,7 +299,7 @@ export function Popup(): preact.JSX.Element {
                     },
                   })).catch(console.error);
                 } else {
-                  setServiceHint("需先在设置中填写 API Key");
+                  setServiceHint(t("popup.apiKeyRequired"));
                 }
                 return;
               }
@@ -326,7 +327,7 @@ export function Popup(): preact.JSX.Element {
           />
         </div>
         <div class="popup-row-field">
-          <label for="popup-expert">翻译专家</label>
+          <label for="popup-expert">{t("popup.expertPreset")}</label>
           <Select
             id="popup-expert"
             value={
@@ -336,14 +337,15 @@ export function Popup(): preact.JSX.Element {
             options={[
               {
                 value: "auto",
-                label: `自动 · ${
-                  getPromptPresetMeta(resolvePromptPreset("auto", hostname))
-                    .shortLabel
-                }`,
+                label: t("popup.expertAuto", {
+                  preset: promptPresetShortLabel(
+                    resolvePromptPreset("auto", hostname),
+                  ),
+                }),
               },
               ...PROMPT_PRESETS.map((preset) => ({
                 value: preset.id,
-                label: preset.label,
+                label: promptPresetLabel(preset.id),
               })),
             ]}
             onChange={(promptPreset) => {
@@ -480,7 +482,10 @@ export function Popup(): preact.JSX.Element {
                           : 0;
                         setMenuStatus(
                           mangaCount > 0
-                            ? `${t("popup.cacheCleared", { count: webCount })}，漫画 ${mangaCount} 页`
+                            ? t("popup.cacheClearedWithManga", {
+                                count: webCount,
+                                mangaCount,
+                              })
                             : t("popup.cacheCleared", { count: webCount }),
                         );
                       })
@@ -504,7 +509,7 @@ export function Popup(): preact.JSX.Element {
           </div>
           <button
             type="button"
-            title="清除最近 30 分钟网页与漫画翻译缓存"
+            title={t("popup.clearRecentCacheTitle")}
             onClick={() => {
               const thirtyMinutesMs = 30 * 60 * 1000;
               void Promise.all([
@@ -529,27 +534,31 @@ export function Popup(): preact.JSX.Element {
                   const webOk = typeof webRes?.cleared === "number";
                   const mangaOk = mangaRes?.ok === true;
                   if (!webOk && !mangaOk) {
-                    setMenuStatus("清除近期缓存失败");
+                    setMenuStatus(t("popup.clearRecentFailed"));
                     return;
                   }
                   const webCount = webOk ? (webRes.cleared ?? 0) : 0;
                   const mangaCount = mangaOk ? (mangaRes.removed ?? 0) : 0;
                   if (webCount === 0 && mangaCount === 0) {
-                    setMenuStatus("近30分钟无翻译缓存");
+                    setMenuStatus(t("popup.clearRecentEmpty"));
                   } else if (webCount > 0 && mangaCount > 0) {
                     setMenuStatus(
-                      `已清近30分缓存（网页 ${webCount} 条，漫画 ${mangaCount} 页）`,
+                      t("popup.clearRecentBoth", { webCount, mangaCount }),
                     );
                   } else if (mangaCount > 0) {
-                    setMenuStatus(`已清 ${mangaCount} 条近30分漫画缓存`);
+                    setMenuStatus(
+                      t("popup.clearRecentManga", { count: mangaCount }),
+                    );
                   } else {
-                    setMenuStatus(`已清 ${webCount} 条近30分网页缓存`);
+                    setMenuStatus(
+                      t("popup.clearRecentWeb", { count: webCount }),
+                    );
                   }
                 })
-                .catch(() => setMenuStatus("清除近期缓存失败"));
+                .catch(() => setMenuStatus(t("popup.clearRecentFailed")));
             }}
           >
-            清30分缓存
+            {t("popup.clearRecentCache")}
           </button>
         </div>
         <span>

@@ -8,6 +8,8 @@ const browserMock = vi.hoisted(() => ({
 
 vi.mock("webextension-polyfill", () => ({ default: browserMock }));
 
+import { setUiLocaleOverride } from "../../ui/shared/i18n";
+import type { FeatureContext } from "./context";
 import {
   extractArxivPaperId,
   init,
@@ -52,6 +54,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setUiLocaleOverride("auto");
   document.body.replaceChildren();
   if (originalLocationDescriptor) {
     Object.defineProperty(window, "location", originalLocationDescriptor);
@@ -211,5 +214,18 @@ describe("arxiv-helper", () => {
     expect(resolveArxivHtmlUrl("2401.12345v2", document)).toBe(
       "https://ar5iv.labs.arxiv.org/html/2401.12345v2",
     );
+  });
+
+  it("renders English action labels when uiLanguage is en", () => {
+    const list = mountArxivSidebar("https://arxiv.org/html/2401.12345v2");
+    const dispose = init({
+      config: { uiLanguage: "en" },
+    } as FeatureContext);
+
+    const items = list.querySelectorAll('li[data-byok="arxiv-actions"]');
+    expect(items).toHaveLength(2);
+    expect(items[0]!.querySelector("a")!.textContent).toBe("Bilingual HTML");
+    expect(items[1]!.querySelector("a")!.textContent).toBe("Bilingual PDF");
+    dispose();
   });
 });

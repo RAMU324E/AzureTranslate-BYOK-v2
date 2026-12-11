@@ -112,18 +112,17 @@ describe("Options", () => {
     );
   });
 
-  it("lists every manifest command with live Chrome bindings", async () => {
+  it("lists the 8 clean manifest commands with live Chrome bindings", async () => {
     render(<Options />);
     await screen.findByRole("heading", { name: "基本", level: 2 });
 
     fireEvent.click(screen.getByRole("tab", { name: "快捷键" }));
 
     await waitFor(() => expect(browserMock.commands.getAll).toHaveBeenCalled());
-    expect(document.querySelectorAll(".shortcut-list > div")).toHaveLength(
-      EXTENSION_COMMAND_IDS.length,
-    );
+    expect(document.querySelectorAll(".shortcut-list > div")).toHaveLength(8);
     expect(screen.getByText("Alt+A")).toBeTruthy();
-    expect(screen.getByText("toggleSidePanel action")).toBeTruthy();
+    expect(screen.getByText("打开 / 关闭侧边栏")).toBeTruthy();
+    expect(screen.getByText("翻译当前页漫画")).toBeTruthy();
     fireEvent.click(
       screen.getByRole("button", { name: "在 Chrome 中管理快捷键" }),
     );
@@ -188,15 +187,20 @@ describe("Options", () => {
     await screen.findByRole("heading", { name: "基本", level: 2 });
 
     fireEvent.click(screen.getByRole("tab", { name: "交互与工具" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "中英自动目标语言" }));
+    expect(
+      screen.queryByRole("checkbox", { name: "中英自动目标语言" }),
+    ).toBeNull();
+    fireEvent.change(screen.getByLabelText("输入框目标语言"), {
+      target: { value: "auto" },
+    });
     fireEvent.change(screen.getByLabelText("划词触发方式"), {
       target: { value: "direct" },
     });
     await waitFor(() => {
       expect(
-        (stored as unknown as { input: { autoTargetLanguage: boolean } }).input
-          .autoTargetLanguage,
-      ).toBe(true);
+        (stored as unknown as { input: { targetLanguage?: string } }).input
+          .targetLanguage,
+      ).toBe("auto");
       expect(
         (stored as unknown as { selection: { triggerMode: string } }).selection
           .triggerMode,
@@ -391,5 +395,23 @@ describe("Options", () => {
       type: "byok_purge_manga_cache",
       maxAgeMs: 0,
     });
+  });
+
+  it("toggles between Chinese and English UI with the header language button", async () => {
+    render(<Options />);
+    await screen.findByRole("heading", { name: "基本", level: 2 });
+
+    fireEvent.click(screen.getByRole("button", { name: "切换中 / 英文界面" }));
+
+    await screen.findByRole("heading", { name: "General", level: 2 });
+    await waitFor(() => expect(stored.uiLanguage).toBe("en"));
+    expect(screen.getByRole("tab", { name: "Services" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Shortcuts" })).toBeTruthy();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Switch Chinese / English UI" }),
+    );
+    await screen.findByRole("heading", { name: "基本", level: 2 });
+    await waitFor(() => expect(stored.uiLanguage).toBe("zh-CN"));
   });
 });

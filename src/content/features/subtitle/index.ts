@@ -7,6 +7,7 @@ import {
   type SubtitleCue,
 } from "../../../shared/subtitle-types";
 import type { FeatureContext } from "../context";
+import { setUiLocaleOverride, t } from "../../../ui/shared/i18n";
 import {
   matchingSubtitleAdapters,
   SubtitleCaptureHub,
@@ -100,6 +101,7 @@ function persistConfig(config: SubtitleConfig): void {
 
 /** Initialize network and TextTrack subtitle adapters for the current page. */
 export function initSubtitles(ctx: FeatureContext): () => void {
+  setUiLocaleOverride(ctx.config.uiLanguage);
   let config = resolveConfig(ctx);
   const isYouTube = /(^|\.)youtube\.com$|(^|\.)youtubekids\.com$/.test(
     window.location.hostname,
@@ -261,7 +263,9 @@ export function initSubtitles(ctx: FeatureContext): () => void {
       a.download = `${(document.title || "subtitles").replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60)}.srt`;
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      showSubtitleNotice(`已导出 ${session.latestCues.length} 条双语 SRT 字幕`);
+      showSubtitleNotice(
+        t("subtitle.exportedSrt", { count: String(session.latestCues.length) }),
+      );
       return;
     }
 
@@ -281,8 +285,10 @@ export function initSubtitles(ctx: FeatureContext): () => void {
       session.setTimeOffset(nextOffset);
       showSubtitleNotice(
         session.offsetSec === 0
-          ? "字幕时间轴偏移已重置 (0.0s)"
-          : `字幕时间轴偏移：${session.offsetSec > 0 ? "+" : ""}${session.offsetSec.toFixed(1)}s`,
+          ? t("subtitle.offsetReset")
+          : t("subtitle.offsetChanged", {
+              offset: `${session.offsetSec > 0 ? "+" : ""}${session.offsetSec.toFixed(1)}`,
+            }),
       );
     }
   };

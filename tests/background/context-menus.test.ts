@@ -40,6 +40,38 @@ describe("context menus", () => {
     });
   });
 
+  it("uses chrome.i18n localized labels when available", async () => {
+    const originalChrome = (globalThis as { chrome?: unknown }).chrome;
+    (globalThis as { chrome?: unknown }).chrome = {
+      i18n: {
+        getMessage: (key: string) =>
+          ({
+            ctxTogglePage: "Translate page / Show original",
+            ctxTranslateSelection: "Translate selected text",
+          })[key] ?? "",
+      },
+    };
+    try {
+      const api: ContextMenusApi = {
+        removeAll: vi.fn(),
+        create: vi.fn(),
+      };
+      await createContextMenus(api);
+      expect(api.create).toHaveBeenCalledWith({
+        id: CONTEXT_MENU_IDS.translatePage,
+        title: "Translate page / Show original",
+        contexts: ["page"],
+      });
+      expect(api.create).toHaveBeenCalledWith({
+        id: CONTEXT_MENU_IDS.translateSelection,
+        title: "Translate selected text",
+        contexts: ["selection"],
+      });
+    } finally {
+      (globalThis as { chrome?: unknown }).chrome = originalChrome;
+    }
+  });
+
   it("routes every entry to the tab controller or destination", async () => {
     const target = dependencies();
     const tab = { id: 42 };

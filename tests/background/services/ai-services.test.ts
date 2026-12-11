@@ -97,7 +97,7 @@ describe("phase-3 AI services", () => {
       new AbortController().signal,
     );
 
-    expect(new OpenAICompatibleService().onPartial).toBeUndefined();
+    expect(typeof new OpenAICompatibleService().onPartial).toBe("function");
     expect(partials).toEqual(["partial ", "partial answer"]);
     expect(output).toBe("partial answer");
   });

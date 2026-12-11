@@ -1,0 +1,50 @@
+{
+  "extName": {
+    "message": "BYOK Translate"
+  },
+  "extDesc": {
+    "message": "Open-source BYOK bilingual web, manga/image, PDF & video subtitle translator."
+  },
+  "cmdToggleTranslatePage": {
+    "message": "Toggle page translation"
+  },
+  "cmdToggleTranslateWholePage": {
+    "message": "Toggle whole-page translation"
+  },
+  "cmdToggleOnlyTranslation": {
+    "message": "Toggle bilingual / translation-only"
+  },
+  "cmdToggleMangaChapter": {
+    "message": "Toggle manga chapter translation"
+  },
+  "cmdTranslateInputBox": {
+    "message": "Translate active input box"
+  },
+  "cmdToggleSidePanel": {
+    "message": "Open translation side panel"
+  },
+  "cmdToggleHoverDirect": {
+    "message": "Toggle direct hover translation"
+  },
+  "cmdOpenAiWriting": {
+    "message": "Open AI writing assistant"
+  },
+  "ctxTogglePage": {
+    "message": "Translate page / Show original"
+  },
+  "ctxTranslateSelection": {
+    "message": "Translate selected text"
+  },
+  "ctxTranslateInput": {
+    "message": "Translate active input box"
+  },
+  "ctxOpenSidePanel": {
+    "message": "Open translation side panel"
+  },
+  "ctxTranslateImage": {
+    "message": "Translate / Restore image"
+  },
+  "ctxOptions": {
+    "message": "Extension settings"
+  }
+}

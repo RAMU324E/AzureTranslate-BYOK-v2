@@ -36,23 +36,40 @@ export interface ContextMenuDependencies {
   openSidePanel(tabId: number): Promise<void>;
 }
 
-const MENU_DEFINITIONS: readonly ContextMenuCreateProperties[] = [
-  {
-    id: CONTEXT_MENU_IDS.translatePage,
-    title: "翻译网页 / 显示原文",
-    contexts: ["page"],
-  },
-  {
-    id: CONTEXT_MENU_IDS.translateSelection,
-    title: "翻译选中文本",
-    contexts: ["selection"],
-  },
-];
+/** Resolve a localized string from chrome.i18n with a safe Chinese fallback. */
+export function i18nText(key: string, fallback: string): string {
+  try {
+    const getMessage = (
+      globalThis as unknown as {
+        chrome?: { i18n?: { getMessage?: (name: string) => string } };
+      }
+    ).chrome?.i18n?.getMessage;
+    const localized = typeof getMessage === "function" ? getMessage(key) : "";
+    return localized || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function getMenuDefinitions(): ContextMenuCreateProperties[] {
+  return [
+    {
+      id: CONTEXT_MENU_IDS.translatePage,
+      title: i18nText("ctxTogglePage", "翻译网页 / 显示原文"),
+      contexts: ["page"],
+    },
+    {
+      id: CONTEXT_MENU_IDS.translateSelection,
+      title: i18nText("ctxTranslateSelection", "翻译选中文本"),
+      contexts: ["selection"],
+    },
+  ];
+}
 
 /** Recreate the complete menu set after extension install or update. */
 export async function createContextMenus(api: ContextMenusApi): Promise<void> {
   await api.removeAll();
-  for (const definition of MENU_DEFINITIONS) api.create({ ...definition });
+  for (const definition of getMenuDefinitions()) api.create({ ...definition });
 }
 
 /** Route a context-menu click without retaining the ContextMenus event object. */

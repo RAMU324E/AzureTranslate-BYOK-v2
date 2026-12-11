@@ -5,6 +5,18 @@ export const FEATURE_COMMAND_IDS = [
   "toggleSidePanel",
   "translateInputBox",
   "openAiWritingModal",
+  "toggleMangaChapter",
+] as const;
+
+export const MANIFEST_COMMAND_IDS = [
+  "toggleTranslatePage",
+  "toggleTranslateTheWholePage",
+  "toggleOnlyTranslation",
+  "toggleMangaChapter",
+  "translateInputBox",
+  "toggleSidePanel",
+  "toggleMouseHoverTranslateDirectly",
+  "openAiWritingModal",
 ] as const;
 
 export const EXTENSION_COMMAND_IDS = [
@@ -13,11 +25,19 @@ export const EXTENSION_COMMAND_IDS = [
 ] as const;
 
 export type FeatureCommandId = (typeof FEATURE_COMMAND_IDS)[number];
+export type ManifestCommandId = (typeof MANIFEST_COMMAND_IDS)[number];
 export type ExtensionCommandId = (typeof EXTENSION_COMMAND_IDS)[number];
+
+export type CommandTabMessage =
+  | TabMessage
+  | { type: "byok_manga_toggle_chapter" };
 
 export type CommandRoute =
   | { kind: "controller"; command: PageCommandId }
-  | { kind: "tab"; message: "translateInput" | "openAiWriting" }
+  | {
+      kind: "tab";
+      message: "translateInput" | "openAiWriting" | "byok_manga_toggle_chapter";
+    }
   | { kind: "sidePanel" };
 
 export const COMMAND_ROUTES: Readonly<
@@ -94,12 +114,13 @@ export const COMMAND_ROUTES: Readonly<
   toggleSidePanel: { kind: "sidePanel" },
   translateInputBox: { kind: "tab", message: "translateInput" },
   openAiWritingModal: { kind: "tab", message: "openAiWriting" },
+  toggleMangaChapter: { kind: "tab", message: "byok_manga_toggle_chapter" },
 };
 
 export interface CommandRouterDependencies {
   getActiveTabId(): Promise<number | undefined>;
   sendControllerCommand(tabId: number, command: PageCommandId): Promise<void>;
-  sendTabMessage(tabId: number, message: TabMessage): Promise<void>;
+  sendTabMessage(tabId: number, message: CommandTabMessage): Promise<void>;
   openSidePanel(tabId: number): Promise<void>;
   isSidePanelEnabled?(): Promise<boolean>;
 }
@@ -128,10 +149,12 @@ export async function routeExtensionCommand(
     }
     await dependencies.openSidePanel(tabId);
   } else {
-    const message: TabMessage =
+    const message: CommandTabMessage =
       route.message === "translateInput"
         ? { type: "translateInput", tabId }
-        : { type: "openAiWriting" };
+        : route.message === "byok_manga_toggle_chapter"
+          ? { type: "byok_manga_toggle_chapter" }
+          : { type: "openAiWriting" };
     await dependencies.sendTabMessage(tabId, message);
   }
   return true;

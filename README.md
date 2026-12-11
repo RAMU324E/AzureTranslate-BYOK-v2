@@ -1,6 +1,10 @@
 # 译 BYOK (`byok-translate`)
 
 <p align="center">
+  <strong>简体中文</strong> · <a href="README_EN.md">English</a>
+</p>
+
+<p align="center">
   <img src="public/icons/icon-128.png" width="96" height="96" alt="译 BYOK" />
 </p>
 
@@ -32,13 +36,13 @@
 - **本地 RT-DETR v4-s INT8 + 多模态漫画 / 图片视觉精翻**：
   - 本地 ONNX Runtime Web (WASM) 自动检出气泡与无框自由嵌字，支持超长韩国条漫 1:1.45 重叠滑窗防截断；
   - 视觉识图阶段同时支持 **OpenAI 兼容 / OpenAI Responses / Claude / Gemini**，内置跨页角色记忆、术语表、量化主色分析、轮廓感知纯色气泡擦除与无框浮空字四边双线性边缘融合擦除（告别生硬灰贴片与原字重影）；
-  - 内置 **410+ 漫画站点与 146 组专用选择器**，自动过滤首页封面网格与懒加载属性防还原；支持右侧贴边 `M` 按钮整章并发预加载（默认 10 并发，超长条漫自动降权至 4 路防限流）、任意网站右键「翻译图片 / 还原图片」、按住 `Alt` 瞬切原图对比与 403/401 防盗链 Referer 动态自愈；
+  - 内置 **429 个漫画站点与专用选择器**，自动过滤首页封面网格与懒加载属性防还原；支持右侧贴边 `M` 按钮或 `Alt+M` 快捷键整章并发预加载（默认 10 并发，超长条漫自动降权至 4 路防限流）、任意网站右键「翻译图片 / 还原图片」、按住 `Alt` 瞬切原图对比与 403/401 防盗链 Referer 动态自愈；
   - 支持 **一键清除最近 30 分钟双端缓存**（Popup 底部与设置页均可触发）与 **自动脱敏调试日志中心**（可选通过 Native Host 写入本地 `debug.log`，2MB 自动轮转）。
-- **视频双语字幕 + 按需 Whisper ASR**：
-  - `document_start` 早注入防漏抓，内置 **38 个视频站字幕适配器**（YouTube / Bilibili / Netflix / Disney+ / Twitch / Crunchyroll / Coursera / Udemy / 巴哈姆特动画疯等），完整支持 WebVTT / SRT / ASS / TTML / JSON3 / XML；
+- **视频双语字幕、实时会议字幕 + 按需 Whisper ASR**：
+  - `document_start` 早注入防漏抓，内置 **200 个视频站字幕适配器**（YouTube / Bilibili / Netflix / Disney+ / Twitch / Crunchyroll / Coursera / Udemy / 巴哈姆特动画疯等），并支持实时会议双语字幕（Google Meet / Zoom / Teams 等），完整兼容 WebVTT / SRT / ASS / TTML / JSON3 / XML；
   - 无字幕 HTML5 `<video>` 与内嵌 iframe 播放器自动展示悬浮「AI 字幕」按钮，按需唤醒本地 `native-asr`（0 常驻后台进程）调用 `ffmpeg` / `yt-dlp` + Groq/OpenAI Whisper 生成双语字幕；
   - `Alt+[` / `Alt+]` / `Alt+\` 无损实时调轴（不重调 LLM，原生字幕与 ASR 均可用），`Alt+Shift+D` 导出带 UTF-8 BOM 双语 `.srt`。
-- **完整阅读与生产力套件**：内置 **628 条网页站点适配规则**（Reddit / X / GitHub / Bluesky / GitLab / AO3 / Hacker News 等）、PDF 双语阅读与导出、本地字幕文件翻译、划词 / 悬停 / 输入框翻译、侧边栏 AI 对话与 AI 写作。
+- **完整阅读与生产力套件**：内置 **659 条网页站点适配规则**（Reddit / X / GitHub / Bluesky / GitLab / AO3 / Hacker News 等）、**arXiv 论文助手**（摘要页与 HTML 论文一键双语阅读与公式保留）、PDF 双语阅读与导出、本地字幕文件翻译、**流式划词翻译** / 悬停 / 输入框翻译、侧边栏 AI 对话与 AI 写作。
 
 ---
 

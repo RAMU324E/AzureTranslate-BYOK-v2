@@ -21,6 +21,7 @@ import {
   setByokFileSink,
 } from "../shared/byok-debug";
 import { getPreset } from "./services/presets";
+import { i18nText } from "./context-menus";
 
 const OFFSCREEN_PATH = "src/offscreen/offscreen.html";
 const MANGA_CONTEXT_MENU_ID = "byok-translate-image";
@@ -370,7 +371,7 @@ export function registerMangaContextMenu(): Promise<void> {
                 chrome.contextMenus.create(
                   {
                     id: MANGA_CONTEXT_MENU_ID,
-                    title: "翻译图片 / 还原图片",
+                    title: i18nText("ctxTranslateImage", "翻译图片 / 还原图片"),
                     contexts: ["image"],
                   },
                   () => {

@@ -1,5 +1,6 @@
 import browser from "webextension-polyfill";
 
+import { setUiLocaleOverride, t } from "../../ui/shared/i18n";
 import type { FeatureContext } from "./context";
 
 const ARXIV_CONTAINER_SELECTOR = ".extra-services .full-text ul";
@@ -103,8 +104,8 @@ function createActionItem(label: string, href: string): HTMLLIElement {
 }
 
 /** Inject one-click bilingual HTML & PDF reading links on arXiv `/abs/*` pages. */
-export function init(_ctx?: FeatureContext): () => void {
-  void _ctx;
+export function init(ctx?: FeatureContext): () => void {
+  setUiLocaleOverride(ctx?.config?.uiLanguage);
   if (window !== window.top) return () => undefined;
   if (!isArxivHostname(window.location.hostname)) return () => undefined;
   if (!window.location.pathname.startsWith("/abs/")) return () => undefined;
@@ -122,11 +123,11 @@ export function init(_ctx?: FeatureContext): () => void {
   }
 
   const htmlItem = createActionItem(
-    "双语阅读 HTML 版",
+    t("arxiv.bilingualHtml"),
     resolveArxivHtmlUrl(paperId, document),
   );
   const pdfItem = createActionItem(
-    "双语 PDF 阅读",
+    t("arxiv.bilingualPdf"),
     resolveArxivPdfReaderUrl(paperId),
   );
 

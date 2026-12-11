@@ -52,7 +52,7 @@ function isExtensionContextInvalidated(error?: unknown): boolean {
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
-      reject(new Error("翻译超时，请重试"));
+      reject(new Error(t("selection.timeout")));
     }, ms);
     promise.then(
       (value) => {
@@ -260,11 +260,11 @@ export function init(
         }
         .actions button:hover { background: var(--sel-btn-hover); }
       </style>
-      <button class="trigger" type="button" title="${t("selection.translate")}" aria-label="${t("selection.translate")}">译</button>
+      <button class="trigger" type="button" title="${t("selection.translate")}" aria-label="${t("selection.translate")}">${t("selection.triggerBadge")}</button>
       <section class="panel" aria-live="polite" hidden>
         <div class="result"></div>
         <div class="actions">
-          <button type="button" data-action="retry" hidden>重试</button>
+          <button type="button" data-action="retry" hidden>${t("selection.retry")}</button>
           <button type="button" data-action="read">${t("selection.read")}</button>
           <button type="button" data-action="copy">${t("common.copy")}</button>
           <button type="button" data-action="close">${t("common.close")}</button>
@@ -305,7 +305,7 @@ export function init(
       trigger.hidden = true;
       panel.hidden = false;
       if (isExtensionContextInvalidated()) {
-        setErrorUi("扩展已更新，请刷新当前页面后重试");
+        setErrorUi(t("selection.contextInvalidated"));
         return;
       }
       setLoadingUi();
@@ -387,7 +387,7 @@ export function init(
         .catch((err) => {
           if (host === selectionHost && requestNumber === currentRequest) {
             if (isExtensionContextInvalidated(err)) {
-              setErrorUi("扩展已更新，请刷新当前页面后重试");
+              setErrorUi(t("selection.contextInvalidated"));
             } else {
               const detail = err instanceof Error ? err.message.trim() : "";
               setErrorUi(detail || t("selection.failed"));
@@ -535,7 +535,9 @@ function renderDictionary(
   container.append(heading);
   if (dictionary.phonetic) {
     const phonetic = document.createElement("p");
-    phonetic.textContent = `${t("selection.phonetic")}：${dictionary.phonetic}`;
+    phonetic.textContent = t("selection.phoneticLine", {
+      value: dictionary.phonetic,
+    });
     container.append(phonetic);
   }
   for (const part of dictionary.parts) {
@@ -554,7 +556,7 @@ function renderDictionary(
     }
     for (const example of part.examples) {
       const item = document.createElement("p");
-      item.textContent = `${t("selection.example")}：${example}`;
+      item.textContent = t("selection.exampleLine", { value: example });
       section.append(item);
     }
     container.append(section);

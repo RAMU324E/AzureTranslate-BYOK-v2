@@ -15,6 +15,7 @@ const browserMock = vi.hoisted(() => ({
 
 vi.mock("webextension-polyfill", () => ({ default: browserMock }));
 
+import { setUiLocaleOverride } from "../../ui/shared/i18n";
 import type { FeatureContext } from "./context";
 import {
   FLOAT_BALL_POSITION_KEY,
@@ -57,6 +58,7 @@ function createContext(
 }
 
 afterEach(() => {
+  setUiLocaleOverride("auto");
   vi.useRealTimers();
   resetHiddenDockPages();
   document.body.replaceChildren();
@@ -350,6 +352,33 @@ describe("upgraded floating ball", () => {
     expect(toast).not.toBeNull();
     expect(toast!.textContent).toBe(
       "漫画翻译未启用，请在设置 → 漫画 / 图片中开启",
+    );
+    dispose();
+  });
+
+  it("renders English menu and toast labels when uiLanguage is en", () => {
+    const { ctx } = createContext({
+      uiLanguage: "en",
+      manga: { enabled: false } as FeatureContext["config"]["manga"],
+    });
+    const dispose = init(ctx);
+
+    const host = document.querySelector<HTMLElement>('[data-imt="float-ball"]')!;
+    const toggleModeBtn = host.shadowRoot!.querySelector<HTMLButtonElement>(
+      '[data-action="toggle-mode"]',
+    )!;
+    const settingsBtn = host.shadowRoot!.querySelector<HTMLButtonElement>(
+      '[data-action="settings"]',
+    )!;
+    expect(toggleModeBtn.textContent).toBe("Switch to translation only");
+    expect(settingsBtn.textContent).toBe("Open settings");
+
+    host.shadowRoot!
+      .querySelector<HTMLButtonElement>('[data-action="translate-manga"]')!
+      .click();
+    const toast = document.querySelector<HTMLElement>('[data-byok="dock-toast"]');
+    expect(toast!.textContent).toBe(
+      "Manga translation is disabled. Enable it in Settings → Manga / Image.",
     );
     dispose();
   });

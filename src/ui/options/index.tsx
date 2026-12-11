@@ -2,13 +2,11 @@ import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import browser from "webextension-polyfill";
 
-import { EXTENSION_COMMAND_IDS } from "../../background/commands";
 import { builtinRules } from "../../background/rules/builtin-rules";
 import { SUBTITLE_ADAPTERS } from "../../content/features/subtitle/adapters";
 import { DEFAULT_SERVICES } from "../../shared/config";
 import { BUILTIN_MANGA_DOMAINS } from "../../shared/manga-sites";
 import {
-  getPromptPresetMeta,
   PROMPT_PRESETS,
   STARTER_GLOSSARY_PACKS,
   type PromptPresetId,
@@ -40,7 +38,11 @@ import {
 } from "../shared/config-transfer";
 import {
   currentUiLocale,
+  glossaryPackDescription,
+  glossaryPackLabel,
   languageName,
+  promptPresetDescription,
+  promptPresetLabel,
   serviceName,
   setUiLocaleOverride,
   t,
@@ -74,12 +76,12 @@ type TabId =
   | "shortcuts"
   | "data";
 
-const tabs: readonly { id: TabId; labelKey?: I18nKey; labelText?: string }[] = [
+const tabs: readonly { id: TabId; labelKey: I18nKey }[] = [
   { id: "basic", labelKey: "tab.basic" },
   { id: "services", labelKey: "tab.services" },
   { id: "manga", labelKey: "tab.manga" },
-  { id: "video", labelText: "视频字幕" },
-  { id: "features", labelText: "交互与工具" },
+  { id: "video", labelKey: "tab.video" },
+  { id: "features", labelKey: "tab.features" },
   { id: "rules", labelKey: "tab.rules" },
   { id: "glossary", labelKey: "tab.glossary" },
   { id: "shortcuts", labelKey: "tab.shortcuts" },
@@ -87,7 +89,7 @@ const tabs: readonly { id: TabId; labelKey?: I18nKey; labelText?: string }[] = [
 ];
 
 function tabLabel(tab: (typeof tabs)[number]): string {
-  return tab.labelKey ? t(tab.labelKey) : (tab.labelText ?? tab.id);
+  return t(tab.labelKey);
 }
 
 function tabFromHash(): TabId {
@@ -210,6 +212,10 @@ export function Options(): preact.JSX.Element {
   }
 
   setUiLocaleOverride(config.uiLanguage);
+  if (typeof document !== "undefined") {
+    document.title = t("options.title");
+  }
+  const currentLocale = currentUiLocale();
   const currentTab = tabs.find((tab) => tab.id === activeTab)!;
   const currentTheme: UiTheme = uiTheme ?? "system";
 
@@ -250,15 +256,15 @@ export function Options(): preact.JSX.Element {
           <div
             class="sidebar-theme-switch"
             role="group"
-            aria-label="界面主题"
+            aria-label={t("options.uiTheme")}
           >
             {(
               [
-                ["system", "自动"],
-                ["light", "浅色"],
-                ["dark", "深色"],
+                ["system", "common.auto"],
+                ["light", "uiTheme.light"],
+                ["dark", "uiTheme.dark"],
               ] as const
-            ).map(([mode, label]) => (
+            ).map(([mode, labelKey]) => (
               <button
                 key={mode}
                 type="button"
@@ -269,7 +275,7 @@ export function Options(): preact.JSX.Element {
                   } as Partial<Omit<KConfig, "version">>)
                 }
               >
-                {label}
+                {t(labelKey)}
               </button>
             ))}
           </div>
@@ -284,11 +290,48 @@ export function Options(): preact.JSX.Element {
       >
         <header class="options-content-header">
           <h2>{tabLabel(currentTab)}</h2>
-          {error && (
-            <p role="alert" class="ui-status ui-status-error">
-              {t("common.saveFailed")}
-            </p>
-          )}
+          <div class="inline-actions">
+            {error && (
+              <p role="alert" class="ui-status ui-status-error">
+                {t("common.saveFailed")}
+              </p>
+            )}
+            <button
+              type="button"
+              class="ui-button ui-button-secondary"
+              style={{
+                minHeight: "28px",
+                padding: "0 10px",
+                fontSize: "12px",
+                gap: "4px",
+              }}
+              aria-label={t("options.toggleLanguage")}
+              title={t("options.toggleLanguage")}
+              onClick={() =>
+                save(updateConfig, {
+                  uiLanguage: currentLocale === "en" ? "zh-CN" : "en",
+                })
+              }
+            >
+              <span
+                style={{
+                  opacity: currentLocale === "en" ? 0.55 : 1,
+                  fontWeight: currentLocale === "en" ? 450 : 650,
+                }}
+              >
+                中
+              </span>
+              <span style={{ opacity: 0.4 }}>/</span>
+              <span
+                style={{
+                  opacity: currentLocale === "en" ? 1 : 0.55,
+                  fontWeight: currentLocale === "en" ? 650 : 450,
+                }}
+              >
+                EN
+              </span>
+            </button>
+          </div>
         </header>
         {activeTab === "basic" && (
           <BasicPanel config={config} onPatch={updateConfig} />
@@ -325,21 +368,21 @@ interface PanelProps {
   onPatch: KConfigUpdater;
 }
 
-const CURATED_THEMES = [
-  ["none", "无样式"],
-  ["underline", "下划线"],
-  ["dashed", "虚线"],
-  ["thinDashed", "细虚线"],
-  ["wavy", "波浪线"],
-  ["highlight", "高亮"],
-  ["marker", "马克笔"],
-  ["paper", "纸张"],
-  ["blockquote", "引用"],
-  ["solidBorder", "实线框"],
-  ["weakening", "弱化"],
-  ["grey", "灰色"],
-  ["blur", "模糊遮罩"],
-] as const;
+const CURATED_THEMES: readonly (readonly [string, I18nKey])[] = [
+  ["none", "theme.none"],
+  ["underline", "theme.underline"],
+  ["dashed", "theme.dashed"],
+  ["thinDashed", "theme.thinDashed"],
+  ["wavy", "theme.wavy"],
+  ["highlight", "theme.highlight"],
+  ["marker", "theme.marker"],
+  ["paper", "theme.paper"],
+  ["blockquote", "theme.blockquote"],
+  ["solidBorder", "theme.solidBorder"],
+  ["weakening", "theme.weakening"],
+  ["grey", "theme.grey"],
+  ["blur", "theme.blur"],
+];
 
 function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
   const languageOptions = LANGUAGE_CODES.map((code) => ({
@@ -354,7 +397,7 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
 
   return (
     <div class="options-stack">
-      <Card title="语言与显示">
+      <Card title={t("basic.languageAndDisplay")}>
         <div class="setting-rows">
           <div class="setting-row">
             <div class="setting-row-label">
@@ -381,18 +424,22 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>外观主题</span>
-              <small>支持跟随系统或手动固定为浅色 / 深色模式</small>
+              <span>{t("basic.appearanceTheme")}</span>
+              <small>{t("basic.appearanceThemeDesc")}</small>
             </div>
             <div class="setting-row-control-compact">
-              <div class="segmented" role="group" aria-label="外观主题">
+              <div
+                class="segmented"
+                role="group"
+                aria-label={t("basic.appearanceTheme")}
+              >
                 {(
                   [
-                    ["system", "跟随系统"],
-                    ["light", "浅色"],
-                    ["dark", "深色"],
+                    ["system", "uiTheme.system"],
+                    ["light", "uiTheme.light"],
+                    ["dark", "uiTheme.dark"],
                   ] as const
-                ).map(([mode, label]) => (
+                ).map(([mode, labelKey]) => (
                   <button
                     key={mode}
                     type="button"
@@ -403,7 +450,7 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                       } as Partial<Omit<KConfig, "version">>)
                     }
                   >
-                    {label}
+                    {t(labelKey)}
                   </button>
                 ))}
               </div>
@@ -464,16 +511,16 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <label for="prompt-preset">翻译专家预设</label>
+              <label for="prompt-preset">{t("basic.promptPreset")}</label>
               <small>
                 {(() => {
                   const preset =
                     ((config as { promptPreset?: PromptPresetId })
                       .promptPreset ?? "auto");
                   if (preset === "auto") {
-                    return "按当前网站自动切换专家风格（GitHub 技术 / arXiv 学术 / X 社媒 / AO3 小说 / Steam ACG / 新闻等，仅 AI 生效）";
+                    return t("preset.autoDesc");
                   }
-                  return getPromptPresetMeta(preset).description;
+                  return promptPresetDescription(preset);
                 })()}
               </small>
             </div>
@@ -485,10 +532,10 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                   "auto"
                 }
                 options={[
-                  { value: "auto", label: "智能自动（按场景切换）" },
+                  { value: "auto", label: t("preset.auto") },
                   ...PROMPT_PRESETS.map((preset) => ({
                     value: preset.id,
-                    label: preset.label,
+                    label: promptPresetLabel(preset.id),
                   })),
                 ]}
                 onChange={(promptPreset) =>
@@ -504,7 +551,7 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
 
       <Card title={t("basic.theme")}>
         <div class="theme-picker">
-          {CURATED_THEMES.map(([theme, label]) => (
+          {CURATED_THEMES.map(([theme, labelKey]) => (
             <button
               key={theme}
               type="button"
@@ -515,7 +562,7 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
               <span class={`theme-swatch theme-${theme}`} aria-hidden="true">
                 Aa
               </span>
-              <span>{label}</span>
+              <span>{t(labelKey)}</span>
             </button>
           ))}
         </div>
@@ -562,12 +609,12 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>译文学习遮罩（鼠标悬停显示译文）</span>
+              <span>{t("basic.translationMask")}</span>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
                 checked={config.translationMask}
-                label="遮罩模式"
+                label={t("basic.translationMaskToggle")}
                 onChange={(translationMask) =>
                   save(onPatch, { translationMask })
                 }
@@ -577,14 +624,17 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
         </div>
 
         <details class="ui-disclosure">
-          <summary>译文字号、颜色与行高微调</summary>
+          <summary>{t("basic.typographyDisclosure")}</summary>
           <div class="ui-disclosure-body">
             <div class="form-grid three-columns">
-              <Field label="译文字号（如 14px / 0.95em）" htmlFor="translation-font-size">
+              <Field
+                label={t("basic.translationFontSize")}
+                htmlFor="translation-font-size"
+              >
                 <input
                   id="translation-font-size"
                   type="text"
-                  placeholder="默认跟随网页"
+                  placeholder={t("basic.placeholderFollowPage")}
                   value={String(config.translationFontSize ?? "")}
                   onInput={(e) =>
                     save(onPatch, {
@@ -593,11 +643,14 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                   }
                 />
               </Field>
-              <Field label="译文颜色（如 #64748b）" htmlFor="translation-color">
+              <Field
+                label={t("basic.translationColor")}
+                htmlFor="translation-color"
+              >
                 <input
                   id="translation-color"
                   type="text"
-                  placeholder="默认跟随主题"
+                  placeholder={t("basic.placeholderFollowTheme")}
                   value={config.translationColor ?? ""}
                   onInput={(e) =>
                     save(onPatch, {
@@ -606,11 +659,14 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                   }
                 />
               </Field>
-              <Field label="译文行高（如 1.6）" htmlFor="translation-line-height">
+              <Field
+                label={t("basic.translationLineHeight")}
+                htmlFor="translation-line-height"
+              >
                 <input
                   id="translation-line-height"
                   type="text"
-                  placeholder="默认跟随网页"
+                  placeholder={t("basic.placeholderFollowPage")}
                   value={String(config.translationLineHeight ?? "")}
                   onInput={(e) =>
                     save(onPatch, {
@@ -624,12 +680,12 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
         </details>
       </Card>
 
-      <Card title="悬浮球与网页翻译策略">
+      <Card title={t("basic.floatBallAndPolicy")}>
         <div class="setting-rows">
           <div class="setting-row">
             <div class="setting-row-label">
               <span>{t("basic.floatBall")}</span>
-              <small>页面侧边快捷球，悬停展开快捷菜单，点击一键双语翻译</small>
+              <small>{t("basic.floatBallDesc")}</small>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
@@ -669,13 +725,13 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>默认只翻译正文主区域</span>
-              <small>智能跳过侧边栏、导航栏与页脚干扰信息</small>
+              <span>{t("basic.translateMainOnly")}</span>
+              <small>{t("basic.translateMainOnlyDesc")}</small>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
                 checked={config.translateMainOnly}
-                label="默认只翻译正文"
+                label={t("basic.translateMainOnlyToggle")}
                 onChange={(translateMainOnly) =>
                   save(onPatch, { translateMainOnly })
                 }
@@ -684,13 +740,13 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>立即翻译到页面底部</span>
-              <small>开启后不必等待滚动即可后台预翻译整页内容</small>
+              <span>{t("basic.translateToPageEnd")}</span>
+              <small>{t("basic.translateToPageEndDesc")}</small>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
                 checked={config.translateToPageEndImmediately}
-                label="立即翻译到页面底部"
+                label={t("basic.translateToPageEnd")}
                 onChange={(translateToPageEndImmediately) =>
                   save(onPatch, { translateToPageEndImmediately })
                 }
@@ -699,12 +755,12 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>允许双击编辑译文</span>
+              <span>{t("basic.enableEditTranslation")}</span>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
                 checked={config.enableEditTranslation}
-                label="允许编辑译文"
+                label={t("basic.enableEditTranslationToggle")}
                 onChange={(enableEditTranslation) =>
                   save(onPatch, { enableEditTranslation })
                 }
@@ -714,10 +770,13 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
         </div>
 
         <details class="ui-disclosure">
-          <summary>网页扫描与并发高级参数</summary>
+          <summary>{t("basic.scanAdvancedDisclosure")}</summary>
           <div class="ui-disclosure-body">
             <div class="form-grid three-columns">
-              <Field label="立即翻译并发数" htmlFor="immediate-concurrency">
+              <Field
+                label={t("basic.immediateConcurrency")}
+                htmlFor="immediate-concurrency"
+              >
                 <input
                   id="immediate-concurrency"
                   type="number"
@@ -731,7 +790,10 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                   }}
                 />
               </Field>
-              <Field label="子框架最少字数" htmlFor="main-frame-minimum">
+              <Field
+                label={t("basic.mainFrameMinTextCount")}
+                htmlFor="main-frame-minimum"
+              >
                 <input
                   id="main-frame-minimum"
                   type="number"
@@ -745,7 +807,10 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                   }}
                 />
               </Field>
-              <Field label="上下文词数上限" htmlFor="context-word-limit">
+              <Field
+                label={t("basic.contextWordLimit")}
+                htmlFor="context-word-limit"
+              >
                 <input
                   id="context-word-limit"
                   type="number"
@@ -871,7 +936,7 @@ function ServicesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
     const defaults: Record<NewProfileKind, ServiceConfig> = {
       "openai-compatible": {
         kind: "openai-compatible",
-        name: `自定义 OAI ${count}`,
+        name: t("services.customNameOai", { count }),
         enabled: true,
         baseUrl: "https://api.openai.com/v1",
         model: "gpt-4o-mini",
@@ -879,7 +944,7 @@ function ServicesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
       },
       "openai-responses": {
         kind: "openai-responses",
-        name: `自定义 Responses ${count}`,
+        name: t("services.customNameResponses", { count }),
         enabled: true,
         baseUrl: "https://api.openai.com/v1",
         apiPath: "/responses",
@@ -888,14 +953,14 @@ function ServicesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
       },
       claude: {
         kind: "claude",
-        name: `自定义 Claude ${count}`,
+        name: t("services.customNameClaude", { count }),
         enabled: true,
         baseUrl: "https://api.anthropic.com/v1",
         model: "claude-sonnet-4-20250514",
       },
       gemini: {
         kind: "gemini",
-        name: `自定义 Gemini ${count}`,
+        name: t("services.customNameGemini", { count }),
         enabled: true,
         model: "gemini-2.5-flash",
         reasoningEffort: "medium",
@@ -912,7 +977,7 @@ function ServicesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
 
   const deleteCustomProfile = (id: string): void => {
     if (id in DEFAULT_SERVICES) return;
-    if (!window.confirm("确定删除此自定义服务配置吗？")) return;
+    if (!window.confirm(t("services.deleteCustomConfirm"))) return;
     let fallbackService = "google";
     save(onPatch, (current) => {
       const next = { ...current.services };
@@ -937,13 +1002,13 @@ function ServicesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
   return (
     <div class="options-stack">
       <Card
-        title="已配置服务"
-        subtitle="三大厂四种协议（OpenAI 兼容 / OpenAI Responses 推理格式 / Claude / Gemini）与免费引擎；DeepSeek、OpenRouter 等直接填 OAI 兼容即可"
+        title={t("services.configured")}
+        subtitle={t("services.configuredSubtitle")}
         actions={
           <div style={{ width: "168px" }}>
             <Select
               id="service-editor-select"
-              ariaLabel="选择服务"
+              ariaLabel={t("services.selectService")}
               value={activeId}
               options={serviceIds.map((serviceId) => ({
                 value: serviceId,
@@ -973,10 +1038,10 @@ function ServicesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                 {hasConfig && <span class="service-pill-dot" />}
                 <span>{label}</span>
                 {config.service === id && (
-                  <span class="service-pill-badge">网页</span>
+                  <span class="service-pill-badge">{t("services.badgeWeb")}</span>
                 )}
                 {config.manga.visionService === id && (
-                  <span class="service-pill-badge">漫画</span>
+                  <span class="service-pill-badge">{t("services.badgeManga")}</span>
                 )}
               </button>
             );
@@ -986,18 +1051,18 @@ function ServicesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
           <div style={{ width: "172px" }}>
             <Select
               id="new-profile-kind"
-              ariaLabel="新建配置协议"
+              ariaLabel={t("services.newProfileProtocol")}
               value={newProfileKind}
               options={[
-                { value: "openai-compatible", label: "OpenAI 兼容 (Chat)" },
-                { value: "openai-responses", label: "OpenAI Responses (推理)" },
-                { value: "claude", label: "Claude (Anthropic)" },
-                { value: "gemini", label: "Gemini (Google)" },
+                { value: "openai-compatible", label: t("services.protocolOpenAICompat") },
+                { value: "openai-responses", label: t("services.protocolOpenAIResponses") },
+                { value: "claude", label: t("service.claude") },
+                { value: "gemini", label: t("service.gemini") },
               ]}
               onChange={(v) => setNewProfileKind(v as NewProfileKind)}
             />
           </div>
-          <Button onClick={addCustomProfile}>+ 新建自定义配置</Button>
+          <Button onClick={addCustomProfile}>{t("services.addCustomProfile")}</Button>
         </div>
       </Card>
 
@@ -1106,7 +1171,7 @@ function ServiceCard({
           />
           {isCustom && (
             <Button variant="danger" onClick={onDelete}>
-              删除
+              {t("common.remove")}
             </Button>
           )}
         </div>
@@ -1120,7 +1185,7 @@ function ServiceCard({
 
       {isCustom && (
         <div style={{ marginBottom: "12px" }}>
-          <Field label="配置名称" htmlFor={`${serviceId}-custom-name`}>
+          <Field label={t("services.profileName")} htmlFor={`${serviceId}-custom-name`}>
             <input
               id={`${serviceId}-custom-name`}
               type="text"
@@ -1167,7 +1232,7 @@ function ServiceCard({
             }))
           }
         >
-          {isDefaultWeb ? "当前默认网页服务" : "设为默认网页服务"}
+          {t(isDefaultWeb ? "services.isDefaultWeb" : "services.setDefaultWeb")}
         </Button>
         {(service.kind === "openai-compatible" ||
           service.kind === "openai-responses" ||
@@ -1188,7 +1253,11 @@ function ServiceCard({
               }))
             }
           >
-            {isDefaultManga ? "当前漫画视觉模型" : "设为漫画视觉模型"}
+            {t(
+              isDefaultManga
+                ? "services.isDefaultManga"
+                : "services.setDefaultManga",
+            )}
           </Button>
         )}
         {testResult && (
@@ -1213,7 +1282,7 @@ function ServiceCard({
 
       {advancedFields.length > 0 && (
         <details class="ui-disclosure">
-          <summary>高级参数（接口路径 / 批次 / 温度 / 提示词 / 超时）</summary>
+          <summary>{t("services.advancedDisclosure")}</summary>
           <div class="ui-disclosure-body">
             <div class="form-grid two-columns service-fields">
               {advancedFields.map((field) => (
@@ -1385,7 +1454,7 @@ function ServiceField({
           htmlFor={id}
           hint={
             isHeaders && invalid
-              ? "JSON 格式有误（需为键值均为字符串的对象），暂未保存"
+              ? t("services.headersInvalidHint")
               : hint
           }
         >
@@ -1486,7 +1555,7 @@ function ServiceField({
     <Field
       label={label}
       htmlFor={id}
-      hint={isBaseUrl && invalid ? "请输入完整的 http(s):// 地址" : hint}
+      hint={isBaseUrl && invalid ? t("services.baseUrlInvalidHint") : hint}
     >
       {descriptor.type === "password" ? (
         <div class="password-field">
@@ -1600,12 +1669,12 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
       }
     });
     if (!valid) {
-      setRemoteStatus("规则 URL 必须是有效的 HTTP(S) 地址");
+      setRemoteStatus(t("rules.remoteInvalidUrl"));
       return;
     }
     try {
       await onPatch({ remoteRules });
-      setRemoteStatus("远程规则订阅已保存");
+      setRemoteStatus(t("rules.remoteSaved"));
     } catch {
       setRemoteStatus(t("common.saveFailed"));
     }
@@ -1663,23 +1732,24 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
 
       <Card
         title={t("rules.builtin")}
-        subtitle="所有内置规则均已清洗空壳并按域名精准匹配选择器与防截断样式"
+        subtitle={t("rules.builtinSubtitle")}
       >
         <div class="stats-strip">
           <span class="stat-chip">
-            有效网页规则 <strong>{builtinRules.length}</strong> 条
+            {t("rules.statWeb")} <strong>{builtinRules.length}</strong>{" "}
+            {t("rules.statWebUnit")}
           </span>
           <span class="stat-chip">
-            漫画内置站 <strong>{BUILTIN_MANGA_DOMAINS.length}</strong>
+            {t("rules.statManga")} <strong>{BUILTIN_MANGA_DOMAINS.length}</strong>
           </span>
           <span class="stat-chip">
-            视频专用适配 <strong>{SUBTITLE_ADAPTERS.length}</strong>
+            {t("rules.statVideo")} <strong>{SUBTITLE_ADAPTERS.length}</strong>
           </span>
         </div>
         <input
           type="text"
-          aria-label="搜索内置规则"
-          placeholder="输入域名或站点名搜索内置规则（如 reddit, github, pixiv, yahoo）…"
+          aria-label={t("rules.searchAria")}
+          placeholder={t("rules.searchPlaceholder")}
           value={ruleSearch}
           onInput={(e) => setRuleSearch(e.currentTarget.value)}
         />
@@ -1695,13 +1765,13 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
             </ul>
             {matchedBuiltin.length > 40 && (
               <p class="ui-status" style={{ marginTop: "6px" }}>
-                已展示前 40 条（共匹配 {matchedBuiltin.length} 条），输入关键词可精准定位。
+                {t("rules.showingTop", { count: matchedBuiltin.length })}
               </p>
             )}
           </>
         ) : (
           <p class="ui-status" style={{ marginTop: "8px" }}>
-            未匹配到相关内置规则
+            {t("rules.noMatch")}
           </p>
         )}
       </Card>
@@ -1733,13 +1803,13 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
         </div>
       </Card>
 
-      <Card title="远程规则订阅">
+      <Card title={t("rules.remoteTitle")}>
         <div class="form-stack">
           {remoteRules.map((subscription, index) => (
             <div class="remote-rule-row" key={index}>
               <input
                 type="url"
-                aria-label={`规则 URL ${index + 1}`}
+                aria-label={t("rules.remoteUrlAria", { index: index + 1 })}
                 value={subscription.url}
                 onInput={(event) =>
                   setRemoteRules((current) =>
@@ -1753,7 +1823,7 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
               />
               <Toggle
                 checked={subscription.enabled}
-                label="启用"
+                label={t("common.enabled")}
                 onChange={(enabled) =>
                   setRemoteRules((current) =>
                     current.map((item, itemIndex) =>
@@ -1764,7 +1834,7 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
               />
               <Button
                 variant="quiet"
-                aria-label={`移除远程规则 ${index + 1}`}
+                aria-label={t("rules.remoteRemoveAria", { index: index + 1 })}
                 onClick={() =>
                   setRemoteRules((current) =>
                     current.filter((_, itemIndex) => itemIndex !== index),
@@ -1784,10 +1854,10 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                 ])
               }
             >
-              添加订阅
+              {t("rules.remoteAdd")}
             </Button>
             <Button variant="primary" onClick={() => void saveRemoteRules()}>
-              保存订阅
+              {t("rules.remoteSave")}
             </Button>
           </div>
           {remoteStatus && <p role="status" class="ui-status">{remoteStatus}</p>}
@@ -1813,6 +1883,7 @@ function GlossaryPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
   const applyStarterPack = (packId: string): void => {
     const pack = STARTER_GLOSSARY_PACKS.find((p) => p.id === packId);
     if (!pack) return;
+    const label = glossaryPackLabel(pack.id, pack.label);
     const existingKeys = new Set(
       config.glossaries.map(
         (item) => `${item.k.trim().toLowerCase()}|${(item.domain ?? "").trim().toLowerCase()}`,
@@ -1825,7 +1896,7 @@ function GlossaryPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
         ),
     );
     if (!additions.length) {
-      setPackStatus(`「${pack.label}」词条已全部在术语表中`);
+      setPackStatus(t("glossary.packAlreadyAdded", { label }));
       return;
     }
     save(onPatch, {
@@ -1838,22 +1909,26 @@ function GlossaryPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
         ),
       ],
     });
-    setPackStatus(`已导入 ${additions.length} 条「${pack.label}」词条`);
+    setPackStatus(
+      t("glossary.packImported", { count: additions.length, label }),
+    );
   };
 
   return (
     <Card
-      title="全局术语表"
-      subtitle="指定专有名词或人名固定译法，可按域名生效；也可一键导入下方常用预设包后再按需修改"
+      title={t("glossary.title")}
+      subtitle={t("glossary.subtitle")}
     >
       <div class="inline-actions" style={{ marginBottom: "14px" }}>
         {STARTER_GLOSSARY_PACKS.map((pack) => (
           <Button
             key={pack.id}
-            title={pack.description}
+            title={glossaryPackDescription(pack.id, pack.description)}
             onClick={() => applyStarterPack(pack.id)}
           >
-            + 导入{pack.label}
+            {t("glossary.importPack", {
+              label: glossaryPackLabel(pack.id, pack.label),
+            })}
           </Button>
         ))}
         {packStatus && (
@@ -1863,7 +1938,7 @@ function GlossaryPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
       <div class="glossary-header" aria-hidden="true">
         <span>{t("glossary.source")}</span>
         <span>{t("glossary.target")}</span>
-        <span>适用域名（可选）</span>
+        <span>{t("glossary.domainOptional")}</span>
         <span />
       </div>
       {config.glossaries.length ? (
@@ -1888,8 +1963,8 @@ function GlossaryPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
               />
               <input
                 type="text"
-                aria-label={`适用域名 ${index + 1}`}
-                placeholder="留空全局生效"
+                aria-label={t("glossary.domainAria", { index: index + 1 })}
+                placeholder={t("glossary.domainPlaceholder")}
                 value={entry.domain ?? ""}
                 onInput={(event) =>
                   updateEntry(index, "domain", event.currentTarget.value)
@@ -1929,6 +2004,20 @@ function GlossaryPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
   );
 }
 
+const CLEAN_SHORTCUT_COMMANDS: readonly {
+  id: string;
+  labelKey: I18nKey;
+}[] = [
+  { id: "toggleTranslatePage", labelKey: "shortcuts.toggle" },
+  { id: "toggleTranslateTheWholePage", labelKey: "shortcuts.wholePage" },
+  { id: "toggleOnlyTranslation", labelKey: "shortcuts.onlyTranslation" },
+  { id: "toggleMangaChapter", labelKey: "shortcuts.mangaChapter" },
+  { id: "translateInputBox", labelKey: "shortcuts.input" },
+  { id: "toggleSidePanel", labelKey: "shortcuts.sidePanel" },
+  { id: "toggleMouseHoverTranslateDirectly", labelKey: "shortcuts.hoverDirect" },
+  { id: "openAiWritingModal", labelKey: "shortcuts.aiWriting" },
+];
+
 function ShortcutsPanel(): preact.JSX.Element {
   const [bindings, setBindings] = useState<
     Array<{ name: string; description: string; shortcut: string }>
@@ -1938,26 +2027,17 @@ function ShortcutsPanel(): preact.JSX.Element {
       .then(setBindings)
       .catch(() => setBindings([]));
   }, []);
-  const shortcutLabels: Record<string, I18nKey> = {
-    toggleTranslatePage: "shortcuts.toggle",
-    toggleTranslateTheWholePage: "shortcuts.wholePage",
-    translateInputBox: "shortcuts.input",
-  };
   const bindingsByName = new Map(bindings.map((item) => [item.name, item]));
   return (
-    <Card title="浏览器快捷键">
+    <Card title={t("shortcuts.title")}>
       <p class="ui-status">{t("shortcuts.description")}</p>
       <dl class="shortcut-list">
-        {EXTENSION_COMMAND_IDS.map((command) => {
-          const binding = bindingsByName.get(command);
+        {CLEAN_SHORTCUT_COMMANDS.map((command) => {
+          const binding = bindingsByName.get(command.id);
           const shortcut = binding?.shortcut ?? "";
           return (
-            <div key={command}>
-              <dt>
-                {shortcutLabels[command]
-                  ? t(shortcutLabels[command])
-                  : (binding?.description ?? command)}
-              </dt>
+            <div key={command.id}>
+              <dt>{t(command.labelKey)}</dt>
               <dd>{shortcut || t("shortcuts.unknown")}</dd>
             </div>
           );
@@ -2010,7 +2090,7 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
       const mangaCount = mangaRes?.ok ? (mangaRes.removed ?? 0) : 0;
       setCacheStatus(
         mangaCount > 0
-          ? `${t("data.cacheCleared", { count: webCount })}，同时清除 ${mangaCount} 页漫画缓存`
+          ? t("data.cacheClearedWithManga", { count: webCount, mangaCount })
           : t("data.cacheCleared", { count: webCount }),
       );
     } catch {
@@ -2089,13 +2169,13 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
         <div class="setting-rows">
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>启用译文缓存</span>
-              <small>本地缓存网页译文以加快二次打开速度</small>
+              <span>{t("data.enableCache")}</span>
+              <small>{t("data.enableCacheDesc")}</small>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
                 checked={config.cache.enabled}
-                label="启用译文缓存"
+                label={t("data.enableCache")}
                 onChange={(enabled) =>
                   void onPatch({ cache: { ...config.cache, enabled } })
                 }
@@ -2104,7 +2184,7 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <label for="cache-max-age">缓存保留天数</label>
+              <label for="cache-max-age">{t("data.cacheMaxAgeDays")}</label>
             </div>
             <div class="setting-row-control">
               <input
@@ -2159,7 +2239,7 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
 
       <Card
         title={t("data.import")}
-        subtitle="同时兼容导入本扩展 v2 备份与旧版 v1 导出的 JSON 配置文件（自动迁移 API / 漫画站点 / ASR 设置）"
+        subtitle={t("data.importSubtitle")}
       >
         <div class="form-stack">
           <div>

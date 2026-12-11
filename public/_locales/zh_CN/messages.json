@@ -1,0 +1,50 @@
+{
+  "extName": {
+    "message": "译 BYOK"
+  },
+  "extDesc": {
+    "message": "开源 BYOK 双语网页、漫画/图片、PDF 与视频字幕翻译插件"
+  },
+  "cmdToggleTranslatePage": {
+    "message": "翻译 / 还原当前页面"
+  },
+  "cmdToggleTranslateWholePage": {
+    "message": "翻译 / 还原整个页面"
+  },
+  "cmdToggleOnlyTranslation": {
+    "message": "切换双语 / 仅译文"
+  },
+  "cmdToggleMangaChapter": {
+    "message": "翻译 / 还原当前漫画章节"
+  },
+  "cmdTranslateInputBox": {
+    "message": "翻译当前输入框"
+  },
+  "cmdToggleSidePanel": {
+    "message": "打开侧边栏翻译"
+  },
+  "cmdToggleHoverDirect": {
+    "message": "切换鼠标悬停直接翻译"
+  },
+  "cmdOpenAiWriting": {
+    "message": "打开 AI 写作助手"
+  },
+  "ctxTogglePage": {
+    "message": "翻译网页 / 显示原文"
+  },
+  "ctxTranslateSelection": {
+    "message": "翻译选中文本"
+  },
+  "ctxTranslateInput": {
+    "message": "翻译当前输入框"
+  },
+  "ctxOpenSidePanel": {
+    "message": "打开侧边栏翻译"
+  },
+  "ctxTranslateImage": {
+    "message": "翻译图片 / 还原图片"
+  },
+  "ctxOptions": {
+    "message": "扩展设置"
+  }
+}

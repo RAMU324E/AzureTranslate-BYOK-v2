@@ -13,6 +13,7 @@ import {
   isInvalidMangaImageSrc,
   matchMangaHost,
 } from "../../../shared/manga-sites";
+import { setUiLocaleOverride, t } from "../../../ui/shared/i18n";
 import type { FeatureContext } from "../context";
 import {
   FLOAT_DOCK_READY_EVENT,
@@ -156,7 +157,9 @@ function createImageSpinner(img: HTMLImageElement): (() => void) | null {
     "z-index:2147483645",
   ].join(";");
   spinner.innerHTML =
-    '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#d4846a" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity="0.25"/><path d="M21 12a9 9 0 0 0-9-9"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.85s" repeatCount="indefinite"/></path></svg><span>识别中…</span>';
+    '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="#d4846a" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity="0.25"/><path d="M21 12a9 9 0 0 0-9-9"><animateTransform attributeName="transform" type="rotate" from="0 12 12" to="360 12 12" dur="0.85s" repeatCount="indefinite"/></path></svg><span></span>';
+  const labelSpan = spinner.querySelector("span");
+  if (labelSpan) labelSpan.textContent = t("mangaPage.detecting");
   const mounted = helper.mountFixedImageSpinner(img, spinner, 92, 74);
   if (!mounted) {
     spinner.remove();
@@ -305,6 +308,7 @@ function restoreOriginalImage(img: HTMLImageElement): boolean {
 }
 
 export function initManga(ctx: FeatureContext): () => void {
+  setUiLocaleOverride(ctx.config.uiLanguage);
   if (!ctx.config.manga?.enabled) return () => undefined;
 
   let disposed = false;
@@ -455,13 +459,13 @@ export function initManga(ctx: FeatureContext): () => void {
         }
         applyTranslatedImage(img, res.dataUrl, realUrl, reqGen);
       } else if (options.isPriority) {
-        showToast("未在该图片中检测到需要翻译的文字");
+        showToast(t("mangaPage.noTextFound"));
       }
       return true;
     } catch (err) {
       if (options.isPriority) {
         showToast(
-          err instanceof Error ? err.message : "图片翻译请求失败",
+          err instanceof Error ? err.message : t("mangaPage.requestFailed"),
           true,
         );
       }
@@ -642,8 +646,8 @@ export function initManga(ctx: FeatureContext): () => void {
     if (!images.length) {
       showToast(
         siteDecision.matched || skippedCoverGrid
-          ? "当前页面未检测到可翻译的漫画章节图片（已自动跳过封面列表）"
-          : "当前页面未检测到漫画章节图片，可右键单图翻译",
+          ? t("mangaPage.noChapterSkippedCovers")
+          : t("mangaPage.noChapterFound"),
       );
       return;
     }
@@ -917,7 +921,7 @@ export function initManga(ctx: FeatureContext): () => void {
       <div class="wrap">
         <div class="dock" data-active="false">
           <div class="slot">
-            <button class="m-btn" type="button" title="整章漫画翻译 / 还原" aria-label="整章漫画翻译" aria-pressed="false" data-busy="0">
+            <button class="m-btn" type="button" title="${t("floatBall.mangaTitle")}" aria-label="${t("floatBall.mangaAria")}" aria-pressed="false" data-busy="0">
               <span class="m-label" aria-hidden="true">M</span>
             </button>
             <span class="m-dot" aria-hidden="true"></span>
@@ -997,7 +1001,7 @@ export function initManga(ctx: FeatureContext): () => void {
         : null;
       if (!targetImg) {
         if (window === window.top) {
-          showToast("未定位到目标图片，请直接右键点击漫画图片", true);
+          showToast(t("mangaPage.targetNotFound"), true);
         }
         return;
       }

@@ -28,8 +28,8 @@ export function VideoSubtitlePanel({
   return (
     <div class="options-stack">
       <Card
-        title="双语视频字幕"
-        subtitle="支持 YouTube、Netflix、B站、ニコニコ、动画疯、Twitch、Hanime1、Iwara 及通用 HTML5 播放器"
+        title={t("video.title")}
+        subtitle={t("video.subtitle")}
         actions={
           <Button
             onClick={() =>
@@ -38,7 +38,7 @@ export function VideoSubtitlePanel({
               })
             }
           >
-            打开字幕文件翻译
+            {t("video.openSubtitleFile")}
           </Button>
         }
       >
@@ -67,7 +67,7 @@ export function VideoSubtitlePanel({
                   lineHeight: 1.35,
                 }}
               >
-                清晰克制的双语字幕，看片不再分心。
+                {t("video.previewTranslation")}
               </span>
             )}
           </div>
@@ -76,7 +76,7 @@ export function VideoSubtitlePanel({
         <div class="setting-rows">
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>启用视频双语字幕</span>
+              <span>{t("video.enableSubtitles")}</span>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
@@ -88,7 +88,7 @@ export function VideoSubtitlePanel({
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>YouTube 原生字幕增强</span>
+              <span>{t("video.youtubeEnhance")}</span>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
@@ -100,13 +100,13 @@ export function VideoSubtitlePanel({
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>字幕预翻译</span>
-              <small>提前批量翻译后续字幕轨道，减少播放卡顿</small>
+              <span>{t("video.preTranslation")}</span>
+              <small>{t("video.preTranslationDesc")}</small>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
                 checked={sub.preTranslation}
-                label="字幕预翻译"
+                label={t("video.preTranslation")}
                 onChange={(preTranslation) =>
                   patchSubtitle(onPatch, { preTranslation })
                 }
@@ -145,9 +145,9 @@ export function VideoSubtitlePanel({
                 id="subtitle-position"
                 value={sub.position}
                 options={[
-                  { value: "bottom", label: "底部" },
-                  { value: "center", label: "中部" },
-                  { value: "top", label: "顶部" },
+                  { value: "bottom", label: t("video.posBottom") },
+                  { value: "center", label: t("video.posCenter") },
+                  { value: "top", label: t("video.posTop") },
                 ]}
                 onChange={(position) =>
                   patchSubtitle(onPatch, {
@@ -160,7 +160,7 @@ export function VideoSubtitlePanel({
         </div>
 
         <details class="ui-disclosure">
-          <summary>字幕外观细节（字号 / 颜色 / 背景 / 位置偏移）</summary>
+          <summary>{t("video.appearanceDisclosure")}</summary>
           <div class="ui-disclosure-body">
             <div class="form-grid three-columns">
               <Field label={t("features.subtitleFontSize")} htmlFor="subtitle-font-size">
@@ -182,7 +182,7 @@ export function VideoSubtitlePanel({
                   }}
                 />
               </Field>
-              <Field label="背景透明度" htmlFor="subtitle-opacity">
+              <Field label={t("video.backgroundOpacity")} htmlFor="subtitle-opacity">
                 <input
                   id="subtitle-opacity"
                   type="number"
@@ -204,8 +204,8 @@ export function VideoSubtitlePanel({
               </Field>
               <HexColorField
                 id="subtitle-background"
-                label="背景颜色"
-                pickerLabel="选择背景颜色"
+                label={t("video.backgroundColor")}
+                pickerLabel={t("video.pickBackgroundColor")}
                 value={sub.backgroundColor}
                 fallback="#080808"
                 onChange={(backgroundColor) =>
@@ -214,8 +214,8 @@ export function VideoSubtitlePanel({
               />
               <HexColorField
                 id="subtitle-color"
-                label="原文颜色"
-                pickerLabel="选择原文颜色"
+                label={t("video.sourceColor")}
+                pickerLabel={t("video.pickSourceColor")}
                 value={sub.sourceColor}
                 fallback="#ffffff"
                 onChange={(sourceColor) =>
@@ -224,20 +224,20 @@ export function VideoSubtitlePanel({
               />
               <HexColorField
                 id="subtitle-translation-color"
-                label="译文颜色"
-                pickerLabel="选择译文颜色"
+                label={t("video.translationColor")}
+                pickerLabel={t("video.pickTranslationColor")}
                 value={sub.translationColor}
                 fallback="#ffffff"
                 onChange={(translationColor) =>
                   patchSubtitle(onPatch, { translationColor })
                 }
               />
-              <Field label="水平 / 垂直偏移" htmlFor="subtitle-offset-x">
+              <Field label={t("video.offsetLabel")} htmlFor="subtitle-offset-x">
                 <div class="color-input-row">
                   <input
                     id="subtitle-offset-x"
                     type="number"
-                    aria-label="水平偏移"
+                    aria-label={t("video.offsetX")}
                     value={sub.offsetX}
                     onInput={(event) => {
                       const v = Number(event.currentTarget.value);
@@ -249,7 +249,7 @@ export function VideoSubtitlePanel({
                   <input
                     id="subtitle-offset-y"
                     type="number"
-                    aria-label="垂直偏移"
+                    aria-label={t("video.offsetY")}
                     value={sub.offsetY}
                     onInput={(event) => {
                       const v = Number(event.currentTarget.value);
@@ -266,19 +266,19 @@ export function VideoSubtitlePanel({
       </Card>
 
       <Card
-        title="无字幕视频 AI 语音字幕（Whisper ASR）"
-        subtitle="遇到没有外挂字幕的生肉视频时，通过本地 native-asr 抓音轨 + Whisper 实时生成双语字幕"
+        title={t("video.asrTitle")}
+        subtitle={t("video.asrSubtitle")}
       >
         <div class="setting-rows">
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>显示 Whisper 语音字幕按钮</span>
-              <small>快捷键 Alt+[ / Alt+] 微调时间轴，Alt+Shift+D 导出双语 SRT</small>
+              <span>{t("video.asrShowButton")}</span>
+              <small>{t("video.asrShortcutHint")}</small>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
                 checked={sub.asrEnabled}
-                label="启用无字幕视频 Whisper AI 语音字幕按钮"
+                label={t("video.asrToggleLabel")}
                 onChange={(asrEnabled) =>
                   patchSubtitle(onPatch, { asrEnabled })
                 }
@@ -296,7 +296,7 @@ export function VideoSubtitlePanel({
               })
             }
           >
-            填充 Groq 免费高速预设
+            {t("video.asrPresetGroq")}
           </Button>
           <Button
             onClick={() =>
@@ -306,12 +306,12 @@ export function VideoSubtitlePanel({
               })
             }
           >
-            填充 OpenAI 官方预设
+            {t("video.asrPresetOpenAI")}
           </Button>
         </div>
 
         <div class="form-grid two-columns">
-          <Field label="ASR 接口地址 (Whisper 兼容)" htmlFor="subtitle-asr-url">
+          <Field label={t("video.asrApiUrl")} htmlFor="subtitle-asr-url">
             <input
               id="subtitle-asr-url"
               type="url"
@@ -324,7 +324,7 @@ export function VideoSubtitlePanel({
             />
           </Field>
           <Field
-            label="ASR API Key (如 Groq / OpenAI Key)"
+            label={t("video.asrApiKey")}
             htmlFor="subtitle-asr-key"
           >
             <input
@@ -338,7 +338,7 @@ export function VideoSubtitlePanel({
               }
             />
           </Field>
-          <Field label="ASR 模型" htmlFor="subtitle-asr-model">
+          <Field label={t("video.asrModel")} htmlFor="subtitle-asr-model">
             <input
               id="subtitle-asr-model"
               type="text"
@@ -350,16 +350,16 @@ export function VideoSubtitlePanel({
               }
             />
           </Field>
-          <Field label="ASR 源语言（日漫建议选 ja）" htmlFor="subtitle-asr-lang">
+          <Field label={t("video.asrLanguage")} htmlFor="subtitle-asr-lang">
             <Select
               id="subtitle-asr-lang"
               value={sub.asrLanguage}
               options={[
-                { value: "auto", label: "自动检测 (auto)" },
-                { value: "ja", label: "日语 (ja)" },
-                { value: "en", label: "英语 (en)" },
-                { value: "ko", label: "韩语 (ko)" },
-                { value: "zh", label: "中文 (zh)" },
+                { value: "auto", label: t("video.asrLangAuto") },
+                { value: "ja", label: t("video.asrLangJa") },
+                { value: "en", label: t("video.asrLangEn") },
+                { value: "ko", label: t("video.asrLangKo") },
+                { value: "zh", label: t("video.asrLangZh") },
               ]}
               onChange={(asrLanguage) =>
                 patchSubtitle(onPatch, { asrLanguage })
@@ -382,14 +382,14 @@ export function ExpandedFeatureCards({
     label: (svc as { name?: string }).name || serviceName(id),
   }));
   const targetLanguageOptions = [
-    { value: "", label: "跟随全局设置" },
+    { value: "", label: t("features.followGlobal") },
     ...LANGUAGE_CODES.filter((code) => code !== "auto").map((code) => ({
       value: code,
       label: languageName(code),
     })),
   ];
   const inputTargetLanguageOptions = [
-    { value: "auto", label: "自动（按回复上下文语言）" },
+    { value: "auto", label: t("features.inputTargetAuto") },
     ...targetLanguageOptions,
   ];
 
@@ -399,13 +399,13 @@ export function ExpandedFeatureCards({
         <div class="setting-rows">
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>启用划词翻译</span>
-              <small>选中网页文字后快速查词或翻译句段</small>
+              <span>{t("features.enableSelection")}</span>
+              <small>{t("features.enableSelectionDesc")}</small>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
                 checked={config.selection.enabled}
-                label="启用划词翻译"
+                label={t("features.enableSelection")}
                 onChange={(enabled) =>
                   void onPatch({
                     selection: { ...config.selection, enabled },
@@ -476,7 +476,7 @@ export function ExpandedFeatureCards({
           </div>
         </div>
         <details class="ui-disclosure">
-          <summary>划词生效范围与语音映射</summary>
+          <summary>{t("features.selectionScopeDisclosure")}</summary>
           <div class="ui-disclosure-body">
             <Field label={t("features.sitePatterns")} htmlFor="selection-sites">
               <DraftLinesTextarea
@@ -509,13 +509,13 @@ export function ExpandedFeatureCards({
         <div class="setting-rows">
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>启用输入框翻译</span>
-              <small>在网页输入框内连按空格或输入前缀直接翻译替换</small>
+              <span>{t("features.enableInput")}</span>
+              <small>{t("features.enableInputDesc")}</small>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
                 checked={config.input.enabled}
-                label="启用输入框翻译"
+                label={t("features.enableInput")}
                 onChange={(enabled) =>
                   void onPatch({ input: { ...config.input, enabled } })
                 }
@@ -548,7 +548,9 @@ export function ExpandedFeatureCards({
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <label for="input-target-language">输入框目标语言</label>
+              <label for="input-target-language">
+                {t("features.inputTargetLanguage")}
+              </label>
             </div>
             <div class="setting-row-control">
               <Select
@@ -569,25 +571,9 @@ export function ExpandedFeatureCards({
               />
             </div>
           </div>
-          <div class="setting-row">
-            <div class="setting-row-label">
-              <span>{t("features.autoTarget")}</span>
-            </div>
-            <div class="setting-row-control-compact">
-              <Toggle
-                checked={config.input.autoTargetLanguage}
-                label={t("features.autoTarget")}
-                onChange={(autoTargetLanguage) =>
-                  void onPatch((current) => ({
-                    input: { ...current.input, autoTargetLanguage },
-                  }))
-                }
-              />
-            </div>
-          </div>
         </div>
         <details class="ui-disclosure">
-          <summary>输入框触发键与语言别名（高级）</summary>
+          <summary>{t("features.inputAdvancedDisclosure")}</summary>
           <div class="ui-disclosure-body">
             <div class="form-grid two-columns">
               <Field label={t("features.inputMode")} htmlFor="input-trigger-mode">
@@ -684,12 +670,12 @@ export function ExpandedFeatureCards({
         <div class="setting-rows">
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>鼠标悬停 + 修饰键翻译段落</span>
+              <span>{t("features.hoverDesc")}</span>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
                 checked={config.hover.enabled}
-                label="启用鼠标悬停翻译"
+                label={t("features.enableHover")}
                 onChange={(enabled) =>
                   void onPatch({ hover: { ...config.hover, enabled } })
                 }
@@ -722,12 +708,12 @@ export function ExpandedFeatureCards({
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>悬停直接翻译（无需按修饰键）</span>
+              <span>{t("features.hoverDirectDesc")}</span>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
                 checked={config.hoverTranslateDirectly}
-                label="悬停直接翻译"
+                label={t("features.hoverDirect")}
                 onChange={(hoverTranslateDirectly) =>
                   void onPatch({ hoverTranslateDirectly })
                 }
@@ -738,7 +724,7 @@ export function ExpandedFeatureCards({
       </Card>
 
       <Card
-        title="PDF、侧边栏与搜索增强"
+        title={t("features.toolsTitle")}
         actions={
           <Button
             onClick={() =>
@@ -747,7 +733,7 @@ export function ExpandedFeatureCards({
               })
             }
           >
-            打开 PDF 阅读器
+            {t("features.openPdfReader")}
           </Button>
         }
       >
@@ -768,7 +754,7 @@ export function ExpandedFeatureCards({
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <label for="pdf-mode">PDF 显示模式</label>
+              <label for="pdf-mode">{t("features.pdfMode")}</label>
             </div>
             <div class="setting-row-control">
               <Select
@@ -791,12 +777,12 @@ export function ExpandedFeatureCards({
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>启用侧边栏翻译与 AI 对话</span>
+              <span>{t("features.sidePanelEnableDesc")}</span>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
                 checked={config.sidePanel.enabled}
-                label="启用侧边栏"
+                label={t("features.enableSidePanel")}
                 onChange={(enabled) =>
                   void onPatch({
                     sidePanel: { ...config.sidePanel, enabled },
@@ -807,7 +793,9 @@ export function ExpandedFeatureCards({
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <label for="side-panel-language">侧边栏目标语言</label>
+              <label for="side-panel-language">
+                {t("features.sidePanelTargetLang")}
+              </label>
             </div>
             <div class="setting-row-control">
               <Select
@@ -829,13 +817,13 @@ export function ExpandedFeatureCards({
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>搜索增强</span>
-              <small>在搜索引擎结果页自动提供双语搜索建议</small>
+              <span>{t("features.searchEnhancement")}</span>
+              <small>{t("features.searchEnhancementDesc")}</small>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
                 checked={config.searchEnhancement.enabled}
-                label="启用搜索增强"
+                label={t("features.enableSearchEnhancement")}
                 onChange={(enabled) =>
                   void onPatch({ searchEnhancement: { enabled } })
                 }
@@ -845,10 +833,10 @@ export function ExpandedFeatureCards({
         </div>
 
         <details class="ui-disclosure">
-          <summary>侧边栏服务、PDF 主题与 AI 写作提示词</summary>
+          <summary>{t("features.toolsAdvancedDisclosure")}</summary>
           <div class="ui-disclosure-body">
             <div class="form-grid two-columns">
-              <Field label="侧边栏 AI 服务" htmlFor="side-panel-service">
+              <Field label={t("features.sidePanelService")} htmlFor="side-panel-service">
                 <Select
                   id="side-panel-service"
                   value={config.sidePanel.service ?? config.service}
@@ -872,13 +860,13 @@ export function ExpandedFeatureCards({
               />
               <TextField
                 id="pdf-theme"
-                label="PDF 译文主题"
+                label={t("features.pdfTheme")}
                 value={config.pdf.theme}
                 onChange={(theme) =>
                   void onPatch({ pdf: { ...config.pdf, theme } })
                 }
               />
-              <Field label="AI 写作目标语言" htmlFor="ai-writing-language">
+              <Field label={t("features.aiWritingTargetLang")} htmlFor="ai-writing-language">
                 <Select
                   id="ai-writing-language"
                   value={config.aiWriting.targetLanguage ?? ""}
@@ -898,7 +886,7 @@ export function ExpandedFeatureCards({
             </div>
             <Toggle
               checked={config.aiWriting.enabled}
-              label="启用 AI 写作助手"
+              label={t("features.enableAiWriting")}
               onChange={(enabled) =>
                 void onPatch({ aiWriting: { ...config.aiWriting, enabled } })
               }
@@ -944,11 +932,11 @@ export function LanguageRuleCards({
   return (
     <>
       <Card
-        title="自动翻译白名单与黑名单"
-        subtitle="控制哪些网站或语言自动翻译、哪些永不触发"
+        title={t("rules.allowBlockTitle")}
+        subtitle={t("rules.allowBlockSubtitle")}
       >
         <div class="form-grid two-columns">
-          <Field label="始终自动翻译的网站（每行一个域名）" htmlFor="always-sites">
+          <Field label={t("rules.alwaysSites")} htmlFor="always-sites">
             <DraftLinesTextarea
               id="always-sites"
               placeholder={"github.com\nnews.ycombinator.com"}
@@ -958,7 +946,7 @@ export function LanguageRuleCards({
               }
             />
           </Field>
-          <Field label="从不翻译的网站（每行一个域名）" htmlFor="never-sites">
+          <Field label={t("rules.neverSites")} htmlFor="never-sites">
             <DraftLinesTextarea
               id="never-sites"
               placeholder={"localhost\n127.0.0.1"}
@@ -1000,7 +988,7 @@ export function LanguageRuleCards({
             }
           />
           <details class="ui-disclosure">
-            <summary>按域名 / 语言自定义显示模式与主题（JSON 高级）</summary>
+            <summary>{t("rules.advancedPatternsDisclosure")}</summary>
             <div class="ui-disclosure-body">
               <JsonField
                 label={t("rules.modeByLanguage")}
@@ -1148,7 +1136,7 @@ function DraftLanguagesInput({
     <Field
       label={label}
       htmlFor={id}
-      hint={invalid ? "请输入有效语言代码（如 en, ja, zh-CN），以逗号分隔" : undefined}
+      hint={invalid ? t("rules.invalidLangCodeHint") : undefined}
     >
       <input
         id={id}

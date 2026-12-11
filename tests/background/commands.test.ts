@@ -1,8 +1,11 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import {
   COMMAND_ROUTES,
   EXTENSION_COMMAND_IDS,
+  MANIFEST_COMMAND_IDS,
   routeExtensionCommand,
   type CommandRouterDependencies,
 } from "../../src/background/commands";
@@ -17,20 +20,67 @@ function dependencies(): CommandRouterDependencies {
   };
 }
 
+function loadLocaleMessages(
+  locale: "zh_CN" | "en",
+): Record<string, { message: string }> {
+  const filePath = resolve(
+    process.cwd(),
+    "public",
+    "_locales",
+    locale,
+    "messages.json",
+  );
+  return JSON.parse(readFileSync(filePath, "utf8")) as Record<
+    string,
+    { message: string }
+  >;
+}
+
 describe("manifest command routing", () => {
-  it("has an explicit route for every manifest command", () => {
+  it("exposes exactly 8 localized manifest commands and routes every command", () => {
     expect(Object.keys(COMMAND_ROUTES).sort()).toEqual(
       [...EXTENSION_COMMAND_IDS].sort(),
     );
-    const manifestCommands = (
-      manifest as unknown as { commands?: Record<string, unknown> }
-    ).commands;
-    expect(Object.keys(manifestCommands ?? {}).sort()).toEqual(
-      [...EXTENSION_COMMAND_IDS].sort(),
+
+    const rawManifest = manifest as unknown as {
+      default_locale?: string;
+      name?: string;
+      description?: string;
+      commands?: Record<string, { description?: string }>;
+    };
+    const manifestCommands = rawManifest.commands ?? {};
+
+    expect(rawManifest.default_locale).toBe("zh_CN");
+    expect(rawManifest.name).toBe("__MSG_extName__");
+    expect(rawManifest.description).toBe("__MSG_extDesc__");
+    expect(Object.keys(manifestCommands).sort()).toEqual(
+      [...MANIFEST_COMMAND_IDS].sort(),
     );
+    expect(Object.keys(manifestCommands)).toHaveLength(8);
+
+    const zhMessages = loadLocaleMessages("zh_CN");
+    const enMessages = loadLocaleMessages("en");
+    const placeholderValues = [
+      rawManifest.name,
+      rawManifest.description,
+      ...Object.values(manifestCommands).map((entry) => entry.description),
+    ];
+
+    for (const value of placeholderValues) {
+      expect(value).toMatch(/^__MSG_[A-Za-z0-9_]+__$/);
+      const key = value!.slice("__MSG_".length, -"__".length);
+      expect(zhMessages[key]?.message).toBeTruthy();
+      expect(enMessages[key]?.message).toBeTruthy();
+    }
+
+    for (const id of Object.keys(manifestCommands)) {
+      expect(COMMAND_ROUTES).toHaveProperty(id);
+    }
   });
 
   it.each([
+    "toggleTranslatePage",
+    "toggleTranslateTheWholePage",
     "toggleOnlyTranslation",
     "toggleTranslateToThePageEndImmediately",
     "toggleTranslationMask",
@@ -44,13 +94,17 @@ describe("manifest command routing", () => {
     expect(target.sendControllerCommand).toHaveBeenCalledWith(42, command);
   });
 
-  it("routes the side panel, input box, and AI writing feature commands", async () => {
+  it("routes manga chapter, side panel, input box, and AI writing feature commands", async () => {
     const target = dependencies();
 
+    await routeExtensionCommand("toggleMangaChapter", target);
     await routeExtensionCommand("toggleSidePanel", target);
     await routeExtensionCommand("translateInputBox", target);
     await routeExtensionCommand("openAiWritingModal", target);
 
+    expect(target.sendTabMessage).toHaveBeenCalledWith(42, {
+      type: "byok_manga_toggle_chapter",
+    });
     expect(target.openSidePanel).toHaveBeenCalledWith(42);
     expect(target.sendTabMessage).toHaveBeenCalledWith(42, {
       type: "translateInput",

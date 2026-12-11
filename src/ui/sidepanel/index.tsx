@@ -277,7 +277,7 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
     }
     setSelectedText(text);
     setActiveTab("chat");
-    await sendChat(`请解释下面这段内容：\n\n${text}`);
+    await sendChat(t("side.explainPrompt", { text }));
   };
 
   const togglePage = async (): Promise<void> => {

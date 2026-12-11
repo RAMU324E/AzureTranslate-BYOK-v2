@@ -4,28 +4,13 @@ import browser from "webextension-polyfill";
 import type { KConfig } from "../../shared/k-types";
 import type { MangaConfig } from "../../shared/types";
 import { Button, Card, Field, Select, Toggle } from "../shared/components";
-import { serviceName } from "../shared/i18n";
+import { serviceName, t } from "../shared/i18n";
 import type { KConfigUpdater } from "../shared/k-config";
 
 interface MangaPanelProps {
   config: KConfig;
   onPatch: KConfigUpdater;
 }
-
-const FONT_PRESET_OPTIONS = [
-  { value: "default", label: "思源黑体 / Noto Sans（推荐）" },
-  { value: "rounded", label: "圆体（轻松日常漫）" },
-  { value: "serif", label: "宋体 / 楷体（旁白古风）" },
-  { value: "yahei", label: "微软雅黑 / 苹方" },
-  { value: "custom", label: "自定义系统字体" },
-];
-
-const PRELOAD_SCOPE_OPTIONS = [
-  { value: "all", label: "整章全量并发预加载（推荐）" },
-  { value: "20", label: "前后 20 屏预加载" },
-  { value: "10", label: "前后 10 屏预加载" },
-  { value: "6", label: "前后 6 屏（轻量）" },
-];
 
 const AI_VISION_KINDS = new Set([
   "openai-compatible",
@@ -79,8 +64,23 @@ export function MangaPanel({
     void loadDebugLogs();
   }, []);
 
+  const fontPresetOptions = [
+    { value: "default", label: t("manga.fontDefault") },
+    { value: "rounded", label: t("manga.fontRounded") },
+    { value: "serif", label: t("manga.fontSerif") },
+    { value: "yahei", label: t("manga.fontYahei") },
+    { value: "custom", label: t("manga.fontCustom") },
+  ];
+
+  const preloadScopeOptions = [
+    { value: "all", label: t("manga.preloadAll") },
+    { value: "20", label: t("manga.preload20") },
+    { value: "10", label: t("manga.preload10") },
+    { value: "6", label: t("manga.preload6") },
+  ];
+
   const visionServiceOptions = [
-    { value: "", label: "自动跟随当前 / 首个已配 Key 的 AI 服务" },
+    { value: "", label: t("manga.visionServiceAuto") },
     ...Object.entries(config.services)
       .filter(([id, svc]) => {
         if (!AI_VISION_KINDS.has(svc.kind || id)) return false;
@@ -102,25 +102,33 @@ export function MangaPanel({
   ];
 
   const purgeCache = async (maxAgeMs: number): Promise<void> => {
-    setCacheStatus("正在清理…");
+    setCacheStatus(t("manga.purging"));
     try {
       const res = (await browser.runtime.sendMessage({
         type: "byok_purge_manga_cache",
         maxAgeMs,
       })) as { ok?: boolean; removed?: number; error?: string } | undefined;
       if (res?.ok) {
-        const label = maxAgeMs > 0 ? "最近 30 分钟" : "全部";
-        setCacheStatus(`已清除${label}漫画缓存（共 ${res.removed ?? 0} 页）`);
+        const range =
+          maxAgeMs > 0
+            ? t("manga.purgeRangeRecent")
+            : t("manga.purgeRangeAll");
+        setCacheStatus(
+          t("manga.purgeDone", {
+            range,
+            count: String(res.removed ?? 0),
+          }),
+        );
       } else {
-        setCacheStatus(res?.error || "清除失败");
+        setCacheStatus(res?.error || t("manga.purgeFailed"));
       }
     } catch {
-      setCacheStatus("清除失败");
+      setCacheStatus(t("manga.purgeFailed"));
     }
   };
 
   const toggleFileSink = async (enabled: boolean): Promise<void> => {
-    setFileSinkStatus("正在检测 Native Host…");
+    setFileSinkStatus(t("manga.fileSinkChecking"));
     try {
       const res = (await browser.runtime.sendMessage({
         type: "byok_debug_file_toggle",
@@ -136,44 +144,46 @@ export function MangaPanel({
       setFileSinkEnabled(Boolean(res?.fileSinkEnabled));
       updateManga({ debugFileLog: Boolean(res?.fileSinkEnabled) });
       if (!enabled) {
-        setFileSinkStatus("已关闭本地日志落盘");
+        setFileSinkStatus(t("manga.fileSinkOff"));
       } else if (res?.ok) {
-        setFileSinkStatus(`已开启，写入：${res.logPath || "debug.log"}`);
+        setFileSinkStatus(
+          t("manga.fileSinkOn", { path: res.logPath || "debug.log" }),
+        );
       } else {
         setFileSinkStatus(
-          `未检测到 Native Host（请先运行 native-asr 安装脚本）：${res?.error || ""}`,
+          t("manga.fileSinkMissing", { detail: res?.error || "" }),
         );
       }
     } catch {
       setFileSinkEnabled(false);
-      setFileSinkStatus("切换失败");
+      setFileSinkStatus(t("manga.fileSinkFailed"));
     }
   };
 
   return (
     <div class="options-stack">
       <Card
-        title="核心视觉引擎"
-        subtitle="本地 RT-DETR v4-s INT8 气泡检测 + BYOK 多模态大模型精翻"
+        title={t("manga.engineTitle")}
+        subtitle={t("manga.engineSubtitle")}
       >
         <div class="setting-rows">
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>启用漫画 / 图片视觉翻译</span>
-              <small>在漫画站自动展示右侧贴边栏 M 按钮，也支持任意网页图片右键翻译</small>
+              <span>{t("manga.enableLabel")}</span>
+              <small>{t("manga.enableDesc")}</small>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
                 checked={manga.enabled}
-                label="启用漫画翻译"
+                label={t("manga.enableToggle")}
                 onChange={(enabled) => updateManga({ enabled })}
               />
             </div>
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <label for="manga-vision-service">视觉翻译服务</label>
-              <small>支持 OpenAI 兼容、Claude、Gemini 多模态模型</small>
+              <label for="manga-vision-service">{t("manga.visionService")}</label>
+              <small>{t("manga.visionServiceDesc")}</small>
             </div>
             <div class="setting-row-control-wide">
               <Select
@@ -186,17 +196,17 @@ export function MangaPanel({
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <label for="manga-direction">气泡排版方向</label>
-              <small>默认自动保持原图横排/竖排方向，避免日漫与短信框错乱</small>
+              <label for="manga-direction">{t("manga.direction")}</label>
+              <small>{t("manga.directionDesc")}</small>
             </div>
             <div class="setting-row-control">
               <Select
                 id="manga-direction"
                 value={manga.direction}
                 options={[
-                  { value: "vertical", label: "智能竖排优先（日漫推荐）" },
-                  { value: "horizontal", label: "强制横排（韩漫 / 美漫）" },
-                  { value: "auto", label: "完全跟随原图方向" },
+                  { value: "vertical", label: t("manga.directionVertical") },
+                  { value: "horizontal", label: t("manga.directionHorizontal") },
+                  { value: "auto", label: t("manga.directionAuto") },
                 ]}
                 onChange={(direction) =>
                   updateManga({
@@ -208,22 +218,22 @@ export function MangaPanel({
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <label for="manga-preload-scope">章节预加载范围</label>
-              <small>点击右侧贴边栏 M 按钮后提前并发翻译的章节范围</small>
+              <label for="manga-preload-scope">{t("manga.preloadScope")}</label>
+              <small>{t("manga.preloadScopeDesc")}</small>
             </div>
             <div class="setting-row-control">
               <Select
                 id="manga-preload-scope"
                 value={manga.preloadScreens}
-                options={PRELOAD_SCOPE_OPTIONS}
+                options={preloadScopeOptions}
                 onChange={(preloadScreens) => updateManga({ preloadScreens })}
               />
             </div>
           </div>
           <div class="setting-row">
             <div class="setting-row-label">
-              <label for="manga-concurrency">最大并发图片数</label>
-              <small>1–20，超长韩漫条漫会自动按权重限流防拥堵</small>
+              <label for="manga-concurrency">{t("manga.concurrency")}</label>
+              <small>{t("manga.concurrencyDesc")}</small>
             </div>
             <div class="setting-row-control">
               <input
@@ -244,17 +254,17 @@ export function MangaPanel({
         </div>
       </Card>
 
-      <Card title="字体与渲染样式">
+      <Card title={t("manga.fontCardTitle")}>
         <div class="setting-rows">
           <div class="setting-row">
             <div class="setting-row-label">
-              <label for="manga-font-family">漫画渲染字体</label>
+              <label for="manga-font-family">{t("manga.fontFamily")}</label>
             </div>
             <div class="setting-row-control-wide">
               <Select
                 id="manga-font-family"
                 value={manga.fontFamily}
-                options={FONT_PRESET_OPTIONS}
+                options={fontPresetOptions}
                 onChange={(fontFamily) =>
                   updateManga({
                     fontFamily: fontFamily as MangaConfig["fontFamily"],
@@ -266,13 +276,13 @@ export function MangaPanel({
           {manga.fontFamily === "custom" && (
             <div class="setting-row">
               <div class="setting-row-label">
-                <label for="manga-custom-font">自定义字体名称</label>
+                <label for="manga-custom-font">{t("manga.customFont")}</label>
               </div>
               <div class="setting-row-control-wide">
                 <input
                   id="manga-custom-font"
                   type="text"
-                  placeholder="如：LXGW WenKai, Source Han Sans SC"
+                  placeholder={t("manga.customFontPlaceholder")}
                   value={manga.customFont}
                   onInput={(e) =>
                     updateManga({ customFont: e.currentTarget.value })
@@ -284,9 +294,11 @@ export function MangaPanel({
           <div class="setting-row">
             <div class="setting-row-label">
               <label for="manga-font-scale">
-                字号缩放比例（{Math.round(manga.fontScale * 100)}%）
+                {t("manga.fontScale", {
+                  percent: String(Math.round(manga.fontScale * 100)),
+                })}
               </label>
-              <small>在自适应气泡字号基础上整体放大或缩小</small>
+              <small>{t("manga.fontScaleDesc")}</small>
             </div>
             <div class="setting-row-control">
               <input
@@ -306,17 +318,17 @@ export function MangaPanel({
       </Card>
 
       <Card
-        title="站点白名单与漫画术语"
-        subtitle="已内置 410+ 常见漫画站及 146 组站点专用选择器，以下可额外补充个人或自建站点"
+        title={t("manga.sitesCardTitle")}
+        subtitle={t("manga.sitesCardSubtitle")}
       >
         <div class="form-stack">
           <Field
-            label="自定义漫画站点白名单 / 排除（每行一个域名，支持 * 通配符，前缀 - 表示隐藏右侧贴边栏 M 按钮）"
+            label={t("manga.customSitesLabel")}
             htmlFor="manga-custom-sites"
           >
             <textarea
               id="manga-custom-sites"
-              placeholder={"comic.echooee.cc\n*.my-manga-site.com\n-news.example.com"}
+              placeholder={"manga.example.com\n*.my-manga-site.com\n-news.example.com"}
               value={manga.customSites}
               onInput={(e) =>
                 updateManga({ customSites: e.currentTarget.value })
@@ -324,12 +336,12 @@ export function MangaPanel({
             />
           </Field>
           <Field
-            label="漫画专属术语表 / 角色译名（每行一条：原文=译文，# 开头为注释）"
+            label={t("manga.glossaryLabel")}
             htmlFor="manga-glossary"
           >
             <textarea
               id="manga-glossary"
-              placeholder={"メイ=梅\n先輩=前辈"}
+              placeholder={t("manga.glossaryPlaceholder")}
               value={manga.glossary}
               onInput={(e) => updateManga({ glossary: e.currentTarget.value })}
             />
@@ -337,19 +349,19 @@ export function MangaPanel({
         </div>
       </Card>
 
-      <Card title="缓存与调试日志">
+      <Card title={t("manga.cacheCardTitle")}>
         <div class="form-stack">
           <div class="setting-row">
             <div class="setting-row-label">
-              <span>本地视觉翻译缓存</span>
-              <small>持久化缓存在本地 IndexedDB（最多 200 页），翻错或换模型后可清除重翻</small>
+              <span>{t("manga.cacheTitle")}</span>
+              <small>{t("manga.cacheDesc")}</small>
             </div>
             <div class="byok-inline-actions">
               <Button onClick={() => void purgeCache(30 * 60 * 1000)}>
-                清除近 30 分钟
+                {t("manga.purgeRecent")}
               </Button>
               <Button variant="danger" onClick={() => void purgeCache(0)}>
-                清空全部
+                {t("manga.purgeAll")}
               </Button>
             </div>
           </div>
@@ -358,19 +370,21 @@ export function MangaPanel({
           )}
 
           <details class="ui-disclosure">
-            <summary>BYOK 调试日志中心（已自动脱敏）</summary>
+            <summary>{t("manga.debugTitle")}</summary>
             <div class="ui-disclosure-body">
               <div class="byok-inline-actions">
-                <Button onClick={() => void loadDebugLogs()}>刷新日志</Button>
+                <Button onClick={() => void loadDebugLogs()}>
+                  {t("manga.debugRefresh")}
+                </Button>
                 <Button
                   onClick={() => {
                     void navigator.clipboard
-                      ?.writeText(logText || "(暂无日志)")
-                      .then(() => setCopyStatus("已复制"))
-                      .catch(() => setCopyStatus("复制失败"));
+                      ?.writeText(logText || t("manga.debugEmptyClip"))
+                      .then(() => setCopyStatus(t("manga.debugCopied")))
+                      .catch(() => setCopyStatus(t("manga.debugCopyFailed")));
                   }}
                 >
-                  复制日志
+                  {t("manga.debugCopy")}
                 </Button>
                 <Button
                   variant="quiet"
@@ -379,19 +393,19 @@ export function MangaPanel({
                       .sendMessage({ type: "byok_debug_clear" })
                       .then(() => {
                         setLogText("");
-                        setCopyStatus("已清空");
+                        setCopyStatus(t("manga.debugCleared"));
                       })
                       .catch(() => undefined);
                   }}
                 >
-                  清空日志
+                  {t("manga.debugClear")}
                 </Button>
                 {copyStatus && <span class="ui-status">{copyStatus}</span>}
               </div>
-              <pre class="byok-log-box">{logText || "暂无调试日志"}</pre>
+              <pre class="byok-log-box">{logText || t("manga.debugEmpty")}</pre>
               <Toggle
                 checked={fileSinkEnabled}
-                label="同步写入本地 debug.log 文件（需已安装 native-asr 主机，自动 2MB 轮转）"
+                label={t("manga.fileSinkToggle")}
                 onChange={(checked) => void toggleFileSink(checked)}
               />
               {fileSinkStatus && <p class="ui-status">{fileSinkStatus}</p>}

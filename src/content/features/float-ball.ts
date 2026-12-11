@@ -2,6 +2,7 @@ import browser from "webextension-polyfill";
 
 import { sendToBackground } from "../../shared/messages";
 import type { TranslationMode } from "../../shared/types";
+import { setUiLocaleOverride, t } from "../../ui/shared/i18n";
 import type { FeatureContext } from "./context";
 
 export const FLOAT_BALL_POSITION_KEY = "floatBallPos";
@@ -41,7 +42,6 @@ type DockWindow = Window & {
   __byokEdgeDock?: EdgeDockBridge;
 };
 
-const MANGA_DISABLED_TOAST = "漫画翻译未启用，请在设置 → 漫画 / 图片中开启";
 const hiddenDockPages = new Set<string>();
 
 function getHiddenDockKey(): string {
@@ -129,6 +129,7 @@ function clampPosition(position: FloatBallPosition): FloatBallPosition {
 
 /** Mount the frosted terracotta edge-dock capsule and quick-action menu. */
 export function init(ctx: FeatureContext): () => void {
+  setUiLocaleOverride(ctx.config.uiLanguage);
   if (window !== window.top) return () => undefined;
   if (!ctx.config.floatBall.enabled) return () => undefined;
   if (isDockHiddenForCurrentPage()) return () => undefined;
@@ -438,7 +439,7 @@ export function init(ctx: FeatureContext): () => void {
     <div class="wrap">
       <div class="dock" data-active="false">
         <div class="slot">
-          <button class="ball" type="button" title="翻译 / 还原网页 (译 BYOK)" aria-label="Toggle translation" aria-haspopup="menu" aria-expanded="false">
+          <button class="ball" type="button" title="${t("floatBall.toggleTitle")}" aria-label="${t("floatBall.toggleAria")}" aria-haspopup="menu" aria-expanded="false">
             <svg class="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
               <rect x="3" y="4" width="11" height="9" rx="2.5" fill="#d95f43"/>
               <rect x="10" y="11" width="11" height="9" rx="2.5" fill="currentColor"/>
@@ -448,7 +449,7 @@ export function init(ctx: FeatureContext): () => void {
         </div>
         <div class="slot-divider" hidden aria-hidden="true"></div>
         <div class="slot manga-slot" hidden>
-          <button class="m-btn" type="button" title="整章漫画翻译 / 还原" aria-label="整章漫画翻译" aria-pressed="false" data-busy="0">
+          <button class="m-btn" type="button" title="${t("floatBall.mangaTitle")}" aria-label="${t("floatBall.mangaAria")}" aria-pressed="false" data-busy="0">
             <span class="m-label" aria-hidden="true">M</span>
           </button>
           <span class="m-dot" aria-hidden="true"></span>
@@ -456,14 +457,14 @@ export function init(ctx: FeatureContext): () => void {
         </div>
       </div>
       <div class="menu" role="menu" hidden>
-        <button type="button" role="menuitem" data-action="toggle-mode">切换为仅译文</button>
-        <button type="button" role="menuitem" data-action="translate-manga">翻译漫画</button>
+        <button type="button" role="menuitem" data-action="toggle-mode">${t("floatBall.switchToTranslationOnly")}</button>
+        <button type="button" role="menuitem" data-action="translate-manga">${t("floatBall.translateManga")}</button>
         <div class="divider" role="separator"></div>
-        <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="always-site">始终翻译此站</button>
-        <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="never-site">从不翻译此站</button>
+        <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="always-site">${t("floatBall.alwaysSite")}</button>
+        <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="never-site">${t("floatBall.neverSite")}</button>
         <div class="divider" role="separator"></div>
-        <button type="button" role="menuitem" data-action="hide-page">在当前页隐藏悬浮球</button>
-        <button type="button" role="menuitem" data-action="settings">打开设置</button>
+        <button type="button" role="menuitem" data-action="hide-page">${t("floatBall.hidePage")}</button>
+        <button type="button" role="menuitem" data-action="settings">${t("floatBall.openSettings")}</button>
       </div>
     </div>
   `;
@@ -514,10 +515,16 @@ export function init(ctx: FeatureContext): () => void {
     const isNever = Boolean(hostname) && neverSites.includes(hostname);
 
     toggleModeBtn.textContent =
-      currentMode === "translation" ? "切换为双语对照" : "切换为仅译文";
-    alwaysSiteBtn.textContent = isAlways ? "取消始终翻译此站" : "始终翻译此站";
+      currentMode === "translation"
+        ? t("floatBall.switchToDual")
+        : t("floatBall.switchToTranslationOnly");
+    alwaysSiteBtn.textContent = isAlways
+      ? t("floatBall.cancelAlwaysSite")
+      : t("floatBall.alwaysSite");
     alwaysSiteBtn.setAttribute("aria-checked", String(isAlways));
-    neverSiteBtn.textContent = isNever ? "取消从不翻译此站" : "从不翻译此站";
+    neverSiteBtn.textContent = isNever
+      ? t("floatBall.cancelNeverSite")
+      : t("floatBall.neverSite");
     neverSiteBtn.setAttribute("aria-checked", String(isNever));
   };
 
@@ -746,7 +753,7 @@ export function init(ctx: FeatureContext): () => void {
     }
     closeMenu();
     if (isContextInvalidated()) {
-      showDockToast("扩展已更新，请刷新页面或右键翻译");
+      showDockToast(t("floatBall.contextInvalidated"));
       return;
     }
     try {
@@ -759,7 +766,7 @@ export function init(ctx: FeatureContext): () => void {
   const onMangaSlotClick = (): void => {
     closeMenu();
     if (isContextInvalidated()) {
-      showDockToast("扩展已更新，请刷新页面或右键翻译");
+      showDockToast(t("floatBall.contextInvalidated"));
       return;
     }
     mangaClickHandler?.();
@@ -791,7 +798,7 @@ export function init(ctx: FeatureContext): () => void {
 
   const triggerMangaTranslate = (): void => {
     if (ctx.config.manga && !ctx.config.manga.enabled) {
-      showDockToast(MANGA_DISABLED_TOAST);
+      showDockToast(t("floatBall.mangaDisabled"));
       return;
     }
     const mangaEvent = new CustomEvent(FLOAT_BALL_TRANSLATE_MANGA_EVENT, {
@@ -810,7 +817,7 @@ export function init(ctx: FeatureContext): () => void {
         mangaBtn.click();
         return;
       }
-      showDockToast(MANGA_DISABLED_TOAST);
+      showDockToast(t("floatBall.mangaDisabled"));
     }
   };
 

@@ -258,4 +258,14 @@ describe("Popup", () => {
       maxAgeMs: 30 * 60 * 1000,
     });
   });
+
+  it("renders 100% English labels when uiLanguage is en", async () => {
+    stored.uiLanguage = "en";
+    render(<Popup />);
+
+    await screen.findByRole("button", { name: "Translate" });
+    expect(screen.getByRole("button", { name: "Manga" })).toBeTruthy();
+    expect(screen.getByLabelText("Style preset")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Clear 30m cache" })).toBeTruthy();
+  });
 });

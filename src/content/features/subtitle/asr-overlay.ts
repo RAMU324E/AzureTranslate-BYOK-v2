@@ -8,6 +8,7 @@
 
 import "./byok-video.js";
 import type { SubtitleCue } from "../../../shared/subtitle-types";
+import { t } from "../../../ui/shared/i18n";
 import { getCuratedVideoSiteMount } from "./adapters";
 
 interface ByokVideoApi {
@@ -171,17 +172,19 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
     btn.dataset.busy = status === "busy" ? "1" : "0";
     btn.disabled = status === "busy";
     if (status === "busy") {
-      btn.textContent = retranscribing ? "重新识别中…" : "识别中…";
-      btn.title = "正在通过 Whisper ASR 生成双语字幕…";
+      btn.textContent = retranscribing
+        ? t("subtitle.asrRetranscribing")
+        : t("subtitle.asrTranscribing");
+      btn.title = t("subtitle.asrBusyTitle");
     } else if (status === "active") {
-      btn.textContent = "AI 字幕 ✓";
-      btn.title = "点击隐藏 AI 字幕；Shift+点击强制重新识别";
+      btn.textContent = t("subtitle.asrActive");
+      btn.title = t("subtitle.asrActiveTitle");
     } else if (status === "hidden") {
-      btn.textContent = "AI 字幕 ○";
-      btn.title = "点击恢复显示 AI 字幕；Shift+点击强制重新识别";
+      btn.textContent = t("subtitle.asrHidden");
+      btn.title = t("subtitle.asrHiddenTitle");
     } else {
-      btn.textContent = "AI 字幕";
-      btn.title = "调用本地 Whisper ASR 生成双语字幕 (译 BYOK)";
+      btn.textContent = t("subtitle.asrIdle");
+      btn.title = t("subtitle.asrIdleTitle");
     }
   };
 
@@ -337,8 +340,7 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
             state.status = previousStatus === "busy" ? "idle" : previousStatus;
             applyButtonVisual(btn, state.status);
             showSubtitleNotice(
-              res?.error ||
-                "ASR 识别失败，请确认已配置 ASR Key 与 Native Host",
+              res?.error || t("subtitle.asrFailed"),
               true,
             );
             return;
@@ -353,7 +355,10 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
           state.status = "active";
           applyButtonVisual(btn, "active");
           showSubtitleNotice(
-            `已加载 ${state.baseCues.length} 条${res.fromCache ? "缓存" : ""}语音字幕（Alt+[/] 调时间轴，Alt+Shift+D 导出 SRT）`,
+            t("subtitle.asrLoaded", {
+              count: String(state.baseCues.length),
+              cached: res.fromCache ? t("subtitle.asrCachedTag") : "",
+            }),
           );
         });
 
@@ -377,7 +382,7 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
         state.status = previousStatus === "busy" ? "idle" : previousStatus;
         applyButtonVisual(btn, state.status);
         showSubtitleNotice(
-          err instanceof Error ? err.message : "无法连接到后台 ASR 服务",
+          err instanceof Error ? err.message : t("subtitle.asrDisconnected"),
           true,
         );
       }
@@ -397,7 +402,7 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
         opts.onToggleVisibility?.(video, false);
         state.status = "hidden";
         applyButtonVisual(btn, "hidden");
-        showSubtitleNotice("已隐藏 AI 字幕（再次点击可恢复，Shift+点击重新识别）");
+        showSubtitleNotice(t("subtitle.asrHiddenNotice"));
         return;
       }
 
@@ -408,7 +413,7 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
         }
         state.status = "active";
         applyButtonVisual(btn, "active");
-        showSubtitleNotice("已恢复显示 AI 字幕");
+        showSubtitleNotice(t("subtitle.asrRestoredNotice"));
         return;
       }
 
