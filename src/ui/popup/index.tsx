@@ -618,6 +618,16 @@ async function openExtensionPage(path: string): Promise<void> {
 }
 
 async function openSidePanel(tabId: number | undefined): Promise<void> {
+  // Mobile Chromium browsers (e.g. Android Edge Canary) expose chrome.sidePanel.open
+  // as a silent no-op without visible side-panel UI; open as a dedicated tab instead.
+  if (
+    typeof navigator !== "undefined" &&
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "")
+  ) {
+    await openExtensionPage("src/ui/sidepanel/index.html");
+    return;
+  }
+
   const chromeApi = (
     globalThis as unknown as {
       chrome?: {
@@ -632,24 +642,37 @@ async function openSidePanel(tabId: number | undefined): Promise<void> {
   ).chrome;
 
   if (tabId !== undefined) {
-    if (chromeApi?.sidePanel) {
-      await chromeApi.sidePanel.open({ tabId });
-      return;
+    if (chromeApi?.sidePanel?.open) {
+      try {
+        await chromeApi.sidePanel.open({ tabId });
+        return;
+      } catch {
+        // Mobile browsers without Chrome SidePanel throw here; fall through to tab fallback.
+      }
     }
-    await sendToBackground({ type: "openSidePanel", tabId });
+    try {
+      const res = await sendToBackground({ type: "openSidePanel", tabId });
+      if (res?.opened !== false) return;
+    } catch {
+      // Fall through to opening as an extension tab.
+    }
+    await openExtensionPage("src/ui/sidepanel/index.html");
     return;
   }
 
-  if (chromeApi?.sidePanel && chromeApi.windows?.getCurrent) {
+  if (chromeApi?.sidePanel?.open && chromeApi.windows?.getCurrent) {
     try {
       const currentWindow = await chromeApi.windows.getCurrent();
       if (currentWindow?.id !== undefined) {
         await chromeApi.sidePanel.open({ windowId: currentWindow.id });
+        return;
       }
     } catch {
-      // Ignore fallback errors on unsupported browser contexts.
+      // Fall through to opening as an extension tab.
     }
   }
+
+  await openExtensionPage("src/ui/sidepanel/index.html");
 }
 
 async function getActiveTab(): Promise<ActiveTab> {

@@ -9,10 +9,11 @@ body {
 
 .side-shell {
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
   gap: 11px;
-  padding: 13px 14px;
+  padding: 13px 14px max(13px, env(safe-area-inset-bottom));
   overflow-y: auto;
   background: var(--ui-bg);
 }
@@ -564,4 +565,32 @@ body {
   min-height: 36px;
   padding: 0 13px;
   font-weight: 600;
+}
+
+@media (min-width: 640px) {
+  .side-shell {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 18px 20px;
+  }
+}
+
+@media (pointer: coarse) {
+  .side-tabs {
+    height: 40px;
+  }
+
+  .side-icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .side-toolbar select,
+  .side-send-btn {
+    min-height: 38px;
+  }
+
+  .side-shell textarea {
+    font-size: 16px;
+  }
 }

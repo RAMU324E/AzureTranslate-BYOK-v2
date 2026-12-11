@@ -474,3 +474,27 @@ tbody tr:hover td {
   color: var(--sub-text);
   background: color-mix(in srgb, var(--sub-accent) 4%, var(--sub-surface));
 }
+
+@media (max-width: 720px) {
+  main.sub-page {
+    width: calc(100% - 20px);
+    padding: 18px 0 max(36px, env(safe-area-inset-bottom));
+  }
+
+  th,
+  td {
+    padding: 8px 9px;
+    font-size: 12.5px;
+  }
+
+  .col-time,
+  .cell-time {
+    width: 76px;
+    font-size: 11px;
+  }
+
+  .col-source,
+  .col-translation {
+    width: calc((100% - 76px) / 2);
+  }
+}

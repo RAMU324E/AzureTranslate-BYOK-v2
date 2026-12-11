@@ -91,6 +91,26 @@ function getHelper(): MangaPageHelperApi | undefined {
   ).BYOKMangaPageHelper;
 }
 
+export function resolveRuntimeMangaConcurrency(configured: number): number {
+  const base = Math.max(1, Math.round(configured || 10));
+  if (typeof navigator === "undefined" || typeof window === "undefined") {
+    return base;
+  }
+  const ua = navigator.userAgent || "";
+  const isCoarse = Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+  const shortSide = Math.min(
+    window.screen?.width || window.innerWidth || 1024,
+    window.screen?.height || window.innerHeight || 1024,
+  );
+  const isMobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(ua);
+  if (isMobileUa || isCoarse) {
+    // Cap concurrent WASM/Canvas/VLM jobs on phones (3) and tablets (5) to avoid mobile OOM kills
+    const cap = shortSide <= 600 ? 3 : 5;
+    return Math.min(base, cap);
+  }
+  return base;
+}
+
 function showToast(text: string, isError = false): void {
   const prev = document.querySelector('[data-byok="manga-toast"]');
   prev?.remove();
@@ -103,7 +123,7 @@ function showToast(text: string, isError = false): void {
     "left:50%",
     "transform:translateX(-50%)",
     "z-index:2147483647",
-    "max-width:420px",
+    "max-width:min(420px,calc(100vw - 24px))",
     "padding:9px 16px",
     "border-radius:10px",
     "font:500 13px/1.45 system-ui,'PingFang SC',sans-serif",
@@ -398,7 +418,9 @@ export function initManga(ctx: FeatureContext): () => void {
     const runId = chapterRunId;
     const reqGen = cacheGeneration;
     const helper = getHelper();
-    const concurrency = ctx.config.manga?.concurrency ?? 10;
+    const concurrency = resolveRuntimeMangaConcurrency(
+      ctx.config.manga?.concurrency ?? 10,
+    );
 
     inFlightImgs.add(img);
     activeCount++;
@@ -850,11 +872,22 @@ export function initManga(ctx: FeatureContext): () => void {
           border-radius: 8px;
           padding: 0;
           cursor: pointer;
+          touch-action: manipulation;
           display: grid;
           place-items: center;
           color: var(--md-text);
           background: transparent;
           transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 120ms ease;
+        }
+        @media (pointer: coarse) {
+          .dock {
+            width: 40px;
+            padding: 5px 4px;
+          }
+          .m-btn {
+            width: 32px;
+            height: 32px;
+          }
         }
         .m-btn:hover,
         .m-btn:focus-visible {
@@ -1090,7 +1123,60 @@ export function initManga(ctx: FeatureContext): () => void {
     if (e.key === "Alt") restorePeek();
   };
 
+  // Touch double-tap on translated manga images toggles original / translated view (mobile Alt-peek equivalent)
+  let lastTouchTap: { time: number; x: number; y: number; img: HTMLImageElement } | null = null;
+  let touchStartPos: { id: number; x: number; y: number } | null = null;
+
+  const findTranslatedMangaImgAt = (x: number, y: number): HTMLImageElement | null => {
+    const stack = document.elementsFromPoint?.(x, y) ?? [];
+    for (const el of stack) {
+      if (el instanceof HTMLImageElement && imageRecords.has(el)) {
+        return el;
+      }
+    }
+    return null;
+  };
+
+  const onTouchPointerDown = (e: PointerEvent): void => {
+    if (e.pointerType !== "touch" || !e.isPrimary) return;
+    touchStartPos = { id: e.pointerId, x: e.clientX, y: e.clientY };
+  };
+
+  const onTouchPointerUp = (e: PointerEvent): void => {
+    if (e.pointerType !== "touch" || !e.isPrimary) return;
+    const start = touchStartPos;
+    touchStartPos = null;
+    if (!start || start.id !== e.pointerId) return;
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 16) return;
+
+    const img = findTranslatedMangaImgAt(e.clientX, e.clientY);
+    if (!img) {
+      lastTouchTap = null;
+      return;
+    }
+    const now = Date.now();
+    if (
+      lastTouchTap &&
+      lastTouchTap.img === img &&
+      now - lastTouchTap.time <= 320 &&
+      Math.hypot(e.clientX - lastTouchTap.x, e.clientY - lastTouchTap.y) <= 28
+    ) {
+      lastTouchTap = null;
+      const rec = imageRecords.get(img);
+      if (!rec) return;
+      if (rec.active) {
+        restoreOriginalImage(img);
+      } else if (rec.translatedUrl) {
+        applyTranslatedImage(img, rec.translatedUrl, rec.realOrigSrc, rec.cacheGen);
+      }
+      return;
+    }
+    lastTouchTap = { time: now, x: e.clientX, y: e.clientY, img };
+  };
+
   document.addEventListener("pointermove", onPointerMove, { passive: true });
+  document.addEventListener("pointerdown", onTouchPointerDown, { passive: true });
+  document.addEventListener("pointerup", onTouchPointerUp, { passive: true });
   document.addEventListener("keydown", onKeyDown, true);
   document.addEventListener("keyup", onKeyUp, true);
   window.addEventListener("blur", restorePeek);
@@ -1111,6 +1197,8 @@ export function initManga(ctx: FeatureContext): () => void {
       // ignore
     }
     document.removeEventListener("pointermove", onPointerMove);
+    document.removeEventListener("pointerdown", onTouchPointerDown);
+    document.removeEventListener("pointerup", onTouchPointerUp);
     document.removeEventListener("keydown", onKeyDown, true);
     document.removeEventListener("keyup", onKeyUp, true);
     window.removeEventListener("blur", restorePeek);

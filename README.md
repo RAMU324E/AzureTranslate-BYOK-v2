@@ -94,11 +94,17 @@
 
 > 完整图文版见 **[docs/QUICKSTART.md](docs/QUICKSTART.md)**。
 
-### 1. 安装扩展（Chrome / Edge）
+### 1. 安装扩展（桌面 Chrome / Edge & 安卓手机 / 平板）
 
+**桌面端（Chrome / Edge）**：
 1. 前往 [Releases](https://github.com/RAMU324E/byok-translate/releases) 下载 `byok-translate-v0.1.0.zip` 并解压到本地固定目录（之后不要删除该目录）。
 2. 打开 `chrome://extensions`（Edge 打开 `edge://extensions`），开启右上角 **开发者模式**。
 3. 点击 **加载已解压的扩展程序**，选择解压后的目录即可。
+
+**安卓手机 / 平板（通用触屏适配）**：
+- **Edge Canary（推荐）**：从 [Releases](https://github.com/RAMU324E/byok-translate/releases) 下载 `byok-translate-v0.1.0.crx` → 打开 Edge Canary 的 `设置 → 关于 Microsoft Edge` 连点版本号解锁 **开发人员选项** → 进入 `开发人员选项 → Extension install by crx` 选中 `.crx` 文件点确认即可。
+- **Mises / Lemur 等支持扩展的安卓浏览器**：直接在扩展管理页选择 `byok-translate-v0.1.0.zip` 或 `.crx` 离线加载。
+- 触屏操作：单击悬浮球翻译、**长按悬浮球**展开快捷菜单、已翻漫画图**双击**切换原图对比、弹窗点 **文本** 自动在新标签页打开文本快译；手机/平板运行时会自动收敛漫画并发（手机上限 3、平板上限 5）防爆内存，且可从电脑端导出配置 JSON 一键导入。
 
 如需从源码构建（Node.js 20+ / pnpm）：
 
@@ -106,7 +112,7 @@
 git clone https://github.com/RAMU324E/byok-translate.git
 cd byok-translate
 corepack pnpm install
-corepack pnpm build
+corepack pnpm pack:release   # 构建 dist/ 并生成 .zip 与签名 .crx
 ```
 
 构建产物输出至 `dist/`，在浏览器加载该目录即可。

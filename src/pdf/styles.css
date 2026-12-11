@@ -733,3 +733,21 @@ select:focus-visible,
     padding-top: 28px;
   }
 }
+
+@media (max-width: 680px) {
+  .pdf-toolbar {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+
+  .pdf-viewport,
+  .pdf-viewport-with-status {
+    padding: 16px 8px max(40px, env(safe-area-inset-bottom));
+  }
+
+  button,
+  input,
+  select {
+    height: 36px;
+  }
+}

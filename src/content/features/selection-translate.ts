@@ -288,6 +288,17 @@ export function init(
           cursor: pointer;
         }
         .actions button:hover { background: var(--sel-btn-hover); }
+        @media (pointer: coarse) {
+          .trigger {
+            width: 36px;
+            height: 36px;
+            font-size: 14px;
+          }
+          .actions button {
+            min-height: 34px;
+            padding: 6px 10px;
+          }
+        }
       </style>
       <button class="trigger" type="button" title="${t("selection.translate")}" aria-label="${t("selection.translate")}">${t("selection.triggerBadge")}</button>
       <section class="panel" aria-live="polite" hidden>
@@ -333,6 +344,18 @@ export function init(
       if (!panel.hidden && !forceRetry) return;
       trigger.hidden = true;
       panel.hidden = false;
+      // Keep the expanded panel inside narrow mobile/tablet viewports
+      const panelWidth = Math.min(320, Math.max(200, window.innerWidth - 24));
+      const clampedLeft = Math.max(
+        8,
+        Math.min(position.left, window.innerWidth - panelWidth - 12),
+      );
+      const clampedTop = Math.max(
+        8,
+        Math.min(position.top, window.innerHeight - 160),
+      );
+      selectionHost.style.left = `${clampedLeft}px`;
+      selectionHost.style.top = `${clampedTop}px`;
       if (isExtensionContextInvalidated()) {
         setErrorUi(t("selection.contextInvalidated"));
         return;
@@ -517,14 +540,63 @@ export function init(
     );
   };
 
+  let touchSelectionTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastTouchEndAt = 0;
+
+  const isCoarsePointer = (): boolean =>
+    Boolean(window.matchMedia?.("(pointer: coarse)")?.matches) ||
+    Date.now() - lastTouchEndAt < 1500;
+
+  const handleTouchSelection = (): void => {
+    if (!isCoarsePointer()) return;
+    if (touchSelectionTimer !== undefined) clearTimeout(touchSelectionTimer);
+    touchSelectionTimer = setTimeout(() => {
+      touchSelectionTimer = undefined;
+      const selection = window.getSelection();
+      const text = selection?.toString().trim() ?? "";
+      if (
+        !selection ||
+        selection.rangeCount === 0 ||
+        !text ||
+        isEditable(selection.anchorNode) ||
+        isEditable(selection.focusNode)
+      ) {
+        return;
+      }
+      const rect = selection.getRangeAt(0).getBoundingClientRect();
+      if (!rect.width && !rect.height) return;
+      // Place slightly below the selection handles on touch devices so OS toolbar doesn't collide
+      showIcon(text, {
+        left: Math.max(8, Math.min(window.innerWidth - 44, rect.right + 4)),
+        top: Math.max(8, Math.min(window.innerHeight - 48, rect.bottom + 12)),
+      });
+    }, 260);
+  };
+
+  const onTouchEnd = (event: TouchEvent): void => {
+    if (host && event.composedPath().includes(host)) return;
+    lastTouchEndAt = Date.now();
+    handleTouchSelection();
+  };
+
+  const onSelectionChange = (): void => {
+    if (!isCoarsePointer()) return;
+    handleTouchSelection();
+  };
+
   document.addEventListener("mouseup", onMouseUp);
+  document.addEventListener("touchend", onTouchEnd, { passive: true });
+  document.addEventListener("selectionchange", onSelectionChange);
   document.addEventListener("pointerdown", onPointerDown, true);
   document.addEventListener("keydown", onKeyDown, true);
   document.addEventListener("imt:translate-selection", onContextMenuSelection);
 
   return () => {
+    if (touchSelectionTimer !== undefined) clearTimeout(touchSelectionTimer);
     close();
     document.removeEventListener("mouseup", onMouseUp);
+    document.removeEventListener("touchend", onTouchEnd);
+    document.removeEventListener("selectionchange", onSelectionChange);
     document.removeEventListener("pointerdown", onPointerDown, true);
     document.removeEventListener("keydown", onKeyDown, true);
     document.removeEventListener(

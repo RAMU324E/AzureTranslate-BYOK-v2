@@ -94,7 +94,7 @@ function showDockToast(text: string): void {
     "left:50%",
     "transform:translateX(-50%)",
     "z-index:2147483647",
-    "max-width:420px",
+    "max-width:min(420px,calc(100vw - 24px))",
     "padding:9px 16px",
     "border-radius:10px",
     "font:500 13px/1.45 system-ui,'PingFang SC',sans-serif",
@@ -290,9 +290,30 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
       }
       .ball {
         cursor: grab;
+        touch-action: none;
       }
       .m-btn {
         cursor: pointer;
+        touch-action: manipulation;
+      }
+      @media (pointer: coarse) {
+        .dock {
+          width: 40px;
+          padding: 5px 4px;
+          opacity: 0.88;
+        }
+        .ball,
+        .m-btn {
+          width: 32px;
+          height: 32px;
+        }
+        .menu {
+          min-width: 176px;
+        }
+        .menu button {
+          min-height: 38px;
+          font-size: 13.5px;
+        }
       }
       .ball:hover,
       .ball:focus-visible,
@@ -693,14 +714,30 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     }, 320);
   };
 
+  let longPressTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastSavedPosition: FloatBallPosition | undefined;
+
+  const cancelLongPress = (): void => {
+    if (longPressTimer !== undefined) {
+      clearTimeout(longPressTimer);
+      longPressTimer = undefined;
+    }
+  };
+
   const setPosition = (position: FloatBallPosition): void => {
     const clamped = clampPosition(position);
+    lastSavedPosition = clamped;
     host.style.left = `${clamped.x}px`;
     host.style.top = `${clamped.y}px`;
     host.style.right = "auto";
     host.style.transform = "none";
     host.dataset.positioned = "true";
     host.dataset.side = clamped.x < window.innerWidth / 2 ? "left" : "right";
+  };
+
+  const onViewportResize = (): void => {
+    if (disposed || !lastSavedPosition) return;
+    setPosition(lastSavedPosition);
   };
 
   void browser.storage.local
@@ -726,6 +763,16 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
       moved: false,
     };
     button.setPointerCapture?.(event.pointerId);
+    cancelLongPress();
+    if (event.pointerType === "touch") {
+      longPressTimer = setTimeout(() => {
+        longPressTimer = undefined;
+        if (!disposed && drag && !drag.moved) {
+          suppressClick = true;
+          openMenu();
+        }
+      }, 420);
+    }
   };
 
   const onPointerMove = (event: PointerEvent): void => {
@@ -733,6 +780,7 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     const dx = event.clientX - drag.startX;
     const dy = event.clientY - drag.startY;
     if (dx * dx + dy * dy >= 64) {
+      cancelLongPress();
       drag.moved = true;
       closeMenu();
     }
@@ -741,6 +789,7 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
 
   const onPointerUp = (event: PointerEvent): void => {
     if (!drag || drag.pointerId !== event.pointerId) return;
+    cancelLongPress();
     const completedDrag = drag;
     drag = undefined;
     button.releasePointerCapture?.(event.pointerId);
@@ -933,6 +982,7 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
   };
 
   const onPointerCancel = (): void => {
+    cancelLongPress();
     drag = undefined;
   };
 
@@ -952,6 +1002,8 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", onPointerCancel);
+  window.addEventListener("resize", onViewportResize, { passive: true });
+  window.addEventListener("orientationchange", onViewportResize, { passive: true });
   window.addEventListener("imt:page-state-changed", onPageStateChanged);
   document.addEventListener("pointerdown", onDocumentPointerDown);
   document.addEventListener("keydown", onKeyDown);
@@ -959,6 +1011,7 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
   const dispose: FloatBallDisposer = () => {
     disposed = true;
     cancelCloseTimer();
+    cancelLongPress();
     if (busyTimer !== undefined) clearTimeout(busyTimer);
     unmountMangaSlot();
     if (dockWindow.__byokEdgeDock === dockBridge) {
@@ -976,6 +1029,8 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
     window.removeEventListener("pointercancel", onPointerCancel);
+    window.removeEventListener("resize", onViewportResize);
+    window.removeEventListener("orientationchange", onViewportResize);
     window.removeEventListener("imt:page-state-changed", onPageStateChanged);
     document.removeEventListener("pointerdown", onDocumentPointerDown);
     document.removeEventListener("keydown", onKeyDown);

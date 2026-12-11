@@ -145,9 +145,21 @@ async function configuredService(serviceId: string): Promise<{
 async function openConfiguredSidePanel(tabId: number): Promise<boolean> {
   const config = await loadConfig();
   if (config.sidePanel.enabled === false) return false;
+  const isMobileUa =
+    typeof navigator !== "undefined" &&
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "");
   const api = sidePanelApi();
-  if (!api) return false;
-  await api.open({ tabId });
+  if (!isMobileUa && api?.open) {
+    try {
+      await api.open({ tabId });
+      return true;
+    } catch {
+      // Fall back to opening the panel as a normal tab on browsers without SidePanel (e.g. Android).
+    }
+  }
+  await browser.tabs.create({
+    url: browser.runtime.getURL("src/ui/sidepanel/index.html"),
+  });
   return true;
 }
 

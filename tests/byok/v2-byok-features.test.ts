@@ -620,4 +620,68 @@ describe("v2 manga-vision cross-page prefix caching and Big-3 wire compatibility
       toDataUrlSpy.mockRestore();
     }
   });
+
+  it("caps runtime manga concurrency conservatively on mobile phones and tablets while preserving desktop values", async () => {
+    const { resolveRuntimeMangaConcurrency } = await import(
+      "../../src/content/features/manga/index"
+    );
+    const origUa = navigator.userAgent;
+    const origScreen = window.screen;
+    try {
+      Object.defineProperty(navigator, "userAgent", {
+        value: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/135.0.0.0",
+        configurable: true,
+      });
+      expect(resolveRuntimeMangaConcurrency(10)).toBe(10);
+
+      Object.defineProperty(navigator, "userAgent", {
+        value: "Mozilla/5.0 (Linux; Android 15; Mobile) Chrome/135.0.0.0",
+        configurable: true,
+      });
+      Object.defineProperty(window, "screen", {
+        value: { width: 390, height: 844 },
+        configurable: true,
+      });
+      expect(resolveRuntimeMangaConcurrency(10)).toBe(3);
+      expect(resolveRuntimeMangaConcurrency(2)).toBe(2);
+
+      Object.defineProperty(window, "screen", {
+        value: { width: 820, height: 1180 },
+        configurable: true,
+      });
+      expect(resolveRuntimeMangaConcurrency(10)).toBe(5);
+    } finally {
+      Object.defineProperty(navigator, "userAgent", {
+        value: origUa,
+        configurable: true,
+      });
+      Object.defineProperty(window, "screen", {
+        value: origScreen,
+        configurable: true,
+      });
+    }
+  });
+
+  it("packs valid CRX3 header with Cr24 v3 magic and stable 32-char extension ID", async () => {
+    const crypto = await import("node:crypto");
+    // @ts-expect-error ESM packaging script has no .d.ts declaration
+    const { createCrx3Buffer } = (await import("../../scripts/pack-crx.mjs")) as {
+      createCrx3Buffer: (
+        zipBuffer: Buffer,
+        privateKey: unknown,
+      ) => { crxBuffer: Buffer; extensionId: string };
+    };
+    const { privateKey } = crypto.generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+    });
+    const fakeZip = Buffer.from("PK\x03\x04test-zip-payload", "binary");
+    const { crxBuffer, extensionId } = createCrx3Buffer(fakeZip, privateKey);
+
+    expect(crxBuffer.subarray(0, 4).toString("ascii")).toBe("Cr24");
+    expect(crxBuffer.readUInt32LE(4)).toBe(3);
+    const headerLen = crxBuffer.readUInt32LE(8);
+    expect(headerLen).toBeGreaterThan(256);
+    expect(crxBuffer.subarray(12 + headerLen).equals(fakeZip)).toBe(true);
+    expect(extensionId).toMatch(/^[a-p]{32}$/);
+  });
 });

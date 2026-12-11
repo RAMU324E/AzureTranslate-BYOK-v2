@@ -220,3 +220,46 @@ body {
 .popup-more-menu button:hover {
   background: var(--ui-surface-hover);
 }
+
+@media (max-width: 480px), (pointer: coarse) {
+  html,
+  body {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .popup-shell {
+    max-width: 520px;
+    margin: 0 auto;
+    padding: 14px 16px max(14px, env(safe-area-inset-bottom));
+  }
+
+  .popup-icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .popup-toggle-button,
+  .popup-primary-actions > button:not(.popup-toggle-button) {
+    min-height: 42px;
+  }
+
+  .popup-row-field select {
+    flex: 1;
+    min-width: 0;
+    max-width: 240px;
+    min-height: 38px;
+  }
+
+  .popup-footer-actions > button,
+  .popup-more > button {
+    min-height: 34px;
+    padding: 6px 9px;
+  }
+
+  .popup-more-menu button {
+    min-height: 38px;
+    padding: 8px 10px;
+  }
+}
