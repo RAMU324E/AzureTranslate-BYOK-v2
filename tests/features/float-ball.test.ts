@@ -115,4 +115,37 @@ describe("float ball", () => {
     expect(ctx.toggleTranslate).toHaveBeenCalledTimes(1);
     dispose();
   });
+
+  it("keeps touch long-press menu open on Android contextmenu and resets suppressClick on pointercancel", () => {
+    vi.useFakeTimers();
+    try {
+      const ctx = context();
+      const dispose = init(ctx);
+      const host = document.querySelector<HTMLElement>(
+        '[data-imt="float-ball"]',
+      )!;
+      const button = host.shadowRoot!.querySelector<HTMLButtonElement>(".ball")!;
+      const menu = host.shadowRoot!.querySelector<HTMLElement>(".menu")!;
+
+      const touchDown = pointerEvent("pointerdown", 110, 210);
+      Object.defineProperty(touchDown, "pointerType", { value: "touch" });
+      button.dispatchEvent(touchDown);
+      vi.advanceTimersByTime(430);
+      expect(menu.hidden).toBe(false);
+
+      // Android OS fires contextmenu ~80ms after long-press -> must NOT close the menu
+      button.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, cancelable: true }),
+      );
+      expect(menu.hidden).toBe(false);
+
+      // OS pointercancel clears suppressClick so the next normal tap toggles translation
+      window.dispatchEvent(new Event("pointercancel"));
+      button.click();
+      expect(ctx.toggleTranslate).toHaveBeenCalledTimes(1);
+      dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

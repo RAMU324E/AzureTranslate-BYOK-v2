@@ -684,4 +684,172 @@ describe("v2 manga-vision cross-page prefix caching and Big-3 wire compatibility
     expect(crxBuffer.subarray(12 + headerLen).equals(fakeZip)).toBe(true);
     expect(extensionId).toMatch(/^[a-p]{32}$/);
   });
+
+  it("normalizes single-page reader URLs (E-Hentai, nhentai, query pages) into one chapter memory bucket", () => {
+    const vision = getVision() as ReturnType<typeof getVision> & {
+      normalizeChapterBucketKey?: (url: string) => string;
+      formatRecentMemoryHint?: (meta?: Record<string, unknown>) => string;
+    };
+    expect(vision.normalizeChapterBucketKey).toBeTypeOf("function");
+    const norm = vision.normalizeChapterBucketKey!;
+
+    // E-Hentai / ExHentai: different per-page hashes but same gallery ID share one bucket
+    expect(norm("https://e-hentai.org/s/abc12345/987654-1")).toBe(
+      norm("https://e-hentai.org/s/def67890/987654-2"),
+    );
+    expect(norm("https://e-hentai.org/s/abc12345/987654-1")).not.toBe(
+      norm("https://e-hentai.org/s/abc12345/111111-1"),
+    );
+
+    // nhentai trailing numeric page segments share one bucket
+    expect(norm("https://nhentai.net/g/543210/1/")).toBe(
+      norm("https://nhentai.net/g/543210/2/"),
+    );
+
+    // Query pagination (?page=1 vs ?page=2) shares one bucket
+    expect(norm("https://reader.example.com/manga/demo/ch1?page=1")).toBe(
+      norm("https://reader.example.com/manga/demo/ch1?page=2"),
+    );
+
+    // Cross-page memory pushed on E-Hentai page 1 is recalled on page 2
+    vision.pushPageMemory(
+      [{ text: "カグヤ", zh: "辉夜" }],
+      { pageUrl: "https://e-hentai.org/s/aaa111/777888-1", pageOrder: 0 },
+    );
+    const hint = vision.formatRecentMemoryHint!({
+      pageUrl: "https://e-hentai.org/s/bbb222/777888-2",
+      pageOrder: 1,
+    });
+    expect(hint).toContain("カグヤ => 辉夜");
+
+    // MangaDex UUID chapter pages share one bucket
+    expect(
+      norm("https://mangadex.org/chapter/12345678-1234-1234-1234-123456789abc/1"),
+    ).toBe(
+      norm("https://mangadex.org/chapter/12345678-1234-1234-1234-123456789abc/2"),
+    );
+
+    // Subpath /p/2 merges with /p/1, while root-level /p/<id> stays distinct
+    expect(norm("https://reader.example.com/manga/demo/p/1")).toBe(
+      norm("https://reader.example.com/manga/demo/p/2"),
+    );
+    expect(norm("https://reader.example.com/p/12345")).not.toBe(
+      norm("https://reader.example.com/p/67890"),
+    );
+
+    // Negative collision guards: distinct gallery/chapter IDs must NEVER merge
+    expect(norm("https://nhentai.net/g/1234/")).not.toBe(
+      norm("https://nhentai.net/g/5678/"),
+    );
+    expect(norm("https://site.test/chapter/1")).not.toBe(
+      norm("https://site.test/chapter/2"),
+    );
+    expect(norm("https://site.test/manga/naruto/1")).not.toBe(
+      norm("https://site.test/manga/naruto/2"),
+    );
+    expect(norm("https://site.test/games/12")).not.toBe(
+      norm("https://site.test/games/34"),
+    );
+  });
+
+  it("renders box-drawing/unicode dashes vertically with seamless joins and never splits —— or …… across columns", () => {
+    const renderer = (
+      globalThis as unknown as {
+        BYOKMangaRenderer: {
+          breakTextIntoVerticalColumns: (
+            text: string,
+            maxRows: number,
+            sz?: number,
+          ) => string[][];
+          renderVerticalText: (
+            ctx: unknown,
+            text: string,
+            box: { bounding: [number, number, number, number] },
+            colors: { primary: string; secondary: string },
+          ) => void;
+        };
+      }
+    ).BYOKMangaRenderer;
+
+    // Box-drawing ── (U+2500), heavy ━━ (U+2501), en-dash –– (U+2013), fullwidth －－ (U+FF0D), two-em ⸺
+    for (const sample of [
+      "──这是怎么回事？",
+      "━━这是怎么回事？",
+      "––这是怎么回事？",
+      "－－这是怎么回事？",
+      "⸺这是怎么回事？",
+    ]) {
+      const cols = renderer.breakTextIntoVerticalColumns(sample, 8, 18);
+      expect(cols[0]!.slice(0, 2)).toEqual(["—", "—"]);
+    }
+
+    // Inseparable pair protection (including maxRows === 1): —— and …… must stay together
+    for (const maxRows of [1, 4]) {
+      const splitDashCols = renderer.breakTextIntoVerticalColumns("你好呀——这是真的", maxRows, 18);
+      for (const col of splitDashCols) {
+        const dashCount = col.filter((ch) => ch === "—").length;
+        expect(dashCount === 0 || dashCount === 2).toBe(true);
+      }
+    }
+    const splitEllipsisCols = renderer.breakTextIntoVerticalColumns("真是的……怎么会", 4, 18);
+    for (const col of splitEllipsisCols) {
+      const ellipsisCount = col.filter((ch) => ch === "…").length;
+      expect(ellipsisCount === 0 || ellipsisCount === 2).toBe(true);
+    }
+
+    // renderVerticalText must stroke one uninterrupted vertical segment for U+2500 ── and never call fillText("─")
+    const filledTexts: string[] = [];
+    const verticalSegments: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+    let curX = 0;
+    let curY = 0;
+    const mockCtx = {
+      canvas: { width: 400, height: 400 },
+      save: vi.fn(),
+      restore: vi.fn(),
+      beginPath: vi.fn(),
+      closePath: vi.fn(),
+      moveTo: vi.fn((x: number, y: number) => {
+        curX = x;
+        curY = y;
+      }),
+      lineTo: vi.fn((x: number, y: number) => {
+        verticalSegments.push({ x1: curX, y1: curY, x2: x, y2: y });
+      }),
+      arcTo: vi.fn(),
+      arc: vi.fn(),
+      fill: vi.fn(),
+      stroke: vi.fn(),
+      translate: vi.fn(),
+      rotate: vi.fn(),
+      strokeText: vi.fn(),
+      fillText: vi.fn((t: string) => {
+        filledTexts.push(t);
+      }),
+      measureText: vi.fn(() => ({ width: 16 })),
+      font: "",
+      textAlign: "center",
+      textBaseline: "middle",
+      fillStyle: "#000",
+      strokeStyle: "#000",
+      lineWidth: 1,
+      lineCap: "butt",
+      lineJoin: "round",
+    };
+
+    renderer.renderVerticalText(
+      mockCtx,
+      "──这是怎么回事？",
+      { bounding: [20, 20, 120, 220] },
+      { primary: "#ffffff", secondary: "#000000" },
+    );
+
+    expect(filledTexts).not.toContain("─");
+    expect(filledTexts).not.toContain("—");
+    const vertDashSegs = verticalSegments.filter(
+      (s) => Math.abs(s.x1 - s.x2) < 0.01 && Math.abs(s.y2 - s.y1) > 5,
+    );
+    // Single uninterrupted vertical bar spanning both em-dash cells (prevents halo cut-through on complex backgrounds)
+    expect(vertDashSegs).toHaveLength(1);
+    expect(vertDashSegs[0]!.y2 - vertDashSegs[0]!.y1).toBeGreaterThan(24);
+  });
 });

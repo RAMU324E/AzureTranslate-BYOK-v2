@@ -425,4 +425,70 @@ describe("selection translation", () => {
 
     dispose();
   });
+
+  it("cancels pending touch selection timers on dismiss and does not resurrect closed popups on scroll touchend", () => {
+    vi.useFakeTimers();
+    try {
+      const origMatchMedia = window.matchMedia;
+      window.matchMedia = vi.fn().mockReturnValue({
+        matches: true,
+      }) as unknown as typeof window.matchMedia;
+
+      const paragraph = document.createElement("p");
+      paragraph.textContent = "hello mobile selection";
+      document.body.append(paragraph);
+      vi.spyOn(window, "getSelection").mockReturnValue({
+        anchorNode: paragraph.firstChild,
+        focusNode: paragraph.firstChild,
+        rangeCount: 1,
+        getRangeAt: () =>
+          ({
+            getBoundingClientRect: () => ({
+              right: 120,
+              bottom: 60,
+              width: 80,
+              height: 16,
+            }),
+          }) as unknown as Range,
+        toString: () => "hello mobile",
+      } as unknown as Selection);
+
+      const dispose = init({
+        config: {
+          sourceLanguage: "en",
+          targetLanguage: "zh-CN",
+          service: "google",
+          selection: { enabled: true, dictionary: false, triggerMode: "icon" },
+        } as unknown as FeatureContext["config"],
+        rule: { matches: ["<all_urls>"] },
+        translateText: vi.fn().mockResolvedValue("你好手机"),
+        translateParagraph: vi.fn(),
+        toggleTranslate: vi.fn(),
+        isTranslated: vi.fn(),
+      });
+
+      // Touch selection arms timer, then user taps Escape before 260ms -> must NOT open
+      document.dispatchEvent(new Event("selectionchange"));
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      vi.advanceTimersByTime(300);
+      expect(document.querySelector('[data-imt="selection"]')).toBeNull();
+
+      // Normal touch selection opens icon
+      document.dispatchEvent(new Event("selectionchange"));
+      vi.advanceTimersByTime(270);
+      expect(document.querySelector('[data-imt="selection"]')).not.toBeNull();
+
+      // Dismiss icon, then scroll triggers touchend without new selectionchange -> must stay closed
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      expect(document.querySelector('[data-imt="selection"]')).toBeNull();
+      document.dispatchEvent(new Event("touchend", { bubbles: true }));
+      vi.advanceTimersByTime(300);
+      expect(document.querySelector('[data-imt="selection"]')).toBeNull();
+
+      dispose();
+      window.matchMedia = origMatchMedia;
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

@@ -750,8 +750,11 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     })
     .catch(() => undefined);
 
+  let longPressOpenedAt = 0;
+
   const onPointerDown = (event: PointerEvent): void => {
     if (event.button !== 0) return;
+    suppressClick = false;
     positionTouched = true;
     const rect = button.getBoundingClientRect();
     drag = {
@@ -769,6 +772,7 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
         longPressTimer = undefined;
         if (!disposed && drag && !drag.moved) {
           suppressClick = true;
+          longPressOpenedAt = Date.now();
           openMenu();
         }
       }, 420);
@@ -844,6 +848,9 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
 
   const onContextMenu = (event: MouseEvent): void => {
     event.preventDefault();
+    if (Date.now() - longPressOpenedAt < 800) {
+      return;
+    }
     if (menu.hidden) openMenu();
     else closeMenu();
   };
@@ -983,6 +990,7 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
 
   const onPointerCancel = (): void => {
     cancelLongPress();
+    suppressClick = false;
     drag = undefined;
   };
 

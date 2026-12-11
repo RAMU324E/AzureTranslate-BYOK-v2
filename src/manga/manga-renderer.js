@@ -64,13 +64,23 @@
     "】": "︼",
     "《": "︽",
     "》": "︾",
+    "〈": "︿",
+    "〉": "﹀",
+    "〔": "︹",
+    "〕": "︺",
+    "〖": "︗",
+    "〗": "︘",
+    "[": "﹇",
+    "]": "﹈",
+    "｛": "︷",
+    "｝": "︸",
   };
 
-  const KINSOKU_START_RE = /^[，。！？、：；'"”’）》」』】︶﹂﹄︼︾,.!?:;"')}\]>—…～~〜〰]/;
+  const KINSOKU_START_RE = /^[，。！？、：；'"”’）》」』】〉〕〗｝︶﹂﹄︼︾﹀︺︘﹈︸,.!?:;"')}\]>—―─━–‒−－ーｰ︱︲…⋯︙⋮～~〜〰]/;
   const HANGING_PUNCT_RE = /^[，。、,.]$/;
   const SENTENCE_END_RE = /^[。！？!?]/;
-  const DASH_RE = /^[—―︱\-]$/;
-  const ELLIPSIS_RE = /^[…⋯]$/;
+  const DASH_RE = /^[—―─━–‒−－ーｰ︱︲\-]$/;
+  const ELLIPSIS_RE = /^[…⋯︙⋮]$/;
   const ROTATE_90_RE = /^[～~〜〰:;]$/;
 
   function resolveFontFamily(fontPref, customFont) {
@@ -1239,7 +1249,10 @@
   function breakTextIntoVerticalColumns(text, maxRows, sz = 16, ctx = null, fontFamily = FONT_PRESETS.default) {
     const norm = (text || "")
       .replace(/\.{3,}/g, "…")
-      .replace(/—+|―+|--+/g, "——")
+      .replace(/[⸺⸻]/g, "——")
+      .replace(/[—―─━–‒−－]{2,}/g, "——")
+      .replace(/--+(?![A-Za-z0-9])/g, "——")
+      .replace(/[—―─━]/g, "—")
       .replace(/([，。！？；：])\1+/g, "$1")
       .trim();
 
@@ -1286,6 +1299,11 @@
       tokens.push(c1);
     }
 
+    // 分离禁止：连用破折号「——」与连用省略号「……」不可被拆分到两列首尾
+    const isPairedPunct = (a, b) =>
+      Boolean(a && b) &&
+      ((DASH_RE.test(a) && DASH_RE.test(b)) || (ELLIPSIS_RE.test(a) && ELLIPSIS_RE.test(b)));
+
     const cols = [];
     let cur = [];
     let curUnits = 0;
@@ -1301,12 +1319,18 @@
           prev.push(tk);
           continue;
         }
-        if (prev.length >= 2 && !KINSOKU_START_RE.test(prev[prev.length - 1])) {
+        const nextTk = tokens[i + 1] || "";
+        const isPairStart = isPairedPunct(tk, nextTk);
+        if (
+          prev.length >= 2 &&
+          !KINSOKU_START_RE.test(prev[prev.length - 1]) &&
+          !(isPairStart && maxRows <= 2)
+        ) {
           const moved = prev.pop();
           const movedUnits = getVerticalTokenUnits(moved, sz, ctx, fontFamily);
           cur.push(moved, tk);
           curUnits = movedUnits + units;
-          if (curUnits >= maxRows) {
+          if (curUnits >= maxRows && !isPairStart) {
             cols.push(cur);
             cur = [];
             curUnits = 0;
@@ -1316,6 +1340,27 @@
       }
 
       if (cur.length > 0 && curUnits + units > maxRows) {
+        // 避免把「——」或「……」拆在上一列末尾与下一列开头
+        if (isPairedPunct(cur[cur.length - 1], tk)) {
+          if (cur.length >= 2) {
+            const firstHalf = cur.pop();
+            const firstUnits = getVerticalTokenUnits(firstHalf, sz, ctx, fontFamily);
+            cols.push(cur);
+            cur = [firstHalf, tk];
+            curUnits = firstUnits + units;
+            if (curUnits >= maxRows) {
+              cols.push(cur);
+              cur = [];
+              curUnits = 0;
+            }
+            continue;
+          }
+          cur.push(tk);
+          cols.push(cur);
+          cur = [];
+          curUnits = 0;
+          continue;
+        }
         if (KINSOKU_START_RE.test(tk)) {
           if (HANGING_PUNCT_RE.test(tk)) {
             cur.push(tk);
@@ -1330,7 +1375,7 @@
             cols.push(cur);
             cur = [moved, tk];
             curUnits = movedUnits + units;
-            if (curUnits >= maxRows) {
+            if (curUnits >= maxRows && !isPairedPunct(tk, tokens[i + 1] || "")) {
               cols.push(cur);
               cur = [];
               curUnits = 0;
@@ -1341,7 +1386,7 @@
         cols.push(cur);
         cur = [tk];
         curUnits = units;
-        if (curUnits >= maxRows) {
+        if (curUnits >= maxRows && !isPairedPunct(tk, tokens[i + 1] || "")) {
           cols.push(cur);
           cur = [];
           curUnits = 0;
@@ -1357,6 +1402,15 @@
         cur = [];
         curUnits = 0;
       } else if (curUnits >= maxRows) {
+        if (i + 1 < tokens.length && isPairedPunct(tk, tokens[i + 1])) {
+          if (cur.length >= 2) {
+            cur.pop();
+            cols.push(cur);
+            cur = [tk];
+            curUnits = units;
+          }
+          continue;
+        }
         if (i + 1 < tokens.length && HANGING_PUNCT_RE.test(tokens[i + 1])) {
           cur.push(tokens[++i]);
         }
@@ -1463,16 +1517,21 @@
       }
     }
 
-    // 窄高框内的短句（如「嘛……」「师徒啊……」）：若单列字号足够清晰（>= 多列字号的 76%），优先单列居中避免生硬拆成 2 短列
-    if (
-      singleColBestCols &&
-      bestCols.length === 2 &&
-      bh >= bw * 1.1 &&
-      singleColBestCols[0].length <= 6 &&
-      singleColBestSz >= Math.max(MIN_FONT_SIZE, Math.round(bestSz * 0.76))
-    ) {
-      bestSz = singleColBestSz;
-      bestCols = singleColBestCols;
+    // 窄高框或圆框内的短句/叹词（如「嘛……」「……！？」「师徒啊……」）：若单列字号足够清晰，优先单列居中避免生硬拆成 2 短列
+    if (singleColBestCols && bestCols.length === 2) {
+      const singleLen = singleColBestCols[0].length;
+      const preferTallShort =
+        bh >= bw * 1.1 &&
+        singleLen <= 6 &&
+        singleColBestSz >= Math.max(MIN_FONT_SIZE, Math.round(bestSz * 0.76));
+      const preferUltraShort =
+        bh >= bw * 0.85 &&
+        singleLen <= 4 &&
+        singleColBestSz >= Math.max(MIN_FONT_SIZE, Math.round(bestSz * 0.65));
+      if (preferTallShort || preferUltraShort) {
+        bestSz = singleColBestSz;
+        bestCols = singleColBestCols;
+      }
     }
 
     return { bestSz, bestCols, colFactor };
@@ -1527,25 +1586,34 @@
       const cx = startRightX - colIdx * colStep;
       let rowCursor = 0;
 
-      col.forEach((ch) => {
+      col.forEach((ch, rowIdx) => {
         const span = getVerticalTokenUnits(ch, bestSz, ctx, fontFamily);
         const cy = topY + rowCursor * charStep;
         ctx.save();
 
         if (DASH_RE.test(ch)) {
-          ctx.beginPath();
-          ctx.moveTo(cx, cy - charStep * 0.48);
-          ctx.lineTo(cx, cy + charStep * 0.48);
-          if (isComplex) {
-            ctx.lineCap = "round";
-            ctx.lineWidth = Math.max(3.5, bestSz * (isHalo ? 0.28 : 0.2));
-            ctx.strokeStyle = bgStroke;
+          const prevDash = rowIdx > 0 && DASH_RE.test(col[rowIdx - 1]);
+          if (!prevDash) {
+            let runLen = 1;
+            while (rowIdx + runLen < col.length && DASH_RE.test(col[rowIdx + runLen])) {
+              runLen++;
+            }
+            const yTop = cy - charStep * 0.44;
+            const yBot = cy + (runLen - 1) * charStep + charStep * 0.44;
+            ctx.beginPath();
+            ctx.moveTo(cx, yTop);
+            ctx.lineTo(cx, yBot);
+            if (isComplex) {
+              ctx.lineCap = "round";
+              ctx.lineWidth = Math.max(3.5, bestSz * (isHalo ? 0.28 : 0.2));
+              ctx.strokeStyle = bgStroke;
+              ctx.stroke();
+            }
+            ctx.lineCap = "butt";
+            ctx.lineWidth = Math.max(1.6, bestSz * 0.09);
+            ctx.strokeStyle = fgCol;
             ctx.stroke();
           }
-          ctx.lineCap = "butt";
-          ctx.lineWidth = Math.max(1.6, bestSz * 0.09);
-          ctx.strokeStyle = fgCol;
-          ctx.stroke();
         } else if (ELLIPSIS_RE.test(ch)) {
           const rDot = Math.max(1.3, bestSz * 0.065);
           for (const dOff of [-charStep * 0.28, 0, charStep * 0.28]) {

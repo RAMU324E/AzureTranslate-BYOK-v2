@@ -166,9 +166,21 @@ export function init(
   let host: HTMLDivElement | null = null;
   let requestNumber = 0;
   let copyResetTimer: ReturnType<typeof setTimeout> | undefined;
+  let touchSelectionTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastTouchEndAt = 0;
+  let selectionDirty = false;
+
+  const clearTouchSelectionTimer = (): void => {
+    if (touchSelectionTimer !== undefined) {
+      clearTimeout(touchSelectionTimer);
+      touchSelectionTimer = undefined;
+    }
+  };
 
   const close = (): void => {
     requestNumber += 1;
+    clearTouchSelectionTimer();
+    selectionDirty = false;
     if (copyResetTimer !== undefined) {
       clearTimeout(copyResetTimer);
       copyResetTimer = undefined;
@@ -540,18 +552,16 @@ export function init(
     );
   };
 
-  let touchSelectionTimer: ReturnType<typeof setTimeout> | undefined;
-  let lastTouchEndAt = 0;
-
   const isCoarsePointer = (): boolean =>
     Boolean(window.matchMedia?.("(pointer: coarse)")?.matches) ||
     Date.now() - lastTouchEndAt < 1500;
 
   const handleTouchSelection = (): void => {
-    if (!isCoarsePointer()) return;
-    if (touchSelectionTimer !== undefined) clearTimeout(touchSelectionTimer);
+    if (!isCoarsePointer() || !selectionDirty) return;
+    clearTouchSelectionTimer();
     touchSelectionTimer = setTimeout(() => {
       touchSelectionTimer = undefined;
+      if (!selectionDirty) return;
       const selection = window.getSelection();
       const text = selection?.toString().trim() ?? "";
       if (
@@ -561,9 +571,11 @@ export function init(
         isEditable(selection.anchorNode) ||
         isEditable(selection.focusNode)
       ) {
+        selectionDirty = false;
         return;
       }
       const rect = selection.getRangeAt(0).getBoundingClientRect();
+      selectionDirty = false;
       if (!rect.width && !rect.height) return;
       // Place slightly below the selection handles on touch devices so OS toolbar doesn't collide
       showIcon(text, {
@@ -574,12 +586,23 @@ export function init(
   };
 
   const onTouchEnd = (event: TouchEvent): void => {
+    const eventTarget = event.target;
     if (host && event.composedPath().includes(host)) return;
+    if (
+      eventTarget instanceof Node &&
+      (isEditable(eventTarget) ||
+        (eventTarget instanceof Element && eventTarget.closest("[data-imt]")))
+    ) {
+      return;
+    }
     lastTouchEndAt = Date.now();
-    handleTouchSelection();
+    if (selectionDirty) {
+      handleTouchSelection();
+    }
   };
 
   const onSelectionChange = (): void => {
+    selectionDirty = true;
     if (!isCoarsePointer()) return;
     handleTouchSelection();
   };
@@ -592,7 +615,6 @@ export function init(
   document.addEventListener("imt:translate-selection", onContextMenuSelection);
 
   return () => {
-    if (touchSelectionTimer !== undefined) clearTimeout(touchSelectionTimer);
     close();
     document.removeEventListener("mouseup", onMouseUp);
     document.removeEventListener("touchend", onTouchEnd);

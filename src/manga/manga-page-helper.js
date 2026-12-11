@@ -115,11 +115,16 @@
     return false;
   }
 
-  // 拦截书架/图库多列封面网格：同一水平行（top 差 <= 60px）并排 >= 3 张图时必为封面列表而非漫画正文页
+  // 拦截书架/图库多列封面网格：同一水平行（top 差 <= 60px）在单屏宽度内并排 >= 3 张封面尺寸缩略图时为封面墙；
+  // 排除横向滑页/轮播漫画阅读器（每页宽度接近半屏/全屏且相邻页跨出视口，如 Guya/Cubari、Swiper 横向翻页）
   function _hasThreeColRow(points) {
     if (!points || points.length < 3) return false;
+    const vw = (typeof global.innerWidth === "number" && global.innerWidth > 0) ? global.innerWidth : 1280;
+    const maxCoverColWidth = Math.min(520, Math.max(150, vw * 0.45));
+    const maxThreeColSpan = vw * 1.05;
     const rows = [];
     for (const item of points) {
+      if (typeof item.width === "number" && item.width > maxCoverColWidth) continue;
       let placed = false;
       for (const row of rows) {
         if (Math.abs(item.top - row.refTop) <= 60) {
@@ -138,7 +143,14 @@
           distinctCols.push(it.left);
         }
       }
-      return distinctCols.length >= 3;
+      if (distinctCols.length < 3) return false;
+      distinctCols.sort((a, b) => a - b);
+      for (let i = 0; i + 2 < distinctCols.length; i++) {
+        if (distinctCols[i + 2] - distinctCols[i] <= maxThreeColSpan) {
+          return true;
+        }
+      }
+      return false;
     });
   }
 
@@ -152,9 +164,19 @@
           if (typeof item.getBoundingClientRect === "function") {
             const r = item.getBoundingClientRect();
             if (r.width < 20 || r.height < 20) continue;
-            points.push({ top: r.top, left: r.left });
+            points.push({ top: r.top, left: r.left, width: r.width });
           } else if (typeof item.top === "number" && typeof item.left === "number") {
-            points.push({ top: item.top, left: item.left });
+            const itemW =
+              typeof item.width === "number"
+                ? item.width
+                : typeof item.w === "number"
+                  ? item.w
+                  : undefined;
+            points.push({
+              top: item.top,
+              left: item.left,
+              width: itemW,
+            });
           }
         }
         return _hasThreeColRow(points);
@@ -163,19 +185,20 @@
       if (typeof input.getBoundingClientRect === "function") {
         const r = input.getBoundingClientRect();
         if (r.width < 20 || r.height < 20) return false;
+        const vw = (typeof global.innerWidth === "number" && global.innerWidth > 0) ? global.innerWidth : 1280;
+        const maxCoverColWidth = Math.min(520, Math.max(150, vw * 0.45));
+        if (r.width > maxCoverColWidth) return false;
         const allImgs = Array.from(document.querySelectorAll("img:not(.imt-img)"));
-        const sameRowCols = [r.left];
+        const sameRowPts = [{ top: r.top, left: r.left, width: r.width }];
         for (const other of allImgs) {
           if (other === input) continue;
           const or = other.getBoundingClientRect();
-          if (or.width < 60 || or.height < 60) continue;
+          if (or.width < 60 || or.height < 60 || or.width > maxCoverColWidth) continue;
           if (Math.abs(or.top - r.top) <= 60) {
-            if (!sameRowCols.some((x) => Math.abs(x - or.left) <= 40)) {
-              sameRowCols.push(or.left);
-              if (sameRowCols.length >= 3) return true;
-            }
+            sameRowPts.push({ top: or.top, left: or.left, width: or.width });
           }
         }
+        if (_hasThreeColRow(sameRowPts)) return true;
         // Check incomplete trailing row inside a multi-col cover grid container
         let container = input.parentElement;
         if (container && container.tagName === "A") container = container.parentElement;
@@ -192,7 +215,7 @@
             for (const im of siblingImgs) {
               const ir = im.getBoundingClientRect();
               if (ir.width < 60 || ir.height < 60) continue;
-              pts.push({ top: ir.top, left: ir.left });
+              pts.push({ top: ir.top, left: ir.left, width: ir.width });
             }
             if (_hasThreeColRow(pts)) return true;
           }
@@ -234,7 +257,7 @@
           if (
             !(nw >= 420 && nh >= 320) &&
             !(lazySrc && r.width >= 300) &&
-            !(!img.complete && /^https?:\/\//i.test(src) && r.width >= 300)
+            !(!img.complete && /^(?:https?|blob):/i.test(src) && r.width >= 300)
           ) {
             continue;
           }
@@ -254,7 +277,7 @@
           if (!isSingleWrapper) break;
           container = container.parentElement;
         }
-        cands.push({ img, w, h, top: r.top, left: r.left, container: container || document.body });
+        cands.push({ img, w, h, width: r.width || w, top: r.top, left: r.left, container: container || document.body });
       }
       if (!cands.length) return [];
 

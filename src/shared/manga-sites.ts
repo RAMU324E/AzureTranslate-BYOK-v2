@@ -2156,6 +2156,7 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
       "klmanga.*",
       "readallcomics.com",
       "e-hentai.org",
+      "exhentai.org",
       "nhentai.xxx",
       "globalcomix.com",
       "mangatoto.com",

@@ -55,6 +55,7 @@ afterEach(() => {
   document.documentElement
     .querySelectorAll("[data-byok]")
     .forEach((el) => el.remove());
+  window.sessionStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -307,5 +308,460 @@ describe("manga pipeline P0/P1 fixes", () => {
     );
 
     dispose();
+  });
+
+  it("auto-translates when a single-page SPA reader swaps img.src in place without interfering with original peek", async () => {
+    const calls: Array<{ url: string; order: number }> = [];
+    const sendMessage = vi.fn(
+      async (msg: { imageUrl?: string; pageOrder?: number }) => {
+        calls.push({ url: msg.imageUrl ?? "", order: msg.pageOrder ?? -1 });
+        return {
+          ok: true,
+          dataUrl: `data:image/webp;base64,SPA_PAGE_${calls.length}`,
+          translatedCount: 3,
+        };
+      },
+    );
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    };
+
+    const img = document.createElement("img");
+    img.id = "img";
+    img.src = "https://eh-example.test/pages/page-1.jpg";
+    Object.defineProperty(img, "complete", { value: true });
+    Object.defineProperty(img, "naturalWidth", { value: 900 });
+    Object.defineProperty(img, "naturalHeight", { value: 1300 });
+    mockRect(img, { left: 100, top: 20, width: 900, height: 1300 });
+    document.body.append(img);
+
+    const dispose = initManga(createMangaContext());
+    window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(1);
+      expect(img.dataset.byokTranslated).toBe("1");
+    });
+    expect(calls[0]).toEqual({
+      url: "https://eh-example.test/pages/page-1.jpg",
+      order: 0,
+    });
+
+    // Reverting to origSrc (as in Alt-peek or restore) must NOT trigger spurious re-translation
+    img.src = "https://eh-example.test/pages/page-1.jpg";
+    await new Promise((r) => setTimeout(r, 450));
+    expect(calls).toHaveLength(1);
+
+    // Site swaps the SAME <img> element to page 2 -> must auto-translate with incremented pageOrder
+    img.src = "https://eh-example.test/pages/page-2.jpg";
+    await vi.waitFor(
+      () => {
+        expect(calls).toHaveLength(2);
+        expect(img.src).toContain("SPA_PAGE_2");
+      },
+      { timeout: 2000 },
+    );
+    expect(calls[1]).toEqual({
+      url: "https://eh-example.test/pages/page-2.jpg",
+      order: 1,
+    });
+
+    dispose();
+  });
+
+  it("auto-follows across full-page reloads via per-tab sessionStorage until user turns M off", async () => {
+    const calls: Array<{ url: string; order: number }> = [];
+    const sendMessage = vi.fn(
+      async (msg: { imageUrl?: string; pageOrder?: number }) => {
+        calls.push({ url: msg.imageUrl ?? "", order: msg.pageOrder ?? -1 });
+        return {
+          ok: true,
+          dataUrl: `data:image/webp;base64,RELOAD_PAGE_${calls.length}`,
+          translatedCount: 2,
+        };
+      },
+    );
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    };
+
+    const mountSinglePageImg = (url: string) => {
+      document.body.replaceChildren();
+      const img = document.createElement("img");
+      img.id = "img";
+      img.src = url;
+      Object.defineProperty(img, "complete", { value: true });
+      Object.defineProperty(img, "naturalWidth", { value: 900 });
+      Object.defineProperty(img, "naturalHeight", { value: 1300 });
+      mockRect(img, { left: 100, top: 20, width: 900, height: 1300 });
+      document.body.append(img);
+      return img;
+    };
+
+    // Page 1: user manually clicks M
+    mountSinglePageImg("https://eh-example.test/g/100/page-1.jpg");
+    const dispose1 = initManga(createMangaContext());
+    window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]!.order).toBe(0);
+    // Simulate navigation teardown (disposes without clearing sessionStorage)
+    dispose1();
+
+    // Page 2: fresh initManga after full-page reload -> must auto-translate without clicking M
+    const img2 = mountSinglePageImg("https://eh-example.test/g/100/page-2.jpg");
+    const dispose2 = initManga(createMangaContext());
+    await vi.waitFor(() => {
+      expect(calls).toHaveLength(2);
+      expect(img2.dataset.byokTranslated).toBe("1");
+    });
+    expect(calls[1]).toEqual({
+      url: "https://eh-example.test/g/100/page-2.jpg",
+      order: 1,
+    });
+
+    // User clicks M off on page 2 -> restores image & clears auto-follow session
+    window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+    expect(img2.dataset.byokTranslated).toBeUndefined();
+    dispose2();
+
+    // Page 3: fresh initManga must NOT auto-translate now that user turned M off
+    mountSinglePageImg("https://eh-example.test/g/100/page-3.jpg");
+    const dispose3 = initManga(createMangaContext());
+    await new Promise((r) => setTimeout(r, 450));
+    expect(calls).toHaveLength(2);
+    dispose3();
+  });
+
+  it("never overwrites a newly swapped page with a stale in-flight translation and automatically translates the new page", async () => {
+    const resolvers: Array<() => void> = [];
+    const calls: string[] = [];
+    const sendMessage = vi.fn(
+      (msg: { imageUrl?: string }) =>
+        new Promise<{ ok: boolean; dataUrl: string; translatedCount: number }>(
+          (resolve) => {
+            const url = msg.imageUrl ?? "";
+            calls.push(url);
+            const idx = calls.length;
+            resolvers.push(() =>
+              resolve({
+                ok: true,
+                dataUrl: `data:image/webp;base64,TRANSLATED_${idx}`,
+                translatedCount: 2,
+              }),
+            );
+          },
+        ),
+    );
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    };
+
+    const img = document.createElement("img");
+    img.id = "img";
+    img.src = "https://eh-example.test/g/200/page-1.jpg";
+    Object.defineProperty(img, "complete", { value: true });
+    Object.defineProperty(img, "naturalWidth", { value: 900 });
+    Object.defineProperty(img, "naturalHeight", { value: 1300 });
+    mockRect(img, { left: 100, top: 20, width: 900, height: 1300 });
+    document.body.append(img);
+
+    const dispose = initManga(createMangaContext());
+    window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+    await vi.waitFor(() => expect(calls).toEqual(["https://eh-example.test/g/200/page-1.jpg"]));
+
+    // User flips to Page 2 while Page 1 is still in-flight
+    img.src = "https://eh-example.test/g/200/page-2.jpg";
+
+    // Page 1 response finally arrives -> must NOT overwrite Page 2, and must immediately queue Page 2
+    resolvers[0]!();
+    await vi.waitFor(() =>
+      expect(calls).toEqual([
+        "https://eh-example.test/g/200/page-1.jpg",
+        "https://eh-example.test/g/200/page-2.jpg",
+      ]),
+    );
+    expect(img.src).toBe("https://eh-example.test/g/200/page-2.jpg");
+
+    // Page 2 finishes -> applied cleanly
+    resolvers[1]!();
+    await vi.waitFor(() => {
+      expect(img.src).toBe("data:image/webp;base64,TRANSLATED_2");
+      expect(img.dataset.byokTranslated).toBe("1");
+    });
+
+    dispose();
+  });
+
+  it("does not deadlock a replacement initManga instance on SPA pushState while prior request is in-flight", async () => {
+    const resolvers: Array<() => void> = [];
+    const calls: string[] = [];
+    const sendMessage = vi.fn(
+      (msg: { imageUrl?: string }) =>
+        new Promise<{ ok: boolean; dataUrl: string; translatedCount: number }>(
+          (resolve) => {
+            calls.push(msg.imageUrl ?? "");
+            const idx = calls.length;
+            resolvers.push(() =>
+              resolve({
+                ok: true,
+                dataUrl: `data:image/webp;base64,SPA_REMOUNT_${idx}`,
+                translatedCount: 1,
+              }),
+            );
+          },
+        ),
+    );
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    };
+
+    const img = document.createElement("img");
+    img.id = "img";
+    img.src = "https://spa-reader.test/ch/1/p1.jpg";
+    Object.defineProperty(img, "complete", { value: true });
+    Object.defineProperty(img, "naturalWidth", { value: 900 });
+    Object.defineProperty(img, "naturalHeight", { value: 1300 });
+    mockRect(img, { left: 100, top: 20, width: 900, height: 1300 });
+    document.body.append(img);
+
+    const dispose1 = initManga(createMangaContext());
+    window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+
+    // SPA pushState disposes old instance while Page 1 request is still pending and swaps src
+    dispose1();
+    img.src = "https://spa-reader.test/ch/1/p2.jpg";
+
+    const dispose2 = initManga(createMangaContext());
+    await vi.waitFor(() =>
+      expect(calls).toEqual([
+        "https://spa-reader.test/ch/1/p1.jpg",
+        "https://spa-reader.test/ch/1/p2.jpg",
+      ]),
+    );
+
+    resolvers[0]!();
+    resolvers[1]!();
+    await vi.waitFor(() =>
+      expect(img.src).toBe("data:image/webp;base64,SPA_REMOUNT_2"),
+    );
+
+    dispose2();
+  });
+
+  it("clears and restores sibling <picture><source srcset> around translated images and reads blob: URLs locally", async () => {
+    const received: Array<{ imageUrl?: string; imageDataUrl?: string }> = [];
+    const sendMessage = vi.fn(
+      async (msg: { imageUrl?: string; imageDataUrl?: string }) => {
+        received.push({
+          imageUrl: msg.imageUrl,
+          imageDataUrl: msg.imageDataUrl,
+        });
+        return {
+          ok: true,
+          dataUrl: "data:image/webp;base64,PIC_TRANSLATED",
+          translatedCount: 1,
+        };
+      },
+    );
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob([new Uint8Array([1, 2, 3, 4])], { type: "image/png" }),
+    } as unknown as Response);
+
+    const picture = document.createElement("picture");
+    const source = document.createElement("source");
+    source.setAttribute("srcset", "https://cdn.test/p1.avif");
+    const img = document.createElement("img");
+    img.src = "blob:https://localhost/page-1-uuid";
+    Object.defineProperty(img, "complete", { value: false, configurable: true });
+    Object.defineProperty(img, "naturalWidth", { value: 900 });
+    Object.defineProperty(img, "naturalHeight", { value: 1300 });
+    mockRect(img, { left: 100, top: 20, width: 900, height: 1300 });
+    picture.append(source, img);
+    document.body.append(picture);
+
+    const dispose = initManga(createMangaContext());
+    window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+
+    await vi.waitFor(() => {
+      expect(received).toHaveLength(1);
+      expect(img.dataset.byokTranslated).toBe("1");
+    });
+    expect(received[0]!.imageDataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(source.getAttribute("srcset")).toBeNull();
+
+    // Stop restores <source srcset> cleanly
+    window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+    expect(source.getAttribute("srcset")).toBe("https://cdn.test/p1.avif");
+
+    fetchSpy.mockRestore();
+    dispose();
+  });
+
+  it("distinguishes horizontal swipe manga carousels from multi-column cover grids and preserves 1x1 lazy data-url slices", async () => {
+    const helper = (
+      globalThis as unknown as {
+        BYOKMangaPageHelper: {
+          isMultiColCoverGrid: (
+            input: Array<{ top: number; left: number; width?: number }>,
+          ) => boolean;
+        };
+      }
+    ).BYOKMangaPageHelper;
+
+    // Horizontal swipe reader (e.g. Cubari/Guya): full-page slides spaced across viewports
+    expect(
+      helper.isMultiColCoverGrid([
+        { top: 0, left: 307, width: 915 },
+        { top: 0, left: 1257, width: 844 },
+        { top: 0, left: 2155, width: 879 },
+        { top: 0, left: 3437, width: 144 },
+        { top: 0, left: 4352, width: 144 },
+        { top: 0, left: 5267, width: 144 },
+      ]),
+    ).toBe(false);
+
+    // Real cover thumbnail grid (e.g. 3 covers side-by-side inside one viewport)
+    expect(
+      helper.isMultiColCoverGrid([
+        { top: 20, left: 40, width: 240 },
+        { top: 20, left: 310, width: 240 },
+        { top: 20, left: 580, width: 240 },
+      ]),
+    ).toBe(true);
+
+    // Mobile 390px viewport: allows full-width horizontal swipe slides while still blocking 3-col mobile cover grids
+    const origInnerWidth = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { value: 390, configurable: true });
+    try {
+      expect(
+        helper.isMultiColCoverGrid([
+          { top: 0, left: 0, width: 390 },
+          { top: 0, left: 390, width: 390 },
+          { top: 0, left: 780, width: 390 },
+        ]),
+      ).toBe(false);
+      expect(
+        helper.isMultiColCoverGrid([
+          { top: 20, left: 10, width: 115 },
+          { top: 20, left: 135, width: 115 },
+          { top: 20, left: 260, width: 115 },
+        ]),
+      ).toBe(true);
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        value: origInnerWidth,
+        configurable: true,
+      });
+    }
+
+    // 1x1 loaded placeholder with data-url (e.g. Webtoons) must be discovered via site rule
+    const calls: string[] = [];
+    const sendMessage = vi.fn(async (msg: { imageUrl?: string }) => {
+      calls.push(msg.imageUrl ?? "");
+      return {
+        ok: true,
+        dataUrl: "data:image/webp;base64,WEBTOON_OK",
+        translatedCount: 1,
+      };
+    });
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    };
+
+    const origHref = window.location.href;
+    window.history.replaceState({}, "", "/en/fantasy/demo/viewer");
+    const list = document.createElement("div");
+    list.id = "_imageList";
+    const img = document.createElement("img");
+    img.src = "https://webtoons-static.pstatic.net/image/bg_transparency.png";
+    img.setAttribute("data-url", "https://webtoon-phinf.pstatic.net/slice-3.jpg");
+    Object.defineProperty(img, "complete", { value: true });
+    Object.defineProperty(img, "naturalWidth", { value: 1 });
+    Object.defineProperty(img, "naturalHeight", { value: 1 });
+    mockRect(img, { left: 100, top: 2400, width: 700, height: 1140 });
+    list.append(img);
+    document.body.append(list);
+
+    const dispose = initManga(createMangaContext());
+    window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+    await vi.waitFor(() =>
+      expect(calls).toContain("https://webtoon-phinf.pstatic.net/slice-3.jpg"),
+    );
+
+    dispose();
+    window.history.replaceState({}, "", origHref);
+  });
+
+  it("clears stale imageRecords when SPA pushState remounts initManga after Page 1 already finished translating", async () => {
+    const calls: string[] = [];
+    const sendMessage = vi.fn(async (msg: { imageUrl?: string }) => {
+      calls.push(msg.imageUrl ?? "");
+      return {
+        ok: true,
+        dataUrl: `data:image/webp;base64,DONE_PAGE_${calls.length}`,
+        translatedCount: 2,
+      };
+    });
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    };
+
+    const img = document.createElement("img");
+    img.id = "img";
+    img.src = "https://spa-completed.test/ch/1/p1.jpg";
+    Object.defineProperty(img, "complete", { value: true });
+    Object.defineProperty(img, "naturalWidth", { value: 900 });
+    Object.defineProperty(img, "naturalHeight", { value: 1300 });
+    mockRect(img, { left: 100, top: 20, width: 900, height: 1300 });
+    document.body.append(img);
+
+    const dispose1 = initManga(createMangaContext());
+    window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+    await vi.waitFor(() => {
+      expect(calls).toEqual(["https://spa-completed.test/ch/1/p1.jpg"]);
+      expect(img.src).toBe("data:image/webp;base64,DONE_PAGE_1");
+    });
+
+    // SPA pushState disposes old initManga and reuses the same <img> for Page 2
+    dispose1();
+    img.src = "https://spa-completed.test/ch/1/p2.jpg";
+
+    const dispose2 = initManga(createMangaContext());
+    await vi.waitFor(() => {
+      expect(calls).toEqual([
+        "https://spa-completed.test/ch/1/p1.jpg",
+        "https://spa-completed.test/ch/1/p2.jpg",
+      ]);
+      expect(img.src).toBe("data:image/webp;base64,DONE_PAGE_2");
+    });
+
+    dispose2();
   });
 });

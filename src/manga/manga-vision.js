@@ -40,8 +40,50 @@
   let fallbackAutoSeq = 1;
   let visionDbPromise = null;
 
+  /**
+   * 归一化单页翻页站点的章节记忆分桶键（仅用于跨页角色记忆，不影响任何图像指纹缓存）：
+   * - E-Hentai / ExHentai: /s/<hash>/<gid>-<page> -> <origin>/eh-gallery/<gid>
+   * - 末尾独立页码路径: /g/12345/1/ -> /g/12345, /chapter-1/page-2 -> /chapter-1
+   * - 分页查询参数: 剔除 p / page / pg / page_num
+   */
+  function normalizeChapterBucketKey(pageUrl) {
+    const raw = String(pageUrl || "__default__").split("#")[0].trim();
+    if (!raw || raw === "__default__") return "__default__";
+    try {
+      const u = new URL(raw);
+      const ehMatch = u.pathname.match(/^\/s\/[a-z0-9]+\/(\d+)-\d+\/?$/i);
+      if (ehMatch) {
+        return `${u.origin}/eh-gallery/${ehMatch[1]}`;
+      }
+      let normPath = u.pathname.replace(/\/+$/, "");
+      // Strip explicit page suffix only when preceded by a non-empty chapter/gallery prefix
+      // (avoids collapsing root-level posts like /p/12345 into "/")
+      normPath = normPath.replace(/^(.+)\/(?:page|pg|p)[\/_-]\d+$/i, "$1");
+      // Strip trailing standalone page number on gallery/reader paths requiring an ID segment
+      // (e.g. /g/12345/2 -> /g/12345, while preserving /g/12345 and /games/12)
+      normPath = normPath.replace(
+        /^(\/(?:g|gallery|read|reader|view|viewer)\/[^/]+(?:\/[^/]+)*)\/\d{1,4}$/i,
+        "$1"
+      );
+      // Strip trailing standalone page number on chapter/episode paths requiring a chapter ID
+      // (e.g. /chapter/<uuid>/2 -> /chapter/<uuid>, /manga/foo/ch-1/3 -> /manga/foo/ch-1,
+      // while preserving /chapter/1 vs /chapter/2 and /manga/naruto/1 vs /manga/naruto/2)
+      normPath = normPath.replace(
+        /^(\/(?:[^/]+\/)*(?:chapter|ch|episode|ep)(?:\/[^/]+|[-_][^/]+))\/\d{1,4}$/i,
+        "$1"
+      );
+      for (const param of ["p", "page", "pg", "page_num"]) {
+        u.searchParams.delete(param);
+      }
+      const qs = u.searchParams.toString();
+      return `${u.origin}${normPath || "/"}${qs ? `?${qs}` : ""}`;
+    } catch (_) {
+      return raw;
+    }
+  }
+
   function _getChapterBucket(pageUrl, createIfMissing = false) {
-    const key = String(pageUrl || "__default__").split("#")[0];
+    const key = normalizeChapterBucketKey(pageUrl);
     let bucket = chapterMemories.get(key);
     if (!bucket && createIfMissing) {
       bucket = { map: new Map(), ts: Date.now() };
@@ -1528,6 +1570,7 @@
     runMangaOcrPipeline,
     purgeVisionCache,
     calcBoxOverlap,
+    normalizeChapterBucketKey,
     pushPageMemory,
     formatRecentMemoryHint,
   };
