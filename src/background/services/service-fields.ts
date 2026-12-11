@@ -138,6 +138,7 @@ export function getModels(
 ): readonly string[] {
   const fixed: Record<string, readonly string[]> = {
     "openai-compatible": ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "deepseek-flash"],
+    "openai-responses": ["gpt-5-mini", "gpt-5", "o4-mini", "o3", "gpt-4.1-mini"],
     claude: ["claude-sonnet-4-20250514", "claude-3-5-sonnet-latest", "claude-3-5-haiku-latest"],
     gemini: ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.5-pro"],
     "azure-openai": ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini"],
@@ -157,9 +158,13 @@ export function serviceFields(
 ): readonly ServiceFieldDescriptor[] {
   const isAi =
     Boolean(getPreset(serviceId)) ||
-    ["openai-compatible", "claude", "gemini", "azure-openai"].includes(
-      serviceId,
-    );
+    [
+      "openai-compatible",
+      "openai-responses",
+      "claude",
+      "gemini",
+      "azure-openai",
+    ].includes(serviceId);
   const credList = credentials[serviceId] ?? (isAi ? ["apiKey", "baseUrl"] : []);
   const filteredAi =
     serviceId === "claude"

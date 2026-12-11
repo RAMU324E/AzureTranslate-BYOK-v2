@@ -66,10 +66,27 @@ export function Popup(): preact.JSX.Element {
   const never = hostname
     ? config.neverTranslateSites.includes(hostname)
     : false;
-  const services = Object.entries(config.services).map(([id, svc]) => ({
-    value: id,
-    label: (svc as { name?: string }).name || serviceName(id),
-  }));
+  const legacyClones = new Set([
+    "deepseek",
+    "openrouter",
+    "groq",
+    "ollama",
+    "custom-http",
+  ]);
+  const services = Object.entries(config.services)
+    .filter(([id, svc]) => {
+      if (!legacyClones.has(id)) return true;
+      return Boolean(
+        svc.enabled ||
+          svc.apiKey?.trim() ||
+          svc.baseUrl?.trim() ||
+          config.service === id,
+      );
+    })
+    .map(([id, svc]) => ({
+      value: id,
+      label: (svc as { name?: string }).name || serviceName(id),
+    }));
 
   const togglePage = async (): Promise<void> => {
     if (activeTab.id === undefined) {

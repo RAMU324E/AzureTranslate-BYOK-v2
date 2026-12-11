@@ -79,6 +79,7 @@ const RECOGNIZED_V2_KEYS = new Set<string>([
 
 const VALID_SERVICE_KINDS = new Set<string>([
   "openai-compatible",
+  "openai-responses",
   "claude",
   "gemini",
   "google",

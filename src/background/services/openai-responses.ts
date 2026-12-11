@@ -1,0 +1,370 @@
+import type { AssistantRequest } from "../../shared/k-assistant";
+import type {
+  RateLimit,
+  ReasoningEffort,
+  TranslateRequest,
+} from "../../shared/types";
+import { assistantConversation, assistantInstruction } from "./assistant";
+import {
+  BaseService,
+  TranslateError,
+  fetchWithTimeout,
+  parseJsonResponse,
+  responseError,
+  type ServiceTranslateResult,
+  type TranslationStreamOptions,
+} from "./base";
+import {
+  buildRefusalPatterns,
+  buildYamlBatch,
+  matchesRefusal,
+  parseYamlBatch,
+} from "./openai-compatible";
+import {
+  DEFAULT_PROMPTS,
+  renderPromptTemplate,
+  requestPromptVariant,
+} from "./prompts";
+import { readSse } from "./stream";
+
+export interface OpenAIResponsesServiceOptions {
+  id?: string;
+  name?: string;
+  apiKey?: string;
+  baseUrl?: string;
+  apiPath?: string;
+  model?: string;
+  prompt?: string;
+  promptSystem?: string;
+  promptUser?: string;
+  temperature?: number;
+  maxTokens?: number;
+  headers?: Record<string, string>;
+  extraHeaders?: Record<string, string>;
+  ignoreResRegexs?: string[];
+  timeoutMs?: number;
+  stream?: boolean;
+  reasoningEffort?: ReasoningEffort;
+  maxBatchSize?: number;
+  maxBatchChars?: number;
+  rateLimit?: Partial<RateLimit>;
+}
+
+interface ResponsesOutputPart {
+  type?: string;
+  text?: unknown;
+}
+
+interface ResponsesOutputItem {
+  type?: string;
+  content?: ResponsesOutputPart[];
+}
+
+interface ResponsesApiPayload {
+  output_text?: unknown;
+  output?: ResponsesOutputItem[];
+  usage?: { input_tokens?: number; output_tokens?: number };
+}
+
+function joinResponsesUrl(baseUrl: string, apiPath: string): string {
+  const base = baseUrl.replace(/\/+$/, "");
+  if (/\/responses$/i.test(base)) return base;
+  const path = apiPath.replace(/^\/+/, "");
+  if (path && base.endsWith(`/${path}`)) return base;
+  return `${base}/${path}`;
+}
+
+/** Extract assistant output text from an OpenAI Responses API JSON payload. */
+export function extractResponsesOutputText(
+  data: ResponsesApiPayload,
+): string | undefined {
+  if (typeof data.output_text === "string" && data.output_text.length > 0) {
+    return data.output_text;
+  }
+  if (!Array.isArray(data.output)) return undefined;
+  const chunks: string[] = [];
+  for (const item of data.output) {
+    if (!item || !Array.isArray(item.content)) continue;
+    for (const part of item.content) {
+      if (
+        part &&
+        (part.type === "output_text" || part.type === "text") &&
+        typeof part.text === "string"
+      ) {
+        chunks.push(part.text);
+      }
+    }
+  }
+  return chunks.length ? chunks.join("") : undefined;
+}
+
+/** OpenAI Responses API (/v1/responses) adapter for reasoning & frontier models. */
+export class OpenAIResponsesService extends BaseService {
+  private readonly apiKey?: string;
+  private readonly baseUrl: string;
+  private readonly apiPath: string;
+  private readonly model: string;
+  private readonly promptSystem?: string;
+  private readonly promptUser?: string;
+  private readonly temperature?: number;
+  private readonly maxTokens?: number;
+  private readonly headers: Record<string, string>;
+  private readonly refusalPatterns: RegExp[];
+  private readonly timeoutMs: number;
+  private readonly stream: boolean;
+  private readonly reasoningEffort?: ReasoningEffort;
+  readonly onPartial?: (
+    request: AssistantRequest,
+    emitCumulativeText: (text: string) => void,
+    signal: AbortSignal,
+  ) => Promise<string>;
+
+  constructor(options: OpenAIResponsesServiceOptions = {}) {
+    super({
+      id: options.id ?? "openai-responses",
+      name: options.name ?? "OpenAI Responses",
+      maxBatchSize: options.maxBatchSize ?? 20,
+      maxBatchChars: options.maxBatchChars ?? 12_000,
+      rateLimit: {
+        rps: options.rateLimit?.rps ?? 2,
+        concurrency: options.rateLimit?.concurrency ?? 2,
+      },
+      placeholder: { open: "{", close: "}" },
+    });
+    this.apiKey = options.apiKey;
+    this.baseUrl = options.baseUrl ?? "https://api.openai.com/v1";
+    this.apiPath = options.apiPath ?? "/responses";
+    this.model = options.model ?? "gpt-5-mini";
+    this.promptSystem = options.promptSystem ?? options.prompt;
+    this.promptUser = options.promptUser;
+    this.temperature = options.temperature;
+    this.maxTokens = options.maxTokens;
+    this.headers = { ...options.headers, ...options.extraHeaders };
+    this.refusalPatterns = buildRefusalPatterns(options.ignoreResRegexs);
+    this.timeoutMs = options.timeoutMs ?? 45_000;
+    this.stream = options.stream ?? false;
+    this.reasoningEffort = options.reasoningEffort;
+    if (this.stream) {
+      this.onPartial = (request, emitCumulativeText, signal) =>
+        this.runAssistant(request, signal, { onPartial: emitCumulativeText });
+    }
+  }
+
+  private buildHeaders(): Record<string, string> {
+    return {
+      "Content-Type": "application/json",
+      ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
+      ...this.headers,
+    };
+  }
+
+  private async postWithReasoningFallback(
+    body: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<Response> {
+    const url = joinResponsesUrl(this.baseUrl, this.apiPath);
+    const headers = this.buildHeaders();
+    let response = await fetchWithTimeout(
+      url,
+      { method: "POST", headers, body: JSON.stringify(body) },
+      signal,
+      this.timeoutMs,
+      this.id,
+    );
+    if (
+      !response.ok &&
+      response.status === 400 &&
+      ("reasoning" in body || "temperature" in body)
+    ) {
+      const fallback = { ...body };
+      delete fallback.reasoning;
+      delete fallback.temperature;
+      response = await fetchWithTimeout(
+        url,
+        { method: "POST", headers, body: JSON.stringify(fallback) },
+        signal,
+        this.timeoutMs,
+        this.id,
+      );
+    }
+    if (!response.ok) throw await responseError(response, this.id);
+    return response;
+  }
+
+  private async readResponseText(
+    response: Response,
+    options?: TranslationStreamOptions,
+  ): Promise<{ content: string; data: ResponsesApiPayload }> {
+    if (this.stream) {
+      const content = await readSse(
+        response,
+        this.id,
+        (event) => {
+          try {
+            const chunk = JSON.parse(event) as {
+              type?: string;
+              delta?: unknown;
+            };
+            if (
+              chunk.type === "response.output_text.delta" &&
+              typeof chunk.delta === "string"
+            ) {
+              return chunk.delta;
+            }
+            return undefined;
+          } catch (error) {
+            throw new TranslateError(
+              "parse",
+              "OpenAI Responses stream returned invalid JSON.",
+              { serviceId: this.id, retryable: false, cause: error },
+            );
+          }
+        },
+        options,
+      );
+      return { content, data: {} };
+    }
+
+    const data = (await parseJsonResponse(
+      response,
+      this.id,
+    )) as ResponsesApiPayload;
+    const content = extractResponsesOutputText(data);
+    if (typeof content !== "string") {
+      throw new TranslateError(
+        "parse",
+        "OpenAI Responses payload is missing output text.",
+        { serviceId: this.id, retryable: false },
+      );
+    }
+    return { content, data };
+  }
+
+  async completePrompt(
+    request: AssistantRequest,
+    signal: AbortSignal,
+  ): Promise<string> {
+    return this.runAssistant(request, signal);
+  }
+
+  private async runAssistant(
+    request: AssistantRequest,
+    signal: AbortSignal,
+    options?: TranslationStreamOptions,
+  ): Promise<string> {
+    const hasReasoning = Boolean(
+      this.reasoningEffort && this.reasoningEffort !== "default",
+    );
+    const body: Record<string, unknown> = {
+      model: this.model,
+      instructions: assistantInstruction(request),
+      input: assistantConversation(request).map((msg) => ({
+        role: msg.role,
+        content: msg.content,
+      })),
+      store: false,
+      ...(this.stream ? { stream: true } : {}),
+      ...(hasReasoning ? { reasoning: { effort: this.reasoningEffort } } : {}),
+      ...(this.temperature !== undefined && !hasReasoning
+        ? { temperature: this.temperature }
+        : {}),
+      ...(this.maxTokens !== undefined
+        ? { max_output_tokens: this.maxTokens }
+        : {}),
+    };
+
+    const response = await this.postWithReasoningFallback(body, signal);
+    const { content } = await this.readResponseText(response, options);
+    if (matchesRefusal(content, this.refusalPatterns)) {
+      throw new TranslateError(
+        "refused",
+        "Assistant response matched a refusal pattern.",
+        { serviceId: this.id, retryable: false },
+      );
+    }
+    return content;
+  }
+
+  async translate(
+    request: TranslateRequest,
+    signal: AbortSignal,
+    options?: TranslationStreamOptions,
+  ): Promise<ServiceTranslateResult> {
+    if (!request.texts.length) return { texts: [] };
+
+    const batch = buildYamlBatch(request.texts);
+    const variant = requestPromptVariant(request);
+    const templates = DEFAULT_PROMPTS[variant];
+    const hasReasoning = Boolean(
+      this.reasoningEffort && this.reasoningEffort !== "default",
+    );
+    const body: Record<string, unknown> = {
+      model: this.model,
+      instructions: renderPromptTemplate(
+        this.promptSystem ?? templates.system,
+        request,
+        batch,
+      ),
+      input: renderPromptTemplate(
+        this.promptUser ?? templates.user,
+        request,
+        batch,
+      ),
+      store: false,
+      ...(this.stream ? { stream: true } : {}),
+      ...(hasReasoning ? { reasoning: { effort: this.reasoningEffort } } : {}),
+      ...(this.temperature !== undefined && !hasReasoning
+        ? { temperature: this.temperature }
+        : {}),
+      ...(this.maxTokens !== undefined
+        ? { max_output_tokens: this.maxTokens }
+        : {}),
+    };
+
+    const response = await this.postWithReasoningFallback(body, signal);
+    const { content, data } = await this.readResponseText(response, options);
+
+    if (matchesRefusal(content, this.refusalPatterns)) {
+      throw new TranslateError(
+        "refused",
+        "Translation response matched a refusal pattern.",
+        { serviceId: this.id, retryable: false },
+      );
+    }
+
+    const byId = parseYamlBatch(content);
+    const texts: string[] = [];
+    const errors: Array<TranslateError | undefined> = [];
+    for (let index = 0; index < request.texts.length; index += 1) {
+      const text = byId.get(index + 1);
+      if (text === undefined) {
+        texts.push("");
+        errors.push(
+          new TranslateError(
+            "parse",
+            `Translation response is missing id ${index + 1}.`,
+            { serviceId: this.id, retryable: false },
+          ),
+        );
+      } else {
+        texts.push(text);
+        errors.push(undefined);
+      }
+    }
+
+    const usage =
+      data.usage?.input_tokens !== undefined ||
+      data.usage?.output_tokens !== undefined
+        ? {
+            inputTokens: data.usage.input_tokens ?? 0,
+            outputTokens: data.usage.output_tokens ?? 0,
+          }
+        : undefined;
+
+    return {
+      texts,
+      errors: errors.some(Boolean) ? errors : undefined,
+      usage,
+    };
+  }
+}

@@ -29,19 +29,17 @@ const PRELOAD_SCOPE_OPTIONS = [
 
 const AI_VISION_KINDS = new Set([
   "openai-compatible",
-  "deepseek",
+  "openai-responses",
   "claude",
   "gemini",
+]);
+
+const LEGACY_PRESET_CLONES = new Set([
+  "deepseek",
   "openrouter",
   "groq",
   "ollama",
-  "qwen",
-  "kimi",
-  "zhipu",
-  "siliconcloud",
-  "grok",
-  "mistral",
-  "doubao",
+  "custom-http",
 ]);
 
 export function MangaPanel({
@@ -84,7 +82,19 @@ export function MangaPanel({
   const visionServiceOptions = [
     { value: "", label: "自动跟随当前 / 首个已配 Key 的 AI 服务" },
     ...Object.entries(config.services)
-      .filter(([id, svc]) => AI_VISION_KINDS.has(svc.kind || id))
+      .filter(([id, svc]) => {
+        if (!AI_VISION_KINDS.has(svc.kind || id)) return false;
+        if (
+          LEGACY_PRESET_CLONES.has(id) &&
+          !svc.enabled &&
+          !svc.apiKey?.trim() &&
+          !svc.baseUrl?.trim() &&
+          config.manga.visionService !== id
+        ) {
+          return false;
+        }
+        return true;
+      })
       .map(([id, svc]) => ({
         value: id,
         label: (svc as { name?: string }).name || serviceName(id),

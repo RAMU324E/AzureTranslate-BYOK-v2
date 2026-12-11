@@ -74,7 +74,7 @@ export async function ensureOffscreenDocument(): Promise<void> {
 }
 
 export interface ResolvedVisionConfig {
-  providerKind: "openai-compatible" | "claude" | "gemini";
+  providerKind: "openai-compatible" | "openai-responses" | "claude" | "gemini";
   apiUrl: string;
   key: string;
   model: string;
@@ -87,6 +87,15 @@ function joinOpenAiEndpoint(baseUrl: string, apiPath?: string): string {
   const base = baseUrl.trim().replace(/\/+$/, "");
   if (/\/chat\/completions$/i.test(base)) return base;
   const path = (apiPath || "/chat/completions").trim();
+  const norm = path.startsWith("/") ? path : `/${path}`;
+  if (base.endsWith(norm)) return base;
+  return `${base}${norm}`;
+}
+
+function joinOpenAiResponsesEndpoint(baseUrl: string, apiPath?: string): string {
+  const base = baseUrl.trim().replace(/\/+$/, "");
+  if (/\/responses$/i.test(base)) return base;
+  const path = (apiPath || "/responses").trim();
   const norm = path.startsWith("/") ? path : `/${path}`;
   if (base.endsWith(norm)) return base;
   return `${base}${norm}`;
@@ -114,7 +123,12 @@ function joinGeminiEndpoint(baseUrl: string | undefined, model: string): string 
 
 function isAiVisionCandidate(id: string, svc: ServiceConfig): boolean {
   const kind = svc.kind || id;
-  if (kind === "claude" || kind === "gemini" || kind === "openai-compatible") {
+  if (
+    kind === "claude" ||
+    kind === "gemini" ||
+    kind === "openai-compatible" ||
+    kind === "openai-responses"
+  ) {
     return true;
   }
   return Boolean(getPreset(id) ?? getPreset(kind));
@@ -125,11 +139,9 @@ export function resolveVisionConfig(config: Config): ResolvedVisionConfig | null
     config.manga.visionService,
     config.service,
     "openai-compatible",
-    "deepseek",
+    "openai-responses",
     "gemini",
     "claude",
-    "openrouter",
-    "groq",
   ].filter(Boolean);
 
   let chosenId = "";
@@ -193,6 +205,21 @@ export function resolveVisionConfig(config: Config): ResolvedVisionConfig | null
     return {
       providerKind: "gemini",
       apiUrl: joinGeminiEndpoint(chosenSvc.baseUrl, model),
+      key: chosenSvc.apiKey?.trim() || "",
+      model,
+      targetLang,
+      reasoningEffort: effort,
+      mangaGlossary,
+    };
+  }
+
+  if (kind === "openai-responses") {
+    const baseUrl =
+      chosenSvc.baseUrl?.trim() || "https://api.openai.com/v1";
+    const model = chosenSvc.model?.trim() || "gpt-5-mini";
+    return {
+      providerKind: "openai-responses",
+      apiUrl: joinOpenAiResponsesEndpoint(baseUrl, chosenSvc.apiPath),
       key: chosenSvc.apiKey?.trim() || "",
       model,
       targetLang,

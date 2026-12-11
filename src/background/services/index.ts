@@ -4,6 +4,7 @@ import { DeepLXService } from "./deeplx";
 import { GeminiService } from "./gemini";
 import { GoogleService } from "./google";
 import { OpenAICompatibleService } from "./openai-compatible";
+import { OpenAIResponsesService } from "./openai-responses";
 import { MockService } from "./mock";
 import { TranslateError, type TranslationService } from "./base";
 import type { ServiceConfig } from "../../shared/types";
@@ -19,6 +20,7 @@ export { OPENAI_PROVIDER_PRESETS } from "./presets";
 
 const services: TranslationService[] = [
   new OpenAICompatibleService(),
+  new OpenAIResponsesService(),
   new ClaudeService(),
   new GoogleService(),
   new DeepLXService(),
@@ -93,6 +95,17 @@ export function createService(
       })!;
     }
     return new OpenAICompatibleService({
+      ...common,
+      apiPath: config.apiPath,
+      temperature: config.temperature,
+      maxTokens: config.maxTokens,
+      ignoreResRegexs: config.ignoreResRegexs,
+      reasoningEffort: config.reasoningEffort,
+    });
+  }
+
+  if (config.kind === "openai-responses") {
+    return new OpenAIResponsesService({
       ...common,
       apiPath: config.apiPath,
       temperature: config.temperature,

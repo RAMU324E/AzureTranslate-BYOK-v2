@@ -13,6 +13,7 @@ describe("service registry", () => {
   it("lists built-ins and creates a configured adapter with a custom id", () => {
     expect(listServices().map((service) => service.id)).toEqual([
       "openai-compatible",
+      "openai-responses",
       "claude",
       "google",
       "deeplx",

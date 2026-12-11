@@ -739,16 +739,36 @@ const PRIMARY_SERVICE_FIELDS = new Set<string>([
 
 const SERVICE_ORDER = [
   "openai-compatible",
+  "openai-responses",
   "claude",
   "gemini",
+  "google",
+  "bing",
+];
+
+const LEGACY_PRESET_CLONES = new Set([
   "deepseek",
   "openrouter",
   "groq",
   "ollama",
-  "google",
-  "bing",
   "custom-http",
-];
+]);
+
+function isVisibleService(
+  id: string,
+  svc: ServiceConfig,
+  activeWeb: string,
+  activeManga: string,
+): boolean {
+  if (!LEGACY_PRESET_CLONES.has(id)) return true;
+  return Boolean(
+    svc.enabled ||
+      svc.apiKey?.trim() ||
+      svc.baseUrl?.trim() ||
+      activeWeb === id ||
+      activeManga === id,
+  );
+}
 
 function sortServiceIds(ids: string[]): string[] {
   return [...ids].sort((a, b) => {
@@ -757,43 +777,89 @@ function sortServiceIds(ids: string[]): string[] {
     if (ia !== -1 && ib !== -1) return ia - ib;
     if (ia !== -1) return -1;
     if (ib !== -1) return 1;
-    if (a.startsWith("custom-openai-") && !b.startsWith("custom-openai-")) {
+    if (a.startsWith("custom-") && !b.startsWith("custom-")) {
       return -1;
     }
-    if (!a.startsWith("custom-openai-") && b.startsWith("custom-openai-")) {
+    if (!a.startsWith("custom-") && b.startsWith("custom-")) {
       return 1;
     }
     return a.localeCompare(b);
   });
 }
 
+type NewProfileKind =
+  | "openai-compatible"
+  | "openai-responses"
+  | "claude"
+  | "gemini";
+
 function ServicesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
-  const serviceIds = sortServiceIds(Object.keys(config.services));
+  const serviceIds = sortServiceIds(
+    Object.entries(config.services)
+      .filter(([id, svc]) =>
+        isVisibleService(id, svc, config.service, config.manga.visionService),
+      )
+      .map(([id]) => id),
+  );
   const [selectedService, setSelectedService] = useState(
     serviceIds.includes("openai-compatible")
       ? "openai-compatible"
       : (serviceIds[0] ?? ""),
   );
+  const [newProfileKind, setNewProfileKind] =
+    useState<NewProfileKind>("openai-compatible");
   const activeId = config.services[selectedService]
     ? selectedService
     : (serviceIds[0] ?? "");
   const service = config.services[activeId];
 
   const addCustomProfile = (): void => {
-    const id = `custom-openai-${Date.now().toString(36).slice(-5)}`;
+    const suffix = Date.now().toString(36).slice(-5);
+    const prefix =
+      newProfileKind === "openai-compatible"
+        ? "custom-openai"
+        : `custom-${newProfileKind}`;
+    const id = `${prefix}-${suffix}`;
     const count =
-      serviceIds.filter((s) => s.startsWith("custom-openai-")).length + 1;
+      Object.keys(config.services).filter((s) => s.startsWith("custom-"))
+        .length + 1;
+    const defaults: Record<NewProfileKind, ServiceConfig> = {
+      "openai-compatible": {
+        kind: "openai-compatible",
+        name: `自定义 OAI ${count}`,
+        enabled: true,
+        baseUrl: "https://api.openai.com/v1",
+        model: "gpt-4o-mini",
+        reasoningEffort: "medium",
+      },
+      "openai-responses": {
+        kind: "openai-responses",
+        name: `自定义 Responses ${count}`,
+        enabled: true,
+        baseUrl: "https://api.openai.com/v1",
+        apiPath: "/responses",
+        model: "gpt-5-mini",
+        reasoningEffort: "medium",
+      },
+      claude: {
+        kind: "claude",
+        name: `自定义 Claude ${count}`,
+        enabled: true,
+        baseUrl: "https://api.anthropic.com/v1",
+        model: "claude-sonnet-4-20250514",
+      },
+      gemini: {
+        kind: "gemini",
+        name: `自定义 Gemini ${count}`,
+        enabled: true,
+        model: "gemini-2.5-flash",
+        reasoningEffort: "medium",
+      },
+    };
     save(onPatch, (current) => ({
       services: {
         ...current.services,
-        [id]: {
-          kind: "openai-compatible",
-          name: `自定义兼容 ${count}`,
-          enabled: true,
-          baseUrl: "https://api.openai.com/v1",
-          model: "gpt-4o-mini",
-          reasoningEffort: "medium",
-        } as ServiceConfig,
+        [id]: defaults[newProfileKind],
       },
     }));
     setSelectedService(id);
@@ -821,7 +887,7 @@ function ServicesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
     <div class="options-stack">
       <Card
         title="已配置服务"
-        subtitle="支持 OpenAI 兼容 / Claude / Gemini 御三家与任意自建中转站"
+        subtitle="三大厂四种协议（OpenAI 兼容 / OpenAI Responses 推理格式 / Claude / Gemini）与免费引擎；DeepSeek、OpenRouter 等直接填 OAI 兼容即可"
         actions={
           <div style={{ width: "168px" }}>
             <Select
@@ -864,13 +930,23 @@ function ServicesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
               </button>
             );
           })}
-          <button
-            type="button"
-            class="service-pill service-pill-add"
-            onClick={addCustomProfile}
-          >
-            + 新建自定义配置
-          </button>
+        </div>
+        <div class="inline-actions" style={{ marginTop: "10px" }}>
+          <div style={{ width: "172px" }}>
+            <Select
+              id="new-profile-kind"
+              ariaLabel="新建配置协议"
+              value={newProfileKind}
+              options={[
+                { value: "openai-compatible", label: "OpenAI 兼容 (Chat)" },
+                { value: "openai-responses", label: "OpenAI Responses (推理)" },
+                { value: "claude", label: "Claude (Anthropic)" },
+                { value: "gemini", label: "Gemini (Google)" },
+              ]}
+              onChange={(v) => setNewProfileKind(v as NewProfileKind)}
+            />
+          </div>
+          <Button onClick={addCustomProfile}>+ 新建自定义配置</Button>
         </div>
       </Card>
 
@@ -1043,6 +1119,7 @@ function ServiceCard({
           {isDefaultWeb ? "当前默认网页服务" : "设为默认网页服务"}
         </Button>
         {(service.kind === "openai-compatible" ||
+          service.kind === "openai-responses" ||
           service.kind === "claude" ||
           service.kind === "gemini") && (
           <Button

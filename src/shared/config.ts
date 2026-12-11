@@ -54,6 +54,7 @@ const remoteRuleSubscriptionSchema = z.object({
 const serviceConfigBaseSchema: z.ZodType<ServiceConfig> = z.object({
   kind: z.enum([
     "openai-compatible",
+    "openai-responses",
     "claude",
     "gemini",
     "google",
@@ -179,24 +180,21 @@ export const DEFAULT_MANGA_CONFIG = {
 };
 
 export const DEFAULT_SERVICES: Record<string, ServiceConfig> = {
-  google: { kind: "google", enabled: true },
-  bing: { kind: "bing", enabled: true },
   "openai-compatible": {
     kind: "openai-compatible",
     enabled: false,
     reasoningEffort: "medium",
   },
-  deepseek: {
-    kind: "openai-compatible",
+  "openai-responses": {
+    kind: "openai-responses",
     enabled: false,
+    apiPath: "/responses",
     reasoningEffort: "medium",
   },
   claude: { kind: "claude", enabled: false },
   gemini: { kind: "gemini", enabled: false, reasoningEffort: "medium" },
-  openrouter: { kind: "openai-compatible", enabled: false },
-  groq: { kind: "openai-compatible", enabled: false },
-  ollama: { kind: "openai-compatible", enabled: false },
-  "custom-http": { kind: "custom-http", enabled: false },
+  google: { kind: "google", enabled: true },
+  bing: { kind: "bing", enabled: true },
 };
 
 const DEFAULT_SHORTCUTS: Record<string, string> = {
@@ -582,10 +580,10 @@ export function migrateConfig(value: unknown): Config {
   }
 
   const parsed = configSchema.parse(current);
-  if (
-    Object.keys(parsed.services).length < Object.keys(DEFAULT_SERVICES).length
-  ) {
-    parsed.services = { ...DEFAULT_SERVICES, ...parsed.services };
+  for (const [id, fallback] of Object.entries(DEFAULT_SERVICES)) {
+    if (!(id in parsed.services)) {
+      parsed.services[id] = { ...fallback };
+    }
   }
   return parsed;
 }
