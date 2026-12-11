@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong>100% open-source, clean-room BYOK bilingual translation browser extension</strong><br/>
-  Local RT-DETR Manga &amp; Image Vision Translation · Bilingual Web &amp; arXiv · Video Subtitles &amp; On-Demand Whisper ASR · Selection / Input / PDF
+  <strong>Open-source BYOK bilingual translation browser extension</strong><br/>
+  Local RT-DETR Manga &amp; Image Translation · Bilingual Web &amp; arXiv · Video Subtitles &amp; On-Demand Whisper ASR · Selection / Input / PDF
 </p>
 
 <p align="center">
@@ -25,14 +25,14 @@
 
 ---
 
-## Manga Visual Translation Showcase
+## Manga Translation Showcase
 
-> **Core Highlight**: Local ONNX Runtime Web (`RT-DETR v4-s INT8`) speech-bubble & borderless-text detection paired with BYOK multimodal LLM translation — preserving original vertical/horizontal orientation, contour-aware erasure, cross-page character memory, and concise scanlation-grade dialogue without parenthetical translator notes.
+> Local ONNX Runtime Web (`RT-DETR v4-s INT8`) speech-bubble & borderless-text detection paired with BYOK multimodal translation, preserving original vertical/horizontal orientation, contour-aware erasure, and cross-page character memory.
 
-### Example 1: Mixed Horizontal Location Box + Crisp Vertical Speech Bubbles
+### Example 1: Mixed Horizontal Location Box & Vertical Speech Bubbles
 ![Manga Translation Showcase 1](docs/images/demo-manga-compare.png)
 
-### Example 2: High-Contrast Action Panel + Shout Bubbles & Narration Boxes
+### Example 2: High-Contrast Action Panel, Shout Bubbles & Narration Boxes
 ![Manga Translation Showcase 2](docs/images/demo-manga-compare-2.png)
 
 ---
@@ -53,7 +53,7 @@
 
 `byok-translate` (BYOK Translate) is built from scratch with TypeScript + Preact + Vite 8 + Manifest V3. All settings and API keys stay strictly inside your local browser storage — no accounts, no paywall popups, and no remote telemetry:
 
-> **Live Benchmark & Protocol Coverage Note**: End-to-end live browser and manga translation benchmarks in this repository were tested and verified on **DeepSeek** (via the `OpenAI Compatible` protocol), while **OpenAI Responses / Claude / Gemini** strictly follow their latest official API specifications (including reasoning/thinking controls and cross-page prefix / ephemeral prompt caching) and are covered by automated protocol test suites.
+> **Testing Note**: End-to-end live browser and manga translation tests in this repository were run on **DeepSeek** (via `OpenAI Compatible`); **OpenAI Responses / Claude / Gemini** follow their latest official API specifications (including reasoning/thinking controls and cross-page prefix / ephemeral prompt caching) and are covered by automated protocol tests.
 
 - **Local RT-DETR v4-s INT8 + Multimodal Manga & Image Visual Translation**:
   - Local ONNX Runtime Web (WASM) detects speech bubbles and borderless floating text, with 1:1.45 overlapping sliding-window slicing for ultra-long vertical webtoons.
@@ -130,7 +130,7 @@ Load the generated `dist/` directory as an unpacked extension in Chrome or Edge.
 ## Configuration Overview
 
 - **Languages, Theme, Presets & Styles**: `Options → General` (use the top-right `中 / EN` button to switch UI language anytime)
-- **AI API Keys & Protocols**: `Options → Services` (OpenAI Compatible / OpenAI Responses / Claude / Gemini / Custom Providers)
+- **AI API Keys, Protocols, Web Concurrency & RPS**: `Options → Services` (OpenAI Compatible / OpenAI Responses / Claude / Gemini / Custom Providers; tune concurrency and RPS under Advanced settings)
 - **Manga Fonts, Concurrency, Site Rules, 30-Min Cache Purge & Debug Logs**: `Options → Manga / Image`
 - **Video Subtitles & Whisper ASR**: `Options → Video subtitles`
 - **Selection, Input Box, PDF & Side Panel**: `Options → Interactions & Tools`
@@ -142,7 +142,7 @@ Load the generated `dist/` directory as an unpacked extension in Chrome or Edge.
 
 ```bash
 corepack pnpm typecheck   # Strict TypeScript check
-corepack pnpm test        # Vitest unit test suite (91 test files / 561 tests)
+corepack pnpm test        # Vitest unit test suite
 corepack pnpm build       # Vite 8 + CRXJS production build
 ```
 

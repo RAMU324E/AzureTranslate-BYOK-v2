@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <strong>100% 开源净室重构的 BYOK 全场景双语翻译浏览器扩展</strong><br/>
-  本地 RT-DETR 漫画/图片视觉精翻 · 网页与 arXiv 论文双语 · 视频双语字幕 &amp; 按需 Whisper ASR · 划词 / 输入框 / PDF
+  <strong>开源 BYOK 双语翻译浏览器扩展</strong><br/>
+  本地 RT-DETR 漫画/图片翻译 · 网页与 arXiv 论文双语 · 视频双语字幕 &amp; 按需 Whisper ASR · 划词 / 输入框 / PDF
 </p>
 
 <p align="center">
@@ -25,15 +25,15 @@
 
 ---
 
-## 漫画精翻实景对比
+## 漫画翻译效果对比
 
-> **核心强项**：本地 ONNX Runtime Web（`RT-DETR v4-s INT8`）气泡与无框字检出 + BYOK 多模态大模型精翻，自动保持原图横排/竖排方向、轮廓感知擦除、跨页角色记忆，并约束译文像专业汉化组嵌字一样精炼直白（不夹带括号注释或译者注）。
+> 本地 ONNX Runtime Web（`RT-DETR v4-s INT8`）气泡与无框字检出 + BYOK 多模态模型翻译，保持原图横排/竖排方向、轮廓感知擦除与跨页角色记忆。
 
-### 场景一：横竖混排地名框 + 多气泡精准竖排还原
-![漫画精翻对比 - 场景一](docs/images/demo-manga-compare.png)
+### 示例一：横竖混排地名框与多气泡竖排
+![漫画翻译对比 - 示例一](docs/images/demo-manga-compare.png)
 
-### 场景二：高反差战斗分镜 + 呐喊气泡与旁白矩形框
-![漫画精翻对比 - 场景二](docs/images/demo-manga-compare-2.png)
+### 示例二：高反差战斗分镜、呐喊气泡与旁白框
+![漫画翻译对比 - 示例二](docs/images/demo-manga-compare-2.png)
 
 ---
 
@@ -53,11 +53,11 @@
 
 `byok-translate`（译 BYOK）以纯 TypeScript + Preact + Vite 8 + MV3 净室架构构建，所有配置与 API 密钥仅保存在本地浏览器，无账号体系、无会员弹窗、无远程遥测：
 
-> **实测与协议适配说明**：本仓库的浏览器端到端实测与漫画精翻基准均基于 **DeepSeek**（通过 `OpenAI 兼容` 协议）完成真实环境验证；**OpenAI Responses / Claude / Gemini** 均严格遵循各厂商最新官方 API 规范实现（含推理/思考强度控制与跨页前缀 / Ephemeral 提示词缓存），并由自动化协议测试套件覆盖验证。
+> **实测说明**：本仓库的浏览器端到端与漫画翻译实测均基于 **DeepSeek**（`OpenAI 兼容` 协议）完成；**OpenAI Responses / Claude / Gemini** 按各厂商最新官方 API 规范实现（含推理/思考强度控制与跨页前缀 / Ephemeral 提示词缓存），并由自动化协议单测覆盖。
 
-- **本地 RT-DETR v4-s INT8 + 多模态漫画 / 图片视觉精翻**：
-  - 本地 ONNX Runtime Web (WASM) 自动检出气泡与无框自由嵌字，支持超长韩国条漫 1:1.45 重叠滑窗防截断；
-  - 视觉识图原生支持 **OpenAI 兼容 / OpenAI Responses / Claude / Gemini**，内置跨页角色记忆、漫画术语表、量化主色分析、轮廓感知纯色气泡擦除与无框浮空字四边双线性边缘融合擦除（告别生硬灰贴片与原字重影）；
+- **本地 RT-DETR v4-s INT8 + 多模态漫画 / 图片翻译**：
+  - 本地 ONNX Runtime Web (WASM) 检出气泡与无框嵌字，支持长条漫 1:1.45 重叠滑窗切片；
+  - 识图支持 **OpenAI 兼容 / OpenAI Responses / Claude / Gemini**，内置跨页角色记忆、漫画术语表、主色分析、轮廓感知纯色擦除与无框浮空字四边边缘融合擦除；
   - 内置 **429 个漫画站点与 154 组站点专用选择器**，自动跳过首页封面网格与懒加载还原；支持贴边 `M` 按钮或 `Alt+M` 整章并发预加载（默认 10 并发，超长条漫自动降权至 4 路防限流）、任意网页图片右键「翻译图片 / 还原图片」、悬停按住 `Alt` 瞬切原图对比与 403/401 防盗链 Referer 动态自愈；
   - 支持 **一键清除最近 30 分钟双端缓存**（Popup 底部与设置页均可触发）与 **自动脱敏调试日志中心**（可选通过 Native Host 写入本地 `debug.log`，2MB 自动轮转）。
 - **三大厂四种原生协议 + 无限自定义接口（BYOK）**：
@@ -132,7 +132,7 @@ corepack pnpm build
 详细图文教程请阅读 **[快速上手教程（docs/QUICKSTART.md）](docs/QUICKSTART.md)**：
 
 - **语言、主题、专家预设与译文样式**：`设置 → 基本`（右上角可一键 `中 / EN` 切换界面语言）
-- **配置 AI API Key & 协议格式**：`设置 → 翻译服务`（OpenAI 兼容 / OpenAI Responses / Claude / Gemini / 自定义配置）
+- **配置 AI API Key、协议、网页并发与 RPS**：`设置 → 翻译服务`（OpenAI 兼容 / OpenAI Responses / Claude / Gemini / 自定义配置，高级参数内可调并发与 RPS）
 - **漫画字体、并发、站点白名单、30 分钟清缓存、调试日志**：`设置 → 漫画 / 图片`
 - **视频字幕样式 & Whisper ASR 配置**：`设置 → 视频字幕`
 - **划词、输入框、PDF 与侧边栏**：`设置 → 交互与工具`
@@ -144,7 +144,7 @@ corepack pnpm build
 
 ```bash
 corepack pnpm typecheck   # TypeScript 严格类型检查
-corepack pnpm test        # 全套 Vitest 单元测试（91 个测试文件 / 561 项用例）
+corepack pnpm test        # 全套 Vitest 单元测试
 corepack pnpm build       # Vite 8 + CRXJS 生产构建
 ```
 
