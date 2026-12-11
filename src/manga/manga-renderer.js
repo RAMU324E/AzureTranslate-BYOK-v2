@@ -764,7 +764,9 @@
       else if (d >= 95) isFg[i] = 1;
     }
 
-    // 从搜索框四边对非底色像素做 BFS，排除徽章/底色块外部的页面背景
+    // 从搜索框四边对非底色像素做 BFS，排除徽章/底色块外部的页面背景；
+    // 若搜索边紧贴图片物理接缝（如被切片截断在顶/底边的长条漫文字），不从该接缝边起算排外，
+    // 避免把贴边文字误判成框外背景而裁掉未擦除。
     const outside = new Uint8Array(total);
     const queue = new Int32Array(total);
     let head = 0;
@@ -775,13 +777,17 @@
         queue[tail++] = idx;
       }
     };
+    const seedTop = !(sy0 === 0 && by <= 10);
+    const seedBot = !(sy1 >= ch && by + bh >= ch - 10);
+    const seedLeft = !(sx0 === 0 && bx <= 10);
+    const seedRight = !(sx1 >= cw && bx + bw >= cw - 10);
     for (let x = 0; x < sw; x++) {
-      tryPush(x);
-      tryPush((sh - 1) * sw + x);
+      if (seedTop) tryPush(x);
+      if (seedBot) tryPush((sh - 1) * sw + x);
     }
     for (let y = 0; y < sh; y++) {
-      tryPush(y * sw);
-      tryPush(y * sw + (sw - 1));
+      if (seedLeft) tryPush(y * sw);
+      if (seedRight) tryPush(y * sw + (sw - 1));
     }
     while (head < tail) {
       const idx = queue[head++];

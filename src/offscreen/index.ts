@@ -80,7 +80,10 @@ function analyzeBoxColors(
 
     const totalPixels = rw * rh;
     const stride = totalPixels > 36000 ? 3 : totalPixels > 12000 ? 2 : 1;
-    const counts = new Map<string, number>();
+    const buckets = new Map<
+      string,
+      { count: number; sumR: number; sumG: number; sumB: number }
+    >();
     let sampled = 0;
 
     for (let py = 0; py < rh; py += stride) {
@@ -106,8 +109,16 @@ function analyzeBoxColors(
           qg = Math.min(255, Math.round(g0 / 16) * 16);
           qb = Math.min(255, Math.round(b0 / 16) * 16);
         }
-        const key = `rgb(${qr},${qg},${qb})`;
-        counts.set(key, (counts.get(key) || 0) + 1);
+        const key = `${qr},${qg},${qb}`;
+        const bucket = buckets.get(key);
+        if (bucket) {
+          bucket.count++;
+          bucket.sumR += r0;
+          bucket.sumG += g0;
+          bucket.sumB += b0;
+        } else {
+          buckets.set(key, { count: 1, sumR: r0, sumG: g0, sumB: b0 });
+        }
         sampled++;
       }
     }
@@ -116,21 +127,31 @@ function analyzeBoxColors(
       return { primary: "rgb(255,255,255)", secondary: "rgb(18,18,18)", isComplexBg: false };
     }
 
-    let firstKey = "rgb(255,255,255)";
-    let firstCount = -1;
-    let secondKey = "rgb(18,18,18)";
-    let secondCount = -1;
-    for (const [k, c] of counts.entries()) {
-      if (c > firstCount) {
-        secondKey = firstKey;
-        secondCount = firstCount;
-        firstKey = k;
-        firstCount = c;
-      } else if (c > secondCount) {
-        secondKey = k;
-        secondCount = c;
+    type BucketStat = { count: number; sumR: number; sumG: number; sumB: number };
+    let first: BucketStat | null = null;
+    let second: BucketStat | null = null;
+    for (const stat of buckets.values()) {
+      if (!first || stat.count > first.count) {
+        second = first;
+        first = stat;
+      } else if (!second || stat.count > second.count) {
+        second = stat;
       }
     }
+
+    const bucketToRgb = (stat: BucketStat): string => {
+      const ar = Math.round(stat.sumR / stat.count);
+      const ag = Math.round(stat.sumG / stat.count);
+      const ab = Math.round(stat.sumB / stat.count);
+      if (ar >= 244 && ag >= 244 && ab >= 244) return "rgb(255,255,255)";
+      if (ar <= 5 && ag <= 5 && ab <= 5) return "rgb(0,0,0)";
+      return `rgb(${ar},${ag},${ab})`;
+    };
+
+    const firstKey = first ? bucketToRgb(first) : "rgb(255,255,255)";
+    const firstCount = first ? first.count : 0;
+    const secondKey = second ? bucketToRgb(second) : "rgb(18,18,18)";
+    const secondCount = second ? second.count : 0;
 
     const domRatio = firstCount / sampled;
     const parseLum = (rgb: string) => {
