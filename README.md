@@ -10,7 +10,7 @@
 
 <p align="center">
   <strong>100% 开源净室重构的 BYOK 全场景双语翻译浏览器扩展</strong><br/>
-  网页双语翻译 · RT-DETR 本地漫画/图片视觉精翻 · 视频双语字幕 &amp; Whisper ASR · PDF / 侧边栏 / 划词
+  本地 RT-DETR 漫画/图片视觉精翻 · 网页与 arXiv 论文双语 · 视频双语字幕 &amp; 按需 Whisper ASR · 划词 / 输入框 / PDF
 </p>
 
 <p align="center">
@@ -21,34 +21,60 @@
 
 ---
 
+## 漫画精翻实景对比
+
+> **核心强项**：本地 ONNX Runtime Web（`RT-DETR v4-s INT8`）气泡与无框字检出 + BYOK 多模态大模型精翻，自动保持原图横排/竖排方向、轮廓感知擦除、跨页角色记忆，并约束译文像专业汉化组嵌字一样精炼直白（不夹带括号注释或译者注）。
+
+### 场景一：横竖混排地名框 + 多气泡精准竖排还原
+![漫画精翻对比 - 场景一](docs/images/demo-manga-compare.png)
+
+### 场景二：高反差战斗分镜 + 呐喊气泡与旁白矩形框
+![漫画精翻对比 - 场景二](docs/images/demo-manga-compare-2.png)
+
+---
+
+## 其他场景效果一览
+
+| arXiv 论文双语 & 一键 HTML/PDF 入口 | GitHub 技术文档双语（保留代码块） |
+| :---: | :---: |
+| ![arXiv 双语效果](docs/images/demo-arxiv-bilingual.png) | ![GitHub 双语效果](docs/images/demo-github-bilingual.png) |
+
+| YouTube 双语字幕 & 按需 AI 字幕 | 流式划词词典（音标 + 双语例句 + 朗读） |
+| :---: | :---: |
+| ![YouTube 双语字幕](docs/images/demo-youtube-subtitles.png) | ![流式划词词典](docs/images/demo-selection-dict.png) |
+
+---
+
 ## 核心特性
 
 `byok-translate`（译 BYOK）以纯 TypeScript + Preact + Vite 8 + MV3 净室架构构建，所有配置与 API 密钥仅保存在本地浏览器，无账号体系、无会员弹窗、无远程遥测：
 
-- **赤陶暖纸 / 暖炭双主题**：柔和低眩光的书页浅色与暖炭深色主题（支持浅色 / 深色 / 跟随系统），配套极简双色块 `译 BYOK` 图标、右侧贴边悬浮栏（双色块网页翻译 + `M` 漫画翻译）与直达一级右键菜单。
-- **三大厂四种原生协议 + 全兼容接口**：
-  - 精简无冗余服务入口：原生支持 **OpenAI 兼容（`/chat/completions`）**、**OpenAI Responses 推理格式（`/v1/responses`）**、**Claude (Anthropic)**、**Gemini (Google)**，以及免 Key 的 **Google / 微软翻译**；
-  - 支持无限 `+ 新建自定义配置`（可选协议类型），DeepSeek / OpenRouter / Groq / Ollama / 任意中转直接填写兼容地址即可；
-  - 内置 `reasoningEffort` 翻译思考强度控制（`default / none / minimal / low / medium / high / max`）。
-- **智能场景专家预设 & 术语表**：
-  - 内置 7 套翻译专家预设（通用、技术、学术、社媒、小说、ACG、资讯），默认 **智能自动** 按当前域名与页面语境自动切换风格；
-  - 术语表支持一键导入 `AI / 开发常用词库` 与 `ACG / 轻小说常用词库`，并支持配置 JSON 一键导入导出。
 - **本地 RT-DETR v4-s INT8 + 多模态漫画 / 图片视觉精翻**：
   - 本地 ONNX Runtime Web (WASM) 自动检出气泡与无框自由嵌字，支持超长韩国条漫 1:1.45 重叠滑窗防截断；
-  - 视觉识图阶段同时支持 **OpenAI 兼容 / OpenAI Responses / Claude / Gemini**，内置跨页角色记忆、术语表、量化主色分析、轮廓感知纯色气泡擦除与无框浮空字四边双线性边缘融合擦除（告别生硬灰贴片与原字重影）；
-  - 内置 **429 个漫画站点与专用选择器**，自动过滤首页封面网格与懒加载属性防还原；支持右侧贴边 `M` 按钮或 `Alt+M` 快捷键整章并发预加载（默认 10 并发，超长条漫自动降权至 4 路防限流）、任意网站右键「翻译图片 / 还原图片」、按住 `Alt` 瞬切原图对比与 403/401 防盗链 Referer 动态自愈；
+  - 视觉识图原生支持 **OpenAI 兼容 / OpenAI Responses / Claude / Gemini**，内置跨页角色记忆、漫画术语表、量化主色分析、轮廓感知纯色气泡擦除与无框浮空字四边双线性边缘融合擦除（告别生硬灰贴片与原字重影）；
+  - 内置 **429 个漫画站点与 154 组站点专用选择器**，自动跳过首页封面网格与懒加载还原；支持贴边 `M` 按钮或 `Alt+M` 整章并发预加载（默认 10 并发，超长条漫自动降权至 4 路防限流）、任意网页图片右键「翻译图片 / 还原图片」、悬停按住 `Alt` 瞬切原图对比与 403/401 防盗链 Referer 动态自愈；
   - 支持 **一键清除最近 30 分钟双端缓存**（Popup 底部与设置页均可触发）与 **自动脱敏调试日志中心**（可选通过 Native Host 写入本地 `debug.log`，2MB 自动轮转）。
+- **三大厂四种原生协议 + 无限自定义接口（BYOK）**：
+  - 精简无冗余服务入口：原生支持 **OpenAI 兼容（`/chat/completions`）**、**OpenAI Responses 推理格式（`/v1/responses`）**、**Claude (Anthropic)**、**Gemini (Google)**，以及免 Key 的 **Google / 微软翻译**；
+  - 支持无限 `+ 新建自定义配置`（可选协议类型），DeepSeek / OpenRouter / Groq / Ollama / 任意中转站直接填写即可；
+  - 内置 `reasoningEffort` 翻译思考强度控制（`default / none / minimal / low / medium / high / max`）。
+- **赤陶暖纸 / 暖炭双主题 & 全界面中英一键切换**：
+  - 低眩光暖纸浅色与暖炭深色主题（浅色 / 深色 / 跟随系统），配套极简双色块图标、右侧贴边悬浮栏与直达一级右键菜单；
+  - 完整接入 Chrome 原生 `_locales`（默认简体中文，英文浏览器自动切英文），并在设置页顶部提供 **一键 `中 / EN` 切换**（覆盖 Popup、设置全 9 页、侧边栏、PDF 阅读器、本地字幕工具页与页面浮层）。
 - **视频双语字幕、实时会议字幕 + 按需 Whisper ASR**：
-  - `document_start` 早注入防漏抓，内置 **200 个视频站字幕适配器**（YouTube / Bilibili / Netflix / Disney+ / Twitch / Crunchyroll / Coursera / Udemy / 巴哈姆特动画疯等），并支持实时会议双语字幕（Google Meet / Zoom / Teams 等），完整兼容 WebVTT / SRT / ASS / TTML / JSON3 / XML；
-  - 无字幕 HTML5 `<video>` 与内嵌 iframe 播放器自动展示悬浮「AI 字幕」按钮，按需唤醒本地 `native-asr`（0 常驻后台进程）调用 `ffmpeg` / `yt-dlp` + Groq/OpenAI Whisper 生成双语字幕；
-  - `Alt+[` / `Alt+]` / `Alt+\` 无损实时调轴（不重调 LLM，原生字幕与 ASR 均可用），`Alt+Shift+D` 导出带 UTF-8 BOM 双语 `.srt`。
-- **完整阅读与生产力套件**：内置 **659 条网页站点适配规则**（Reddit / X / GitHub / Bluesky / GitLab / AO3 / Hacker News 等）、**arXiv 论文助手**（摘要页与 HTML 论文一键双语阅读与公式保留）、PDF 双语阅读与导出、本地字幕文件翻译、**流式划词翻译** / 悬停 / 输入框翻译、侧边栏 AI 对话与 AI 写作。
+  - `document_start` 早注入 + YouTube 初始已开 CC 自动探测，内置 **200 个视频站字幕适配器**（YouTube / Netflix / Disney+ / Twitch / Crunchyroll / Coursera / Udemy / 巴哈姆特动画疯等），并支持实时会议双语字幕（Google Meet / Zoom / Teams 等），完整兼容 WebVTT / SRT / ASS / TTML / JSON3 / XML；
+  - 外语无字幕 HTML5 `<video>` 与内嵌 iframe 播放器按需展示悬浮「AI 字幕」按钮，唤醒本地 `native-asr`（0 常驻后台进程）调用 `ffmpeg` / `yt-dlp` + Groq/OpenAI Whisper 生成双语字幕；**国内中文视频站（B 站等）与「从不翻译此站」默认不打扰，绝不乱贴浮标**；
+  - `Alt+[` / `Alt+]` / `Alt+\` 无损实时调轴（不重调 LLM），`Alt+Shift+D` 导出带 UTF-8 BOM 双语 `.srt`。
+- **完整阅读与生产力套件**：
+  - 内置 **659 条网页站点适配规则**（Reddit / X / GitHub / BBC / Bluesky / GitLab / AO3 / Hacker News 等）与 7 套 **智能自动切换** 专家预设；
+  - **arXiv 论文助手**（摘要页一键打开双语 HTML 与双语 PDF，完整保留公式）、本地 PDF 双语阅读与导出、本地字幕文件翻译；
+  - **流式划词翻译与词典**（1–3 秒首字流式输出 + 原语种双语例句 + 原生语音朗读 + 复制反馈）、**输入框默认自动中↔英互译**（连按三空格或 `//zh 文本` 回车，默认关闭常驻浮条防打扰）、侧边栏 AI 对话与 AI 写作。
 
 ---
 
 ## 界面预览
 
-| 基本设置（暖纸浅色） | 漫画 / 图片与调试日志（暖炭深色） |
+| 基本设置（暖纸浅色 · `中 / EN` 切换） | 漫画 / 图片设置（暖炭深色） |
 | :---: | :---: |
 | ![Options Basic Light](docs/images/options-basic-light.png) | ![Options Manga Dark](docs/images/options-manga-dark.png) |
 
@@ -81,11 +107,25 @@ corepack pnpm build
 
 ---
 
+## 默认快捷键
+
+精简后的 8 条中文快捷键（均可在 `chrome://extensions/shortcuts` 自定义）：
+
+| 快捷键 | 功能 |
+| :--- | :--- |
+| `Alt+A` | 翻译 / 还原当前页面 |
+| `Alt+W` | 翻译 / 还原整个页面 |
+| `Alt+T` | 切换双语 / 仅译文 |
+| `Alt+M` | 翻译 / 还原当前漫画章节 |
+| *（按需自定义）* | 翻译当前输入框 / 打开侧边栏翻译 / 切换鼠标悬停直接翻译 / 打开 AI 写作助手 |
+
+---
+
 ## 常用配置入口
 
 详细图文教程请阅读 **[快速上手教程（docs/QUICKSTART.md）](docs/QUICKSTART.md)**：
 
-- **语言、主题、专家预设与译文样式**：`设置 → 基本`
+- **语言、主题、专家预设与译文样式**：`设置 → 基本`（右上角可一键 `中 / EN` 切换界面语言）
 - **配置 AI API Key & 协议格式**：`设置 → 翻译服务`（OpenAI 兼容 / OpenAI Responses / Claude / Gemini / 自定义配置）
 - **漫画字体、并发、站点白名单、30 分钟清缓存、调试日志**：`设置 → 漫画 / 图片`
 - **视频字幕样式 & Whisper ASR 配置**：`设置 → 视频字幕`
@@ -98,7 +138,7 @@ corepack pnpm build
 
 ```bash
 corepack pnpm typecheck   # TypeScript 严格类型检查
-corepack pnpm test        # 全套 Vitest 单元测试（85 个测试文件 / 466 项用例）
+corepack pnpm test        # 全套 Vitest 单元测试（91 个测试文件 / 561 项用例）
 corepack pnpm build       # Vite 8 + CRXJS 生产构建
 ```
 

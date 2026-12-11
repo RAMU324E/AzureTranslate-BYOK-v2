@@ -10,7 +10,7 @@
 
 <p align="center">
   <strong>100% open-source, clean-room BYOK bilingual translation browser extension</strong><br/>
-  Bilingual Web Pages · Local RT-DETR Manga &amp; Image Vision Translation · Video &amp; Live Meeting Subtitles + Whisper ASR · arXiv / PDF / Side Panel / Streaming Selection
+  Local RT-DETR Manga &amp; Image Vision Translation · Bilingual Web &amp; arXiv · Video Subtitles &amp; On-Demand Whisper ASR · Selection / Input / PDF
 </p>
 
 <p align="center">
@@ -21,37 +21,60 @@
 
 ---
 
+## Manga Visual Translation Showcase
+
+> **Core Highlight**: Local ONNX Runtime Web (`RT-DETR v4-s INT8`) speech-bubble & borderless-text detection paired with BYOK multimodal LLM translation — preserving original vertical/horizontal orientation, contour-aware erasure, cross-page character memory, and concise scanlation-grade dialogue without parenthetical translator notes.
+
+### Example 1: Mixed Horizontal Location Box + Crisp Vertical Speech Bubbles
+![Manga Translation Showcase 1](docs/images/demo-manga-compare.png)
+
+### Example 2: High-Contrast Action Panel + Shout Bubbles & Narration Boxes
+![Manga Translation Showcase 2](docs/images/demo-manga-compare-2.png)
+
+---
+
+## Other Scenarios at a Glance
+
+| arXiv Bilingual Reading & One-Click HTML/PDF | GitHub Docs Bilingual (Code Blocks Preserved) |
+| :---: | :---: |
+| ![arXiv Bilingual](docs/images/demo-arxiv-bilingual.png) | ![GitHub Bilingual](docs/images/demo-github-bilingual.png) |
+
+| YouTube Bilingual Subtitles & On-Demand AI Sub | Streaming Selection Dictionary (TTS + Examples) |
+| :---: | :---: |
+| ![YouTube Subtitles](docs/images/demo-youtube-subtitles.png) | ![Selection Dictionary](docs/images/demo-selection-dict.png) |
+
+---
+
 ## Core Features
 
 `byok-translate` (BYOK Translate) is built from scratch with TypeScript + Preact + Vite 8 + Manifest V3. All settings and API keys stay strictly inside your local browser storage — no accounts, no paywall popups, and no remote telemetry:
 
-- **Warm Paper & Warm Charcoal Dual Themes**: Low-glare light and dark themes (Light / Dark / System) paired with a minimal two-tone extension icon, edge-docked floating dock (bilingual web toggle + `M` manga chapter button), native Chrome `_locales` support (Chinese & English), and clean top-level context menus.
+- **Local RT-DETR v4-s INT8 + Multimodal Manga & Image Visual Translation**:
+  - Local ONNX Runtime Web (WASM) detects speech bubbles and borderless floating text, with 1:1.45 overlapping sliding-window slicing for ultra-long vertical webtoons.
+  - Vision translation supports **OpenAI Compatible / OpenAI Responses / Claude / Gemini**, featuring cross-page character memory, manga glossaries, dominant-color quantization, contour-aware bubble erasure, and 4-edge bilinear blending for borderless text.
+  - Built-in support for **429 manga sites and 154 site selector rules** with cover-grid filtering and lazy-load protection; press the edge `M` button or `Alt+M` to batch-translate a whole chapter concurrently (default 10x concurrency, auto-throttled to 4x on long vertical strips), right-click any image for **Translate / Restore image**, hold `Alt` to peek at the original image, and auto-recover from 403/401 hotlink blocks via dynamic session DNR `Referer` rules.
+  - Includes **one-click 30-minute dual-cache purge** (accessible from both Popup and Options) and a **sanitized Debug Log Center** (optional local rotating `debug.log` via Native Host).
 - **Big-3 Native Protocols + Unlimited Custom Endpoints (BYOK)**:
   - Streamlined provider setup with native support for **OpenAI Compatible (`/chat/completions`)**, **OpenAI Responses (`/v1/responses`)**, **Claude (Anthropic)**, and **Gemini (Google)**, plus zero-key **Google / Microsoft** fallback translators.
   - Add unlimited `+ Custom Provider` entries with selectable protocol types — connect DeepSeek, OpenRouter, Groq, Ollama, or any compatible proxy in seconds.
   - Built-in `reasoningEffort` control (`default / none / minimal / low / medium / high / max`) for reasoning models.
-- **Smart Domain Prompt Presets & Glossaries**:
-  - 7 built-in translation presets (General, Technical, Academic, Social, Fiction, ACG, News) with **Smart Auto** switching based on site domain and page context.
-  - One-click built-in glossaries (`AI / Dev` and `ACG / Light Novel`) plus full JSON config import/export.
-- **Local RT-DETR v4-s INT8 + Multimodal Manga & Image Visual Translation**:
-  - Local ONNX Runtime Web (WASM) detects speech bubbles and borderless floating text, with 1:1.45 overlapping sliding-window slicing for ultra-long vertical webtoons.
-  - Vision translation supports **OpenAI Compatible / OpenAI Responses / Claude / Gemini**, featuring cross-page character memory, manga glossaries, dominant-color quantization, contour-aware bubble erasure, and 4-edge bilinear blending for borderless text.
-  - Built-in support for **429 manga sites** with cover-grid filtering and lazy-load protection; press the edge `M` button or `Alt+M` to batch-translate a whole chapter concurrently (default 10x concurrency, auto-throttled to 4x on long vertical strips), right-click any image for **Translate / Restore image**, hold `Alt` to peek at the original image, and auto-recover from 403/401 hotlink blocks via dynamic session DNR `Referer` rules.
-  - Includes **one-click 30-minute dual-cache purge** (accessible from both Popup and Options) and a **sanitized Debug Log Center** (optional local rotating `debug.log` via Native Host).
+- **Warm Paper & Warm Charcoal Dual Themes + Full Bilingual UI Toggle**:
+  - Low-glare light and dark themes (Light / Dark / System) paired with a minimal two-tone extension icon, edge-docked floating dock, and clean top-level context menus.
+  - Native Chrome `_locales` support plus a **one-click `中 / EN` toggle** in the Options header that switches Popup, all 9 Options tabs, Side Panel, PDF reader, Subtitle File translator, and page overlays cleanly.
 - **Video Subtitles, Live Meeting Captions & On-Demand Whisper ASR**:
-  - Early `document_start` injection with built-in adapters for **200 video subtitle sites** (YouTube, Bilibili, Netflix, Disney+, Twitch, Crunchyroll, Coursera, Udemy, and more), plus **live meeting bilingual captions** (Google Meet, Zoom, Microsoft Teams, etc.), supporting WebVTT / SRT / ASS / TTML / JSON3 / XML.
-  - Automatically displays a floating **AI Subtitles** button on captionless HTML5 `<video>` and embedded iframe players, waking a local zero-daemon `native-asr` helper (`ffmpeg` / `yt-dlp` + Groq/OpenAI Whisper) strictly on demand.
+  - Early `document_start` injection with automatic initial-CC capture on YouTube and built-in adapters for **200 video subtitle sites** (YouTube, Netflix, Disney+, Twitch, Crunchyroll, Coursera, Udemy, and more), plus **live meeting bilingual captions** (Google Meet, Zoom, Microsoft Teams, etc.), supporting WebVTT / SRT / ASS / TTML / JSON3 / XML.
+  - Displays a floating **AI Sub** button on foreign captionless HTML5 `<video>` and embedded iframe players to wake the zero-daemon local `native-asr` helper (`ffmpeg` / `yt-dlp` + Groq/OpenAI Whisper) strictly on demand — automatically suppressed on domestic Chinese video sites and any site marked **Never translate**.
   - Lossless real-time subtitle offset tuning (`Alt+[` / `Alt+]` / `Alt+\`) without re-calling the LLM, and one-key bilingual `.srt` export (`Alt+Shift+D`, UTF-8 BOM).
 - **Complete Reading & Productivity Suite**:
-  - **659 built-in web site adaptation rules** (Reddit, X, GitHub, Bluesky, GitLab, AO3, Hacker News, BBC, etc.).
-  - **arXiv Paper Helper** for one-click bilingual abstract and HTML paper reading with inline math (`<math>`) preservation.
-  - Bilingual PDF reader & export, local subtitle file translator, **streaming selection translation**, hover translation, active input box translation, side panel AI chat, and AI writing assistant.
+  - **659 built-in web site adaptation rules** (Reddit, X, GitHub, BBC, Bluesky, GitLab, AO3, Hacker News, etc.) and 7 **Smart Auto** domain prompt presets.
+  - **arXiv Paper Helper** for one-click bilingual abstract, HTML, and PDF reading with inline math preservation; built-in bilingual PDF reader & local `.srt`/`.vtt`/`.ass` file translator.
+  - **Streaming selection translation & dictionary** (bilingual example sentences, native Web Speech read-aloud, copy feedback), **auto bidirectional input box translation** (triple-space or `//zh <text>` + Enter, unobtrusive with floating bar off by default), side panel AI chat, and AI writing assistant.
 
 ---
 
-## Screenshots
+## UI Screenshots
 
-| Basic Options (Warm Paper Light) | Manga / Image & Debug Logs (Warm Charcoal Dark) |
+| Basic Options (Warm Paper Light · `中 / EN`) | Manga / Image Options (Warm Charcoal Dark) |
 | :---: | :---: |
 | ![Options Basic Light](docs/images/options-basic-light.png) | ![Options Manga Dark](docs/images/options-manga-dark.png) |
 
@@ -65,7 +88,7 @@
 
 ### Option 1: Download Prebuilt Release ZIP (Recommended)
 
-1. Download the latest `byok-translate-*.zip` from [Releases](https://github.com/RAMU324E/byok-translate/releases) and extract it to a permanent folder.
+1. Download the latest `byok-translate-v0.1.0.zip` from [Releases](https://github.com/RAMU324E/byok-translate/releases) and extract it to a permanent folder.
 2. Open your browser's extension page (`chrome://extensions` or `edge://extensions`) and enable **Developer mode**.
 3. Click **Load unpacked** and select the extracted folder.
 
@@ -86,7 +109,7 @@ Load the generated `dist/` directory as an unpacked extension in Chrome or Edge.
 
 ## Keyboard Shortcuts
 
-Default shortcuts (customizable at `chrome://extensions/shortcuts`):
+8 streamlined shortcuts (all customizable at `chrome://extensions/shortcuts`):
 
 | Shortcut | Action |
 | :--- | :--- |
@@ -100,11 +123,11 @@ Default shortcuts (customizable at `chrome://extensions/shortcuts`):
 
 ## Configuration Overview
 
-- **Languages, Theme, Presets & Styles**: `Options → Basic`
+- **Languages, Theme, Presets & Styles**: `Options → General` (use the top-right `中 / EN` button to switch UI language anytime)
 - **AI API Keys & Protocols**: `Options → Services` (OpenAI Compatible / OpenAI Responses / Claude / Gemini / Custom Providers)
 - **Manga Fonts, Concurrency, Site Rules, 30-Min Cache Purge & Debug Logs**: `Options → Manga / Image`
-- **Video Subtitles & Whisper ASR**: `Options → Video Subtitles`
-- **Selection, Input Box, PDF & Side Panel**: `Options → Interaction & Tools`
+- **Video Subtitles & Whisper ASR**: `Options → Video subtitles`
+- **Selection, Input Box, PDF & Side Panel**: `Options → Interactions & Tools`
 - **Local Audio Extraction for Captionless Videos**: Run `native-asr/install-native-host.bat`
 
 ---
@@ -113,7 +136,7 @@ Default shortcuts (customizable at `chrome://extensions/shortcuts`):
 
 ```bash
 corepack pnpm typecheck   # Strict TypeScript check
-corepack pnpm test        # Vitest unit test suite
+corepack pnpm test        # Vitest unit test suite (91 test files / 561 tests)
 corepack pnpm build       # Vite 8 + CRXJS production build
 ```
 
