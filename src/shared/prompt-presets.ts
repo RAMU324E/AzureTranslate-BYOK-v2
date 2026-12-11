@@ -43,7 +43,7 @@ export const PROMPT_PRESETS: readonly PromptPresetMeta[] = [
     shortLabel: "学术论文",
     description: "适合 arXiv、期刊与科研文献，行文严谨并保留公式与引文",
     styleGuide:
-      "Formal, rigorous scholarly prose for research papers and journals. Use established domain terminology and objective academic syntax; preserve LaTeX/math formulas, variables, citations, statistical metrics, and standard abbreviations verbatim without altering notation or adding explanatory notes.",
+      "Formal, rigorous scholarly prose for research papers and journals. Use established domain terminology and objective academic syntax; keep universally accepted CS/ML/STEM identifiers and model/method names (e.g. Transformer, Attention, LoRA, RLHF, Zero-shot, Ablation) in standard convention rather than inventing awkward literal coinages; preserve LaTeX/math formulas, variables, citations, statistical metrics, and abbreviations verbatim without adding explanatory notes.",
   },
   {
     id: "social",
@@ -67,7 +67,7 @@ export const PROMPT_PRESETS: readonly PromptPresetMeta[] = [
     shortLabel: "ACG游戏",
     description: "适合 Steam、Pixiv 与二次元社区，贴合动画、漫画与游戏用语",
     styleGuide:
-      "Authentic anime, manga, light-novel, and gaming localization. Render dialogue in punchy, natural spoken register suited to character archetypes and emotional beats; use established ACG/gaming terms for skills, builds, quests, stats, and tropes without stiff calques or parenthetical glossary notes.",
+      "Authentic anime, manga, light-novel, fanart creator, and gaming localization. Render dialogue and creator captions in punchy, natural spoken register suited to character archetypes, honorific nuances, and emotional beats; use established ACG, fandom, and gaming terms (skills, builds, quests, stats, tropes) without stiff calques or parenthetical glossary notes.",
   },
   {
     id: "news",
@@ -210,6 +210,18 @@ const DOMAIN_PRESET_RULES: ReadonlyArray<{
       "kotaku.com",
       "polygon.com",
       "nicovideo.jp",
+      "webtoons.com",
+      "kakaopage.com",
+      "bookwalker.jp",
+      "cmoa.jp",
+      "melonbooks.co.jp",
+      "toranoana.jp",
+      "dmm.co.jp",
+      "hoyolab.com",
+      "danbooru.donmai.us",
+      "gelbooru.com",
+      "yande.re",
+      "komiic.com",
     ],
   },
   {
@@ -303,11 +315,31 @@ const DOMAIN_PRESET_RULES: ReadonlyArray<{
       "archlinux.org",
       "openai.com",
       "anthropic.com",
+      "deepseek.com",
+      "mistral.ai",
+      "x.ai",
+      "ai.google.dev",
+      "ollama.com",
+      "vllm.ai",
+      "langchain.com",
+      "pytorch.org",
+      "tensorflow.org",
+      "svelte.dev",
+      "astro.build",
+      "tailwindcss.com",
+      "bun.sh",
+      "deno.com",
+      "pnpm.io",
+      "biomejs.dev",
+      "supabase.com",
+      "prisma.io",
     ],
   },
 ];
 
 const DOCS_TECH_EXCLUDED_HOSTS = new Set(["docs.google.com"]);
+const ACG_MANGA_HOST_PATTERN =
+  /(?:manga|webtoon|manhwa|manhua|rawkuma|weloma|newtoki|manatoki|booktoki|toonkor|nhentai|hitomi)/;
 
 function normalizeHostname(hostname: string): string {
   return hostname
@@ -352,6 +384,10 @@ export function resolvePromptPreset(
     /^(?:docs|doc|developer|developers)\./.test(host)
   ) {
     return "tech";
+  }
+
+  if (ACG_MANGA_HOST_PATTERN.test(host)) {
+    return "acg";
   }
 
   return "general";

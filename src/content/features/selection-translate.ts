@@ -4,7 +4,7 @@ import {
   type AssistantClient,
 } from "../../shared/k-assistant";
 import type { LangCode } from "../../shared/types";
-import { setUiLocaleOverride, t } from "../../ui/shared/i18n";
+import { languageName, setUiLocaleOverride, t } from "../../ui/shared/i18n";
 import type { FeatureContext } from "./context";
 import { withKDefaults } from "../../shared/k-types";
 
@@ -30,7 +30,7 @@ export interface SelectionOptions {
   speech?: SpeechSynthesis;
 }
 
-export const DICTIONARY_PROMPT = `Return ONLY raw compact JSON (no markdown fences, no commentary) with exact keys: {"word":"","phonetic":"","parts":[{"partOfSpeech":"","definitions":[""],"examples":[""]}]}. Give 1-2 crisp, accurate definitions in the target language without wordy filler or redundant synonym notes. Each "examples" array (at most 1 short item per part) must hold one natural, idiomatic sentence in the original word's language followed by its concise target-language translation in parentheses (e.g. "The compiled binary runs twice as fast. （编译后的二进制文件运行速度快了一倍。）").`;
+export const DICTIONARY_PROMPT = `Return ONLY raw compact JSON (no markdown fences, no commentary) with exact keys: {"word":"","phonetic":"","parts":[{"partOfSpeech":"","definitions":[""],"examples":[""]}]}. Format "phonetic" as standard IPA wrapped in slashes (e.g. "/kəmˈpaɪld/", or kana reading for Japanese words). Localize "partOfSpeech" into the target language (e.g. "形容词", "动词" for Chinese; "adj.", "verb" for English). Give 1-2 crisp, accurate definitions in the target language without wordy filler or redundant synonym notes. Each "examples" array (at most 1 short item per part) must hold one natural, idiomatic sentence in the original word's language followed by its concise target-language translation in parentheses (e.g. "The compiled binary runs twice as fast. （编译后的二进制文件运行速度快了一倍。）").`;
 
 const SELECTION_TIMEOUT_MS = 35_000;
 
@@ -363,11 +363,12 @@ export function init(
         result.textContent = partial;
       };
 
+      const targetLabel = `${languageName(config.targetLanguage)} (${config.targetLanguage})`;
       const rawRequest = useDictionary
         ? runAssistant(assistant, {
             kind: "dictionary",
             text,
-            instruction: `${DICTIONARY_PROMPT} Target language: ${config.targetLanguage}. Write every definition and every parenthetical example translation strictly in ${config.targetLanguage}.`,
+            instruction: `${DICTIONARY_PROMPT} Target language: ${targetLabel}. Write "partOfSpeech", every definition, and every parenthetical example translation strictly in ${targetLabel}.`,
             service: config.service,
             from: config.sourceLanguage,
             to: config.targetLanguage,

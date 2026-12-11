@@ -19,6 +19,7 @@ import {
   type ServiceInfo,
   type TranslateMessage,
 } from "../shared/messages";
+import { glossaryForDomain } from "../content/controller/patterns";
 import {
   getPromptPresetMeta,
   resolvePromptPreset,
@@ -150,19 +151,36 @@ async function openConfiguredSidePanel(tabId: number): Promise<boolean> {
   return true;
 }
 
+function senderHostname(url?: string): string {
+  if (!url) return "";
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.hostname
+      : "";
+  } catch {
+    return "";
+  }
+}
+
 async function runAssistantRequest(
   request: AssistantRequest,
   signal = new AbortController().signal,
+  tabUrl?: string,
 ): Promise<string> {
   const { service, config } = await configuredService(request.service);
   if (request.kind === "translate") {
-    const promptPreset = resolvePromptPreset(config.promptPreset);
+    const host = senderHostname(tabUrl);
+    const promptPreset = resolvePromptPreset(config.promptPreset, host || undefined);
+    const domainGlossary = glossaryForDomain(config.glossaries, host).map(
+      ({ k, v }) => ({ k, v }),
+    );
     const result = await service.translate(
       {
         texts: [request.text],
         from: request.from ?? config.sourceLanguage,
         to: request.to ?? config.targetLanguage,
-        glossary: config.glossaries,
+        glossary: domainGlossary,
         promptPreset,
         variant: "selection",
       },
@@ -258,7 +276,11 @@ browser.runtime.onMessage.addListener(
       case "openOptions":
         return browser.runtime.openOptionsPage().then(() => ({ opened: true }));
       case "assistantRequest":
-        return runAssistantRequest(request.request).then((text) => ({ text }));
+        return runAssistantRequest(
+          request.request,
+          undefined,
+          sender?.tab?.url,
+        ).then((text) => ({ text }));
       case "getAssistantCapabilities":
         return configuredService(request.serviceId).then(({ service }) => ({
           streaming: typeof service.onPartial === "function",
@@ -336,11 +358,18 @@ browser.runtime.onConnect.addListener((port) => {
             });
           }
         };
-        const promptPreset = resolvePromptPreset(config.promptPreset);
+        const host = senderHostname(port.sender?.tab?.url);
+        const promptPreset = resolvePromptPreset(
+          config.promptPreset,
+          host || undefined,
+        );
         const presetMeta =
           promptPreset !== "general"
             ? getPromptPresetMeta(promptPreset)
             : undefined;
+        const domainGlossary = glossaryForDomain(config.glossaries, host).map(
+          ({ k, v }) => ({ k, v }),
+        );
         const streamingRequest: AssistantRequest =
           request.kind === "translate" && !request.instruction?.trim()
             ? {
@@ -349,12 +378,17 @@ browser.runtime.onConnect.addListener((port) => {
                   request.from ?? config.sourceLanguage,
                   request.to ?? config.targetLanguage,
                   presetMeta,
+                  domainGlossary,
                 ),
               }
             : request;
         const text = service.onPartial
           ? await service.onPartial(streamingRequest, emit, controller.signal)
-          : await runAssistantRequest(request, controller.signal);
+          : await runAssistantRequest(
+              request,
+              controller.signal,
+              port.sender?.tab?.url,
+            );
         if (!disconnected) {
           port.postMessage({
             type: "assistantPartial",
