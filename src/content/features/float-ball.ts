@@ -65,7 +65,7 @@ export function init(ctx: FeatureContext): () => void {
   host.style.cssText = [
     "position:fixed",
     "top:50%",
-    ctx.config.floatBall.position === "left" ? "left:8px" : "right:8px",
+    ctx.config.floatBall.position === "left" ? "left:0" : "right:0",
     "transform:translateY(-50%)",
     "z-index:2147483647",
   ].join(";");
@@ -75,63 +75,61 @@ export function init(ctx: FeatureContext): () => void {
     <style>
       :host {
         color-scheme: light dark;
-        font-family: system-ui, -apple-system, "PingFang SC", "Segoe UI", sans-serif;
-        --fb-dock-bg: rgba(253, 250, 245, 0.92);
-        --fb-dock-border: rgba(140, 120, 102, 0.24);
-        --fb-surface: rgba(253, 250, 245, 0.96);
-        --fb-border: rgba(140, 120, 102, 0.24);
-        --fb-text: #26211e;
-        --fb-muted: #786b61;
-        --fb-hover: rgba(181, 73, 53, 0.08);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI Variable", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+        -webkit-font-smoothing: antialiased;
+        --fb-dock-bg: rgba(252, 250, 247, 0.94);
+        --fb-dock-border: rgba(38, 33, 30, 0.11);
+        --fb-surface: rgba(255, 253, 250, 0.98);
+        --fb-border: rgba(38, 33, 30, 0.12);
+        --fb-text: #24201d;
+        --fb-muted: #766d66;
+        --fb-hover: rgba(38, 33, 30, 0.06);
         --fb-accent: #b54935;
-        --fb-accent-hover: #9b3b2a;
-        --fb-active-bg: rgba(181, 73, 53, 0.12);
+        --fb-active-bg: rgba(181, 73, 53, 0.1);
         --fb-active-text: #b54935;
         --fb-accent-ring: rgba(181, 73, 53, 0.34);
-        --fb-divider: rgba(140, 120, 102, 0.18);
+        --fb-divider: rgba(38, 33, 30, 0.08);
         --fb-badge-bg: #b54935;
         --fb-badge-text: #faf6f0;
-        --fb-dock-shadow: 0 8px 22px rgba(38, 28, 20, 0.12), 0 1px 3px rgba(38, 28, 20, 0.08);
-        --fb-shadow: 0 12px 30px rgba(38, 28, 20, 0.16), 0 2px 6px rgba(38, 28, 20, 0.08);
+        --fb-dock-shadow: -2px 4px 16px rgba(20, 16, 12, 0.12);
+        --fb-shadow: 0 8px 24px rgba(20, 16, 12, 0.14), 0 1px 3px rgba(20, 16, 12, 0.06);
       }
       :host([data-theme="dark"]) {
-        --fb-dock-bg: rgba(28, 25, 23, 0.90);
-        --fb-dock-border: rgba(220, 200, 185, 0.14);
-        --fb-surface: rgba(28, 25, 23, 0.95);
-        --fb-border: rgba(220, 200, 185, 0.14);
-        --fb-text: #ece6df;
-        --fb-muted: #a6998e;
-        --fb-hover: rgba(212, 132, 106, 0.12);
+        --fb-dock-bg: rgba(28, 27, 26, 0.92);
+        --fb-dock-border: rgba(255, 255, 255, 0.1);
+        --fb-surface: rgba(30, 29, 28, 0.96);
+        --fb-border: rgba(255, 255, 255, 0.1);
+        --fb-text: #e8e5e0;
+        --fb-muted: #98928b;
+        --fb-hover: rgba(255, 255, 255, 0.08);
         --fb-accent: #d4846a;
-        --fb-accent-hover: #df957d;
-        --fb-active-bg: rgba(212, 132, 106, 0.16);
-        --fb-active-text: #d4846a;
+        --fb-active-bg: rgba(212, 132, 106, 0.14);
+        --fb-active-text: #e0967e;
         --fb-accent-ring: rgba(212, 132, 106, 0.36);
-        --fb-divider: rgba(220, 200, 185, 0.14);
+        --fb-divider: rgba(255, 255, 255, 0.08);
         --fb-badge-bg: #d4846a;
         --fb-badge-text: #1c1917;
-        --fb-dock-shadow: 0 10px 26px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.28);
-        --fb-shadow: 0 14px 34px rgba(0, 0, 0, 0.50), 0 2px 8px rgba(0, 0, 0, 0.32);
+        --fb-dock-shadow: -2px 6px 20px rgba(0, 0, 0, 0.38);
+        --fb-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 1px 4px rgba(0, 0, 0, 0.28);
       }
       @media (prefers-color-scheme: dark) {
         :host(:not([data-theme="light"])) {
-          --fb-dock-bg: rgba(28, 25, 23, 0.90);
-          --fb-dock-border: rgba(220, 200, 185, 0.14);
-          --fb-surface: rgba(28, 25, 23, 0.95);
-          --fb-border: rgba(220, 200, 185, 0.14);
-          --fb-text: #ece6df;
-          --fb-muted: #a6998e;
-          --fb-hover: rgba(212, 132, 106, 0.12);
+          --fb-dock-bg: rgba(28, 27, 26, 0.92);
+          --fb-dock-border: rgba(255, 255, 255, 0.1);
+          --fb-surface: rgba(30, 29, 28, 0.96);
+          --fb-border: rgba(255, 255, 255, 0.1);
+          --fb-text: #e8e5e0;
+          --fb-muted: #98928b;
+          --fb-hover: rgba(255, 255, 255, 0.08);
           --fb-accent: #d4846a;
-          --fb-accent-hover: #df957d;
-          --fb-active-bg: rgba(212, 132, 106, 0.16);
-          --fb-active-text: #d4846a;
+          --fb-active-bg: rgba(212, 132, 106, 0.14);
+          --fb-active-text: #e0967e;
           --fb-accent-ring: rgba(212, 132, 106, 0.36);
-          --fb-divider: rgba(220, 200, 185, 0.14);
+          --fb-divider: rgba(255, 255, 255, 0.08);
           --fb-badge-bg: #d4846a;
           --fb-badge-text: #1c1917;
-          --fb-dock-shadow: 0 10px 26px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.28);
-          --fb-shadow: 0 14px 34px rgba(0, 0, 0, 0.50), 0 2px 8px rgba(0, 0, 0, 0.32);
+          --fb-dock-shadow: -2px 6px 20px rgba(0, 0, 0, 0.38);
+          --fb-shadow: 0 10px 28px rgba(0, 0, 0, 0.48), 0 1px 4px rgba(0, 0, 0, 0.28);
         }
       }
       button { font: inherit; }
@@ -143,37 +141,37 @@ export function init(ctx: FeatureContext): () => void {
       .dock {
         position: relative;
         width: 34px;
-        padding: 3px;
+        padding: 4px 3px 4px 4px;
         box-sizing: border-box;
         display: flex;
         flex-direction: column;
         align-items: center;
         gap: 3px;
-        border-radius: 11px;
+        border-radius: 10px 0 0 10px;
         border: 1px solid var(--fb-dock-border);
+        border-right: 0;
         background: var(--fb-dock-bg);
-        backdrop-filter: blur(10px);
-        -webkit-backdrop-filter: blur(10px);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
         box-shadow: var(--fb-dock-shadow);
-        opacity: 0.82;
-        transform: translateX(4px);
-        transition:
-          opacity 160ms ease,
-          transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
-          box-shadow 160ms ease,
-          border-color 160ms ease;
+        opacity: 0.78;
+        transition: opacity 150ms ease, box-shadow 150ms ease;
       }
       :host([data-side="left"]) .dock {
-        transform: translateX(-4px);
+        padding: 4px 4px 4px 3px;
+        border-radius: 0 10px 10px 0;
+        border-right: 1px solid var(--fb-dock-border);
+        border-left: 0;
       }
       :host([data-positioned="true"]) .dock {
-        transform: translateX(0);
+        padding: 4px;
+        border-radius: 10px;
+        border: 1px solid var(--fb-dock-border);
       }
       .wrap:hover .dock,
       .wrap:focus-within .dock,
       .dock[data-active="true"] {
         opacity: 1;
-        transform: translateX(0);
       }
       .slot {
         position: relative;
@@ -220,7 +218,7 @@ export function init(ctx: FeatureContext): () => void {
       .m-btn:hover,
       .m-btn:focus-visible {
         background: var(--fb-hover);
-        color: var(--fb-accent);
+        color: var(--fb-text);
         outline: none;
       }
       .ball:active {
@@ -288,23 +286,24 @@ export function init(ctx: FeatureContext): () => void {
       }
       .menu {
         position: absolute;
-        right: 42px;
+        right: 40px;
         top: 50%;
         transform: translateY(-50%);
-        min-width: 168px;
-        padding: 5px;
+        min-width: 136px;
+        padding: 4px;
         border: 1px solid var(--fb-border);
-        border-radius: 10px;
+        border-radius: 8px;
         background: var(--fb-surface);
-        backdrop-filter: blur(12px);
-        -webkit-backdrop-filter: blur(12px);
+        backdrop-filter: blur(14px);
+        -webkit-backdrop-filter: blur(14px);
         box-shadow: var(--fb-shadow);
       }
       :host([data-side="left"]) .menu {
-        left: 42px;
+        left: 40px;
         right: auto;
       }
-      .menu[hidden] {
+      .menu[hidden],
+      .menu button[hidden] {
         display: none;
       }
       .menu button {
@@ -314,31 +313,32 @@ export function init(ctx: FeatureContext): () => void {
         gap: 8px;
         width: 100%;
         border: 0;
-        border-radius: 6px;
-        padding: 7px 10px;
+        border-radius: 5px;
+        padding: 5px 9px;
         color: var(--fb-text);
         background: transparent;
         text-align: left;
-        font-size: 12.5px;
-        line-height: 1.35;
+        font-size: 12px;
+        font-weight: 450;
+        line-height: 1.4;
         cursor: pointer;
         white-space: nowrap;
-        transition: background-color 110ms ease, color 110ms ease;
+        transition: background-color 100ms ease, color 100ms ease;
       }
       .menu button:hover,
       .menu button:focus-visible {
         background: var(--fb-hover);
-        color: var(--fb-accent);
+        color: var(--fb-text);
         outline: none;
       }
       .menu button[aria-checked="true"] {
         background: var(--fb-active-bg);
         color: var(--fb-active-text);
-        font-weight: 600;
+        font-weight: 550;
       }
       .menu .divider {
         height: 1px;
-        margin: 4px 6px;
+        margin: 3px 6px;
         background: var(--fb-divider);
       }
       @keyframes fbTerracottaPulse {
@@ -398,6 +398,9 @@ export function init(ctx: FeatureContext): () => void {
   const menu = shadow.querySelector<HTMLElement>(".menu")!;
   const toggleModeBtn = menu.querySelector<HTMLButtonElement>(
     '[data-action="toggle-mode"]',
+  )!;
+  const translateMangaBtn = menu.querySelector<HTMLButtonElement>(
+    '[data-action="translate-manga"]',
   )!;
   const alwaysSiteBtn = menu.querySelector<HTMLButtonElement>(
     '[data-action="always-site"]',
@@ -469,6 +472,7 @@ export function init(ctx: FeatureContext): () => void {
     mangaBusy = false;
     slotDivider.hidden = true;
     mangaSlot.hidden = true;
+    translateMangaBtn.hidden = false;
     mangaButton.setAttribute("aria-pressed", "false");
     mangaButton.dataset.busy = "0";
     mangaBadge.textContent = "";
@@ -483,6 +487,7 @@ export function init(ctx: FeatureContext): () => void {
     mangaClickHandler = options.onClick;
     slotDivider.hidden = false;
     mangaSlot.hidden = false;
+    translateMangaBtn.hidden = true;
     const initial = options.initialState ?? options.getState?.();
     if (initial) {
       applyMangaState(initial);
