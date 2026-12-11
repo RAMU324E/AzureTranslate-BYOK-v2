@@ -22,6 +22,7 @@ const browserMock = vi.hoisted(() => {
     activatedListeners,
     updatedListeners,
     runtime: {
+      openOptionsPage: vi.fn(),
       onMessage: {
         addListener: vi.fn((listener: (message: unknown) => void) =>
           messageListeners.add(listener),
@@ -79,12 +80,14 @@ import { withKDefaults } from "../../src/shared/k-types";
 import { SidePanel } from "../../src/ui/sidepanel/index";
 
 let storage: Record<string, unknown>;
+let writeTextMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   storage = { config: withKDefaults(DEFAULT_CONFIG), kSidePanelHistory: [] };
   browserMock.messageListeners.clear();
   browserMock.activatedListeners.clear();
   browserMock.updatedListeners.clear();
+  browserMock.runtime.openOptionsPage.mockReset();
   browserMock.tabs.query
     .mockReset()
     .mockResolvedValue([
@@ -100,15 +103,9 @@ beforeEach(() => {
   browserMock.tabs.sendMessage
     .mockReset()
     .mockImplementation(async (_id, message) => {
-      if (message.type === "getPageState") {
-        return {
-          title: "Article",
-          url: "https://example.com/article",
-          translated: false,
-        };
-      }
-      if (message.type === "getSelectionText")
+      if (message.type === "getSelectionText") {
         return { text: "selected sentence" };
+      }
       return undefined;
     });
   browserMock.storage.local.get.mockReset().mockImplementation(async (key) => ({
@@ -121,110 +118,134 @@ beforeEach(() => {
     });
   browserMock.storage.onChanged.addListener.mockReset();
   browserMock.storage.onChanged.removeListener.mockReset();
+
+  writeTextMock = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: { writeText: writeTextMock },
+  });
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 describe("SidePanel", () => {
-  it("streams translation, stores history, chats about the page selection, and toggles the page", async () => {
+  it("renders 2 tabs only, translates via Ctrl+Enter, copies output with feedback, and clears history", async () => {
     const assistant: AssistantClient = {
       complete: vi.fn().mockResolvedValue("fallback"),
       supportsStreaming: vi.fn().mockResolvedValue(true),
       stream: vi.fn().mockImplementation(async (request, onPartial) => {
-        const response = request.kind === "translate" ? "你好" : "解释结果";
-        onPartial(response.slice(0, 1));
+        const response =
+          request.kind === "translate" ? "你好，世界" : "解释结果";
+        onPartial(response.slice(0, 2));
         onPartial(response);
         return response;
       }),
     };
-    render(<SidePanel assistant={assistant} />);
+    const { container } = render(<SidePanel assistant={assistant} />);
 
     const source = await screen.findByLabelText("输入要翻译的文字");
-    fireEvent.input(source, { target: { value: "hello" } });
-    fireEvent.click(screen.getByRole("button", { name: "翻译文字" }));
-    await screen.findByText("你好");
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent)).toEqual([
+      "文本快译",
+      "AI 追问",
+    ]);
+    expect(screen.queryByRole("tab", { name: "页面" })).toBeNull();
+
+    // Settings icon opens options page
+    fireEvent.click(screen.getByRole("button", { name: "设置" }));
+    expect(browserMock.runtime.openOptionsPage).toHaveBeenCalledOnce();
+
+    // Ctrl+Enter submits translation
+    fireEvent.input(source, { target: { value: "hello world" } });
+    fireEvent.keyDown(source, { key: "Enter", ctrlKey: true });
+
+    await waitFor(() =>
+      expect(container.querySelector(".side-output")?.textContent).toBe(
+        "你好，世界",
+      ),
+    );
     await waitFor(() =>
       expect(storage.kSidePanelHistory).toEqual([
-        expect.objectContaining({ source: "hello", translation: "你好" }),
+        expect.objectContaining({
+          source: "hello world",
+          translation: "你好，世界",
+        }),
       ]),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "解释这段" }));
-    await screen.findByText("解释结果");
-    expect(browserMock.tabs.sendMessage).toHaveBeenCalledWith(8, {
-      type: "getSelectionText",
-    });
-
-    fireEvent.click(screen.getByRole("tab", { name: "页面" }));
-    const translatePage = await screen.findByRole("button", { name: "翻译" });
-    fireEvent.click(translatePage);
+    // Copy output feedback
+    const copyBtn = screen.getByRole("button", { name: "复制" });
+    fireEvent.click(copyBtn);
     await waitFor(() =>
-      expect(browserMock.tabs.sendMessage).toHaveBeenCalledWith(8, {
-        type: "toggleTranslate",
-        tabId: 8,
-      }),
+      expect(writeTextMock).toHaveBeenCalledWith("你好，世界"),
     );
-    expect(screen.getByRole("button", { name: "显示原文" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "已复制" })).toBeTruthy();
+
+    // Clear input resets composer and output card
+    fireEvent.click(screen.getByRole("button", { name: "清空输入" }));
+    expect((source as HTMLTextAreaElement).value).toBe("");
+    expect(container.querySelector(".side-output-card")).toBeNull();
+
+    // Clear history removes saved items
+    fireEvent.click(screen.getByRole("button", { name: "清空记录" }));
+    await screen.findByText("暂无翻译历史");
+    await waitFor(() => expect(storage.kSidePanelHistory).toEqual([]));
   });
 
-  it("refreshes tracked tab metadata and translated state on tab activation and navigation", async () => {
+  it("switches to AI Ask on Explain selection, supports quick summarize & Ctrl+Enter chat, and tracks active tab changes", async () => {
     const assistant: AssistantClient = {
-      complete: vi.fn().mockResolvedValue("ok"),
+      complete: vi.fn().mockImplementation(async (request) => {
+        if (request.text.includes("总结")) return "要点总结结果";
+        if (request.text.includes("追问一句")) return "追问回答";
+        return "选中段落解释";
+      }),
+      supportsStreaming: vi.fn().mockResolvedValue(false),
     };
     const { unmount } = render(<SidePanel assistant={assistant} />);
+    await screen.findByLabelText("输入要翻译的文字");
 
-    fireEvent.click(await screen.findByRole("tab", { name: "页面" }));
-    await screen.findByText("Article");
-
-    browserMock.tabs.get.mockResolvedValueOnce({
-      id: 19,
-      title: "Second Tab",
-      url: "https://docs.example.com/guide",
-    });
+    // Switch active tab to tab 19 before explaining selection
     browserMock.tabs.sendMessage.mockImplementation(async (id, message) => {
-      if (id === 19 && message.type === "getPageState") {
-        return {
-          title: "Second Tab",
-          url: "https://docs.example.com/guide",
-          translated: true,
-        };
+      if (id === 19 && message.type === "getSelectionText") {
+        return { text: "tab 19 selection" };
       }
-      return undefined;
+      return { text: "" };
     });
     for (const listener of browserMock.activatedListeners) {
       listener({ tabId: 19 });
     }
 
-    await screen.findByText("Second Tab");
-    expect(screen.getByRole("button", { name: "显示原文" })).toBeTruthy();
-
-    browserMock.tabs.sendMessage.mockImplementationOnce(async (_id, message) => {
-      if (message.type === "getPageState") {
-        return {
-          title: "Navigated Page",
-          url: "https://docs.example.com/next",
-          translated: false,
-        };
-      }
-      return undefined;
+    fireEvent.click(screen.getByRole("button", { name: "解释这段" }));
+    await screen.findByText("选中段落解释");
+    expect(browserMock.tabs.sendMessage).toHaveBeenCalledWith(19, {
+      type: "getSelectionText",
     });
-    for (const listener of browserMock.updatedListeners) {
-      listener(
-        19,
-        { status: "complete", url: "https://docs.example.com/next" },
-        { id: 19, title: "Navigated Page", url: "https://docs.example.com/next" },
-      );
-    }
+    expect(
+      screen.getByRole("tab", { name: "AI 追问" }).getAttribute("aria-selected"),
+    ).toBe("true");
 
-    await screen.findByText("Navigated Page");
-    expect(screen.getByRole("button", { name: "翻译" })).toBeTruthy();
+    // Ctrl+Enter sends follow-up chat message
+    const chatBox = screen.getByLabelText("输入消息");
+    fireEvent.input(chatBox, { target: { value: "追问一句" } });
+    fireEvent.keyDown(chatBox, { key: "Enter", ctrlKey: true });
+    await screen.findByText("追问回答");
+
+    // Clear chat returns to empty state with quick action pills
+    fireEvent.click(screen.getByRole("button", { name: "清空对话" }));
+    await screen.findByText("针对网页或问题随时追问");
+    fireEvent.click(screen.getByRole("button", { name: "提炼选中内容要点" }));
+    await screen.findByText("要点总结结果");
 
     unmount();
+    expect(browserMock.messageListeners.size).toBe(0);
     expect(browserMock.activatedListeners.size).toBe(0);
     expect(browserMock.updatedListeners.size).toBe(0);
   });
 
-  it("syncs document.title and html lang for zh-CN and en uiLanguage", async () => {
+  it("syncs document.title, html lang, and localized labels for zh-CN and en uiLanguage", async () => {
     const assistant: AssistantClient = {
       complete: vi.fn().mockResolvedValue("ok"),
     };
@@ -232,6 +253,8 @@ describe("SidePanel", () => {
     await screen.findByLabelText("输入要翻译的文字");
     expect(document.title).toBe("译 BYOK");
     expect(document.documentElement.lang).toBe("zh-CN");
+    expect(screen.getByRole("tab", { name: "文本快译" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "AI 追问" })).toBeTruthy();
     first.unmount();
 
     storage.config = {
@@ -242,5 +265,8 @@ describe("SidePanel", () => {
     await screen.findByLabelText("Enter text to translate");
     expect(document.title).toBe("BYOK Translate");
     expect(document.documentElement.lang).toBe("en");
+    expect(screen.getByRole("tab", { name: "Quick Translate" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "AI Ask" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Explain this" })).toBeTruthy();
   });
 });

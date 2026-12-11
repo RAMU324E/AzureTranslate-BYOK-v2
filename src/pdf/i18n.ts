@@ -31,7 +31,14 @@ export type PdfI18nKey =
   | "exportWait"
   | "exportFailed"
   | "progress"
-  | "dragActive";
+  | "dragActive"
+  | "emptyTitle"
+  | "emptySubtitle"
+  | "chooseLocal"
+  | "orOpenUrl"
+  | "urlPlaceholder"
+  | "openUrl"
+  | "invalidUrl";
 
 export function currentPdfLocale(): UiLocale {
   return currentUiLocale();

@@ -96,6 +96,7 @@ export async function translateSubtitleFileCues(
   cues: readonly SubtitleCue[],
   config: Config,
   openPort: () => ContentTranslatePort = connectTranslatePort,
+  onProgress?: (partial: BilingualSubtitleCue[]) => void,
 ): Promise<BilingualSubtitleCue[]> {
   const port = openPort();
   const output: BilingualSubtitleCue[] = [];
@@ -108,6 +109,7 @@ export async function translateSubtitleFileCues(
           translation: translations[index],
         })),
       );
+      onProgress?.([...output]);
     }
     return output;
   } finally {

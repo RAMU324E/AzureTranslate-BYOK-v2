@@ -1,4 +1,10 @@
-import { cleanup, render, screen } from "@testing-library/preact";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/preact";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const browserMock = vi.hoisted(() => {
@@ -100,5 +106,92 @@ describe("SubtitleFilePage i18n", () => {
     await screen.findByRole("heading", { name: "Translate a local subtitle file" });
     expect(document.title).toBe("Translate a local subtitle file");
     expect(document.documentElement.lang).toBe("en");
+    expect(
+      screen.getByText("Drop a subtitle file here, or click to choose from disk"),
+    ).toBeTruthy();
+  });
+
+  it("supports drag-and-drop file loading, service/target selectors, and cue stats updates", async () => {
+    stored.services.deepseek = { kind: "openai-compatible", enabled: false };
+    const sentMessages: Array<Record<string, unknown>> = [];
+    browserMock.runtime.connect.mockImplementation(() => {
+      const listeners = new Set<(msg: unknown) => void>();
+      return {
+        postMessage(message: {
+          type: string;
+          requestId: string;
+          paragraphs: Array<{ id: string; text: string }>;
+          service: string;
+          to: string;
+        }) {
+          sentMessages.push(message);
+          queueMicrotask(() => {
+            for (const listener of listeners) {
+              listener({
+                type: "translateResult",
+                requestId: message.requestId,
+                results: message.paragraphs.map((p) => ({
+                  id: p.id,
+                  text: `[${message.to}] ${p.text}`,
+                })),
+                done: true,
+              });
+            }
+          });
+        },
+        onMessage: {
+          addListener: (fn: (msg: unknown) => void) => listeners.add(fn),
+          removeListener: (fn: (msg: unknown) => void) => listeners.delete(fn),
+        },
+        onDisconnect: {
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+        },
+        disconnect: vi.fn(),
+      };
+    });
+
+    const { container } = render(<SubtitleFilePage />);
+
+    const serviceSelect = (await screen.findByLabelText(
+      "翻译服务",
+    )) as HTMLSelectElement;
+    await waitFor(() => expect(serviceSelect.options.length).toBeGreaterThan(0));
+    expect(serviceSelect.id).toBe("subtitle-service");
+    expect(serviceSelect.name).toBe("service");
+    expect(
+      Array.from(serviceSelect.options).map((o) => o.value),
+    ).not.toContain("deepseek");
+
+    const targetSelect = screen.getByLabelText("目标语言") as HTMLSelectElement;
+    expect(targetSelect.id).toBe("subtitle-target-language");
+    expect(targetSelect.name).toBe("targetLanguage");
+
+    const vttFile = new File(
+      [
+        "WEBVTT\n\n00:00:01.000 --> 00:00:02.500\nHello world\n\n00:00:03.000 --> 00:00:04.000\nGood morning\n",
+      ],
+      "episode01.vtt",
+      { type: "text/vtt" },
+    );
+    const mainEl = container.querySelector("main")!;
+    fireEvent.drop(mainEl, {
+      dataTransfer: { files: [vttFile] },
+    });
+
+    await screen.findByText("episode01.vtt");
+    expect(screen.getByText("VTT")).toBeTruthy();
+    expect(screen.getByText("共 2 条字幕，已翻译 0 条")).toBeTruthy();
+    expect(screen.getByText("更换文件")).toBeTruthy();
+
+    fireEvent.change(serviceSelect, { target: { value: "bing" } });
+    fireEvent.change(targetSelect, { target: { value: "ja" } });
+    fireEvent.click(screen.getByRole("button", { name: "翻译全部字幕" }));
+
+    await screen.findByText("共 2 条字幕，已翻译 2 条");
+    expect(sentMessages).toHaveLength(1);
+    expect(sentMessages[0].service).toBe("bing");
+    expect(sentMessages[0].to).toBe("ja");
+    expect(screen.getByText("[ja] Hello world")).toBeTruthy();
   });
 });

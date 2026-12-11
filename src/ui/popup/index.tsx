@@ -267,6 +267,23 @@ export function Popup(): preact.JSX.Element {
         >
           {t("popup.manga")}
         </Button>
+        {config.sidePanel?.enabled !== false && (
+          <Button
+            variant="secondary"
+            title={t("popup.textTitle")}
+            onClick={() =>
+              void openSidePanel(activeTab.id).then(() => {
+                try {
+                  window.close?.();
+                } catch {
+                  // Ignore in test or restricted environments.
+                }
+              })
+            }
+          >
+            {t("popup.text")}
+          </Button>
+        )}
       </div>
       {toggleError && (
         <p role="alert" class="ui-status ui-status-error">
@@ -601,19 +618,38 @@ async function openExtensionPage(path: string): Promise<void> {
 }
 
 async function openSidePanel(tabId: number | undefined): Promise<void> {
-  if (tabId === undefined) return;
-  const sidePanel = (
+  const chromeApi = (
     globalThis as unknown as {
       chrome?: {
-        sidePanel?: { open(options: { tabId: number }): Promise<void> };
+        sidePanel?: {
+          open(options: { tabId?: number; windowId?: number }): Promise<void>;
+        };
+        windows?: {
+          getCurrent(): Promise<{ id?: number }>;
+        };
       };
     }
-  ).chrome?.sidePanel;
-  if (sidePanel) {
-    await sidePanel.open({ tabId });
+  ).chrome;
+
+  if (tabId !== undefined) {
+    if (chromeApi?.sidePanel) {
+      await chromeApi.sidePanel.open({ tabId });
+      return;
+    }
+    await sendToBackground({ type: "openSidePanel", tabId });
     return;
   }
-  await sendToBackground({ type: "openSidePanel", tabId });
+
+  if (chromeApi?.sidePanel && chromeApi.windows?.getCurrent) {
+    try {
+      const currentWindow = await chromeApi.windows.getCurrent();
+      if (currentWindow?.id !== undefined) {
+        await chromeApi.sidePanel.open({ windowId: currentWindow.id });
+      }
+    } catch {
+      // Ignore fallback errors on unsupported browser contexts.
+    }
+  }
 }
 
 async function getActiveTab(): Promise<ActiveTab> {

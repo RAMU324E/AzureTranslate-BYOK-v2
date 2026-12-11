@@ -1,8 +1,9 @@
 import { render } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 
 import { loadConfig, onConfigChange } from "../shared/config";
-import type { Config } from "../shared/types";
+import { LANGUAGE_CODES } from "../shared/lang";
+import type { Config, LangCode } from "../shared/types";
 import { currentUiLocale, setUiLocaleOverride } from "../ui/shared/i18n";
 import { applyUiTheme, type UiTheme } from "../ui/shared/theme";
 import {
@@ -13,10 +14,43 @@ import {
 } from "./file-formats";
 import {
   subtitleFileText as t,
+  subtitleLanguageName,
+  subtitleServiceName,
+  subtitleSharedLabel,
   type SubtitleFileI18nKey,
 } from "./i18n";
 import { translateSubtitleFileCues } from "./translator";
 import "./subtitle-file.css";
+
+const LEGACY_CLONES = new Set([
+  "deepseek",
+  "openrouter",
+  "groq",
+  "ollama",
+  "custom-http",
+]);
+
+const SUPPORTED_SUBTITLE_RE = /\.(srt|vtt|ass|ssa)$/iu;
+
+function isSupportedSubtitleFile(file: File): boolean {
+  return (
+    SUPPORTED_SUBTITLE_RE.test(file.name) ||
+    file.type.toLowerCase() === "text/vtt"
+  );
+}
+
+async function readSubtitleText(file: File): Promise<string> {
+  if (typeof file.text === "function") {
+    return file.text();
+  }
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () =>
+      reject(reader.error ?? new Error("Could not read subtitle file"));
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.readAsText(file);
+  });
+}
 
 function cueTime(value: number): string {
   const minutes = Math.floor(value / 60);
@@ -41,8 +75,14 @@ function download(
 
 export function SubtitleFilePage(): preact.JSX.Element {
   const [config, setConfig] = useState<Config>();
+  const [selectedService, setSelectedService] = useState("google");
+  const [selectedTarget, setSelectedTarget] = useState<LangCode>("zh-CN");
+  const serviceOverriddenRef = useRef(false);
+  const targetOverriddenRef = useRef(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [document, setDocument] = useState<SubtitleFileDocument>();
   const [busy, setBusy] = useState(false);
+  const [dragging, setDragging] = useState(false);
   const [errorKey, setErrorKey] = useState<SubtitleFileI18nKey | "">("");
 
   useEffect(() => {
@@ -50,12 +90,16 @@ export function SubtitleFilePage(): preact.JSX.Element {
     const unsubscribe = onConfigChange((next) => {
       if (!active) return;
       setConfig(next);
+      if (!serviceOverriddenRef.current) setSelectedService(next.service);
+      if (!targetOverriddenRef.current) setSelectedTarget(next.targetLanguage);
       applyUiTheme((next as { uiTheme?: UiTheme }).uiTheme);
     });
     void loadConfig()
       .then((next) => {
         if (!active) return;
         setConfig(next);
+        if (!serviceOverriddenRef.current) setSelectedService(next.service);
+        if (!targetOverriddenRef.current) setSelectedTarget(next.targetLanguage);
         applyUiTheme((next as { uiTheme?: UiTheme }).uiTheme);
       })
       .catch(() => {
@@ -81,12 +125,33 @@ export function SubtitleFilePage(): preact.JSX.Element {
     applyUiTheme(uiTheme);
   }, [uiTheme]);
 
-  const chooseFile = async (event: Event): Promise<void> => {
-    const input = event.currentTarget as HTMLInputElement;
-    const file = input.files?.[0];
-    if (!file) return;
+  const serviceOptions = useMemo(() => {
+    if (!config) return [];
+    return Object.entries(config.services)
+      .filter(([id, svc]) => {
+        if (!LEGACY_CLONES.has(id)) return true;
+        return Boolean(
+          svc.enabled ||
+            svc.apiKey?.trim() ||
+            svc.baseUrl?.trim() ||
+            id === selectedService ||
+            id === config.service,
+        );
+      })
+      .map(([id, svc]) => ({
+        id,
+        label: svc.name || subtitleServiceName(id, locale),
+      }));
+  }, [config, locale, selectedService]);
+
+  const loadFile = async (file: File): Promise<void> => {
+    if (!isSupportedSubtitleFile(file)) {
+      setDocument(undefined);
+      setErrorKey("loadFailed");
+      return;
+    }
     try {
-      const next = parseSubtitleFile(file.name, await file.text());
+      const next = parseSubtitleFile(file.name, await readSubtitleText(file));
       setDocument(next);
       setErrorKey(next.cues.length ? "" : "noCues");
     } catch {
@@ -95,13 +160,42 @@ export function SubtitleFilePage(): preact.JSX.Element {
     }
   };
 
+  const chooseFile = async (event: Event): Promise<void> => {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    await loadFile(file);
+    input.value = "";
+  };
+
   const translateAll = async (): Promise<void> => {
     if (!document || !config || busy) return;
     setBusy(true);
     setErrorKey("");
     try {
-      const cues = await translateSubtitleFileCues(document.cues, config);
-      setDocument({ ...document, cues });
+      const effectiveConfig: Config = {
+        ...config,
+        service: selectedService || config.service,
+        targetLanguage: selectedTarget || config.targetLanguage,
+      };
+      const cues = await translateSubtitleFileCues(
+        document.cues,
+        effectiveConfig,
+        undefined,
+        (partial) => {
+          setDocument((current) =>
+            current
+              ? {
+                  ...current,
+                  cues: current.cues.map((cue, index) => partial[index] ?? cue),
+                }
+              : current,
+          );
+        },
+      );
+      setDocument((current) =>
+        current ? { ...current, cues } : { ...document, cues },
+      );
     } catch {
       setErrorKey("translateFailed");
     } finally {
@@ -110,79 +204,245 @@ export function SubtitleFilePage(): preact.JSX.Element {
   };
 
   const error = errorKey ? t(errorKey, locale) : "";
-  const translated = document?.cues.some(
-    (cue) => cue.translation !== undefined,
-  );
+  const translatedCount =
+    document?.cues.filter((cue) => cue.translation !== undefined).length ?? 0;
+  const translated = translatedCount > 0;
+
   return (
-    <main>
-      <header>
-        <h1>{t("title", locale)}</h1>
-        <p>{t("description", locale)}</p>
-      </header>
-      <section class="toolbar" aria-label={t("title", locale)}>
-        <label class="file-button" htmlFor="subtitle-file-input">
-          {t("chooseFile", locale)}
-          <input
-            id="subtitle-file-input"
-            name="subtitleFile"
-            type="file"
-            accept=".srt,.vtt,.ass,.ssa,text/vtt"
-            onChange={(event) => void chooseFile(event)}
+    <main
+      class={`sub-page${dragging ? " sub-page-dragging" : ""}`}
+      onDragEnter={(event) => {
+        event.preventDefault();
+        setDragging(true);
+      }}
+      onDragOver={(event) => event.preventDefault()}
+      onDragLeave={(event) => {
+        const related = event.relatedTarget as Node | null;
+        if (
+          event.currentTarget === event.target ||
+          (related && !event.currentTarget.contains(related))
+        ) {
+          setDragging(false);
+        }
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setDragging(false);
+        const file = event.dataTransfer?.files[0];
+        if (file) void loadFile(file);
+      }}
+    >
+      <header class="sub-header">
+        <div class="sub-brand">
+          <img
+            src="../../icons/icon-32.png"
+            alt=""
+            width="24"
+            height="24"
+            class="sub-brand-icon"
           />
-        </label>
-        <button
-          type="button"
-          disabled={!document?.cues.length || !config || busy}
-          onClick={() => void translateAll()}
-        >
-          {busy ? t("translating", locale) : t("translate", locale)}
-        </button>
-        <button
-          type="button"
-          disabled={!document || !translated}
-          onClick={() => document && download(document, "bilingual")}
-        >
-          {t("downloadBilingual", locale)}
-        </button>
-        <button
-          type="button"
-          disabled={!document || !translated}
-          onClick={() => document && download(document, "translation-only")}
-        >
-          {t("downloadTranslation", locale)}
-        </button>
+          <div class="sub-header-text">
+            <h1>{t("title", locale)}</h1>
+            <p>{t("description", locale)}</p>
+          </div>
+        </div>
+      </header>
+
+      <section class="toolbar" aria-label={t("title", locale)}>
+        <div class="toolbar-left">
+          <label class="file-button" htmlFor="subtitle-file-input">
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="17 8 12 3 7 8" />
+              <line x1="12" y1="3" x2="12" y2="15" />
+            </svg>
+            <span>
+              {document ? t("changeFile", locale) : t("chooseFile", locale)}
+            </span>
+            <input
+              ref={fileInputRef}
+              id="subtitle-file-input"
+              name="subtitleFile"
+              type="file"
+              aria-label={t("chooseFile", locale)}
+              accept=".srt,.vtt,.ass,.ssa,text/vtt"
+              onChange={(event) => void chooseFile(event)}
+            />
+          </label>
+
+          <select
+            id="subtitle-service"
+            name="service"
+            class="sub-select"
+            aria-label={subtitleSharedLabel("popup.service", locale)}
+            title={subtitleSharedLabel("popup.service", locale)}
+            value={selectedService}
+            onChange={(event) => {
+              serviceOverriddenRef.current = true;
+              setSelectedService(event.currentTarget.value);
+            }}
+          >
+            {serviceOptions.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+
+          <select
+            id="subtitle-target-language"
+            name="targetLanguage"
+            class="sub-select sub-select-lang"
+            aria-label={subtitleSharedLabel("popup.targetLanguage", locale)}
+            title={subtitleSharedLabel("popup.targetLanguage", locale)}
+            value={selectedTarget}
+            onChange={(event) => {
+              targetOverriddenRef.current = true;
+              setSelectedTarget(event.currentTarget.value as LangCode);
+            }}
+          >
+            {LANGUAGE_CODES.filter((code) => code !== "auto").map((code) => (
+              <option key={code} value={code}>
+                {subtitleLanguageName(code, locale)}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div class="toolbar-actions">
+          <button
+            type="button"
+            class="btn-primary"
+            disabled={!document?.cues.length || !config || busy}
+            onClick={() => void translateAll()}
+          >
+            {busy ? t("translating", locale) : t("translate", locale)}
+          </button>
+          <button
+            type="button"
+            disabled={!document || !translated}
+            onClick={() => document && download(document, "bilingual")}
+          >
+            {t("downloadBilingual", locale)}
+          </button>
+          <button
+            type="button"
+            disabled={!document || !translated}
+            onClick={() => document && download(document, "translation-only")}
+          >
+            {t("downloadTranslation", locale)}
+          </button>
+        </div>
       </section>
+
       {error && (
         <p class="error" role="alert">
           {error}
         </p>
       )}
-      {!document && !error && <p class="empty">{t("empty", locale)}</p>}
-      {document && (
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>{t("time", locale)}</th>
-                <th>{t("source", locale)}</th>
-                <th>{t("translation", locale)}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {document.cues.map((cue, index) => (
-                <tr key={`${cue.start}-${index}`}>
-                  <td>
-                    {cueTime(cue.start)}
-                    <br />
-                    {cueTime(cue.end)}
-                  </td>
-                  <td>{cue.text}</td>
-                  <td>{cue.translation ?? ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+
+      {!document ? (
+        <div
+          class={`sub-dropzone${dragging ? " sub-dropzone-active" : ""}`}
+          role="button"
+          tabIndex={0}
+          onClick={() => fileInputRef.current?.click()}
+          onKeyDown={(event) => {
+            if (event.key === "Enter" || event.key === " ") {
+              event.preventDefault();
+              fileInputRef.current?.click();
+            }
+          }}
+        >
+          <span class="sub-dropzone-badge" aria-hidden="true">
+            <svg
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <rect x="2" y="4" width="20" height="16" rx="3" />
+              <path d="M6 12h4" />
+              <path d="M14 12h4" />
+              <path d="M6 16h8" />
+              <path d="M16 16h2" />
+            </svg>
+          </span>
+          <p class="sub-dropzone-title">{t("dropHint", locale)}</p>
+          <p class="sub-dropzone-formats">{t("formatsHint", locale)}</p>
+          {!error && <p class="empty">{t("empty", locale)}</p>}
         </div>
+      ) : (
+        <section class="sub-workspace">
+          <div class="sub-summary-strip">
+            <div class="sub-file-chip">
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                <polyline points="14 2 14 8 20 8" />
+              </svg>
+              <span class="sub-file-name">{document.name}</span>
+              <span class="sub-format-pill">{document.format.toUpperCase()}</span>
+            </div>
+            <span class="sub-cue-stats">
+              {t("cueStats", locale, {
+                total: document.cues.length,
+                translated: translatedCount,
+              })}
+            </span>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th class="col-time">{t("time", locale)}</th>
+                  <th class="col-source">{t("source", locale)}</th>
+                  <th class="col-translation">{t("translation", locale)}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {document.cues.map((cue, index) => (
+                  <tr key={`${cue.start}-${index}`}>
+                    <td class="cell-time">
+                      <span>{cueTime(cue.start)}</span>
+                      <span class="cell-time-end">{cueTime(cue.end)}</span>
+                    </td>
+                    <td class="cell-source">{cue.text}</td>
+                    <td
+                      class={`cell-translation${cue.translation ? " cell-translation-filled" : ""}`}
+                    >
+                      {cue.translation ?? ""}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
     </main>
   );

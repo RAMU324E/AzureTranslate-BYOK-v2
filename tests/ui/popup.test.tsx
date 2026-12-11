@@ -68,6 +68,7 @@ beforeEach(() => {
     stored = value.config;
   });
   vi.spyOn(window, "confirm").mockReturnValue(true);
+  vi.spyOn(window, "close").mockImplementation(() => {});
 });
 
 afterEach(() => {
@@ -231,6 +232,7 @@ describe("Popup", () => {
 
     render(<Popup />);
     await screen.findByRole("button", { name: "翻译" });
+    expect(screen.queryByRole("button", { name: "文本" })).toBeNull();
 
     fireEvent.change(screen.getByLabelText("翻译服务"), {
       target: { value: "openai-compatible" },
@@ -261,6 +263,44 @@ describe("Popup", () => {
     });
   });
 
+  it("renders top quick Text button to open the side panel and falls back to windowId when tabId is unavailable", async () => {
+    render(<Popup />);
+
+    const textBtn = await screen.findByRole("button", { name: "文本" });
+    expect(textBtn.getAttribute("title")).toBe(
+      "打开侧边栏文本快译与 AI 追问",
+    );
+    fireEvent.click(textBtn);
+
+    await waitFor(() =>
+      expect(browserMock.runtime.sendMessage).toHaveBeenCalledWith({
+        type: "openSidePanel",
+        tabId: 42,
+      }),
+    );
+    expect(window.close).toHaveBeenCalledOnce();
+
+    cleanup();
+    browserMock.tabs.query.mockResolvedValue([{}]);
+    const sidePanelOpen = vi.fn().mockResolvedValue(undefined);
+    const getCurrentWindow = vi.fn().mockResolvedValue({ id: 7 });
+    (globalThis as Record<string, unknown>).chrome = {
+      sidePanel: { open: sidePanelOpen },
+      windows: { getCurrent: getCurrentWindow },
+    };
+
+    try {
+      render(<Popup />);
+      const fallbackBtn = await screen.findByRole("button", { name: "文本" });
+      fireEvent.click(fallbackBtn);
+      await waitFor(() =>
+        expect(sidePanelOpen).toHaveBeenCalledWith({ windowId: 7 }),
+      );
+    } finally {
+      delete (globalThis as Record<string, unknown>).chrome;
+    }
+  });
+
   it("renders 100% English labels when uiLanguage is en", async () => {
     stored.uiLanguage = "en";
     render(<Popup />);
@@ -269,6 +309,7 @@ describe("Popup", () => {
     expect(document.title).toBe("BYOK Translate");
     expect(document.documentElement.lang).toBe("en");
     expect(screen.getByRole("button", { name: "Manga" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Text" })).toBeTruthy();
     expect(screen.getByLabelText("Style preset")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Clear 30m cache" })).toBeTruthy();
   });

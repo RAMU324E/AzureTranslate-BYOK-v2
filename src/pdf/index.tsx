@@ -32,7 +32,7 @@ import {
 import { PdfPageView } from "./page";
 import { PdfTranslationClient } from "./translation";
 import type { PdfTranslationState, PositionedPdfParagraph } from "./types";
-import { pdfUrlFromLocation } from "./url";
+import { normalizePdfUrl, pdfUrlFromLocation } from "./url";
 import "../content/render/themes.css";
 import "./styles.css";
 
@@ -73,6 +73,8 @@ export function PdfReader(): preact.JSX.Element {
   const [currentPage, setCurrentPage] = useState(1);
   const [eager, setEager] = useState(false);
   const [dragging, setDragging] = useState(false);
+  const [urlInput, setUrlInput] = useState("");
+  const [openingUrl, setOpeningUrl] = useState(false);
   const [status, setStatus] = useState<ReaderStatus>();
   const [pageParagraphs, setPageParagraphs] = useState(
     new Map<number, PositionedPdfParagraph[]>(),
@@ -173,6 +175,7 @@ export function PdfReader(): preact.JSX.Element {
   useEffect(() => {
     const sourceUrl = pdfUrlFromLocation(window.location);
     if (!sourceUrl) return;
+    setStatus({ kind: "info", text: pdfT("loading") });
     void fetchPdfFile(sourceUrl)
       .then((bytes) => openPdf(bytes, filenameFromUrl(sourceUrl)))
       .catch((cause: unknown) => {
@@ -291,6 +294,31 @@ export function PdfReader(): preact.JSX.Element {
     }
   };
 
+  const openOnlineUrl = (event: Event): void => {
+    event.preventDefault();
+    const trimmedUrl = urlInput.trim();
+    const normalized = /^https?:\/\/\S+/iu.test(trimmedUrl)
+      ? normalizePdfUrl(trimmedUrl)
+      : undefined;
+    if (!normalized) {
+      setStatus({ kind: "error", text: pdfT("invalidUrl") });
+      return;
+    }
+    setOpeningUrl(true);
+    setStatus({ kind: "info", text: pdfT("loading") });
+    void fetchPdfFile(normalized)
+      .then((bytes) => openPdf(bytes, filenameFromUrl(normalized)))
+      .catch((cause: unknown) => {
+        setStatus({
+          kind: "error",
+          text: pdfT("loadFailed", { message: errorMessage(cause) }),
+        });
+      })
+      .finally(() => {
+        setOpeningUrl(false);
+      });
+  };
+
   const translateAll = (): void => {
     setEager(true);
     const client = translatorRef.current;
@@ -360,6 +388,8 @@ export function PdfReader(): preact.JSX.Element {
       .catch(console.error);
   };
 
+  const showStatusBanner = Boolean(status || document);
+
   return (
     <main
       class={`pdf-reader${dragging ? " pdf-reader-dragging" : ""}`}
@@ -369,7 +399,13 @@ export function PdfReader(): preact.JSX.Element {
       }}
       onDragOver={(event) => event.preventDefault()}
       onDragLeave={(event) => {
-        if (event.currentTarget === event.target) setDragging(false);
+        const related = event.relatedTarget as Node | null;
+        if (
+          event.currentTarget === event.target ||
+          (related && !event.currentTarget.contains(related))
+        ) {
+          setDragging(false);
+        }
       }}
       onDrop={(event) => {
         event.preventDefault();
@@ -379,96 +415,132 @@ export function PdfReader(): preact.JSX.Element {
       }}
     >
       <header class="pdf-toolbar">
-        <h1>{pdfT("title")}</h1>
-        <label class="pdf-file-button" htmlFor="pdf-open-file">
-          {pdfT("openFile")}
-          <input
-            id="pdf-open-file"
-            name="pdfFile"
-            type="file"
-            accept="application/pdf,.pdf"
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              if (file) void selectFile(file);
-              event.currentTarget.value = "";
-            }}
-          />
-        </label>
-        <div class="pdf-toolbar-group">
-          <button
-            type="button"
-            aria-label={pdfT("previousPage")}
-            disabled={!document || currentPage <= 1}
-            onClick={() => goToPage(currentPage - 1)}
-          >
-            ‹
-          </button>
-          <label htmlFor="pdf-page-number">
-            <span>{pdfT("page")}</span>
+        <div class="pdf-toolbar-left">
+          <div class="pdf-brand">
+            <img
+              src="../../icons/icon-32.png"
+              alt=""
+              width="22"
+              height="22"
+              class="pdf-brand-icon"
+            />
+            <h1>{pdfT("title")}</h1>
+          </div>
+          <label class="pdf-file-button" htmlFor="pdf-open-file">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+            </svg>
+            <span>{pdfT("openFile")}</span>
+            <input
+              id="pdf-open-file"
+              name="pdfFile"
+              type="file"
+              aria-label={pdfT("openFile")}
+              accept="application/pdf,.pdf"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                if (file) void selectFile(file);
+                event.currentTarget.value = "";
+              }}
+            />
+          </label>
+        </div>
+
+        <div class="pdf-toolbar-center">
+          <div class="pdf-pill-group pdf-page-pill">
+            <button
+              type="button"
+              class="pdf-pill-btn"
+              aria-label={pdfT("previousPage")}
+              disabled={!document || currentPage <= 1}
+              onClick={() => goToPage(currentPage - 1)}
+            >
+              ‹
+            </button>
             <input
               id="pdf-page-number"
               name="pageNumber"
+              class="pdf-page-input"
               type="number"
               min="1"
               max={document?.numPages ?? 1}
+              aria-label={pdfT("page")}
               value={currentPage}
               disabled={!document}
               onChange={(event) => goToPage(Number(event.currentTarget.value))}
             />
-          </label>
-          <span>{pdfT("pageCount", { count: document?.numPages ?? 0 })}</span>
-          <button
-            type="button"
-            aria-label={pdfT("nextPage")}
-            disabled={!document || currentPage >= document.numPages}
-            onClick={() => goToPage(currentPage + 1)}
-          >
-            ›
-          </button>
-        </div>
-        <div class="pdf-toolbar-group">
-          <button
-            type="button"
-            aria-label={pdfT("zoomOut")}
-            disabled={!document || zoom <= 0.5}
-            onClick={() => setZoom((value) => Math.max(0.5, value - 0.25))}
-          >
-            −
-          </button>
-          <span>{Math.round(zoom * 100)}%</span>
-          <button
-            type="button"
-            aria-label={pdfT("zoomIn")}
-            disabled={!document || zoom >= 2.5}
-            onClick={() => setZoom((value) => Math.min(2.5, value + 0.25))}
-          >
-            +
-          </button>
-        </div>
-        <div
-          class="pdf-segmented"
-          role="group"
-          aria-label={sharedLabel("popup.mode", locale)}
-        >
-          {(["dual", "translation"] as const).map((value) => (
+            <span class="pdf-page-total">/ {document?.numPages ?? 0}</span>
             <button
-              key={value}
               type="button"
-              aria-pressed={mode === value}
-              onClick={() => setMode(value)}
+              class="pdf-pill-btn"
+              aria-label={pdfT("nextPage")}
+              disabled={!document || currentPage >= document.numPages}
+              onClick={() => goToPage(currentPage + 1)}
             >
-              {sharedLabel(
-                value === "dual" ? "mode.dual" : "mode.translation",
-                locale,
-              )}
+              ›
             </button>
-          ))}
+          </div>
+
+          <div class="pdf-pill-group pdf-zoom-pill">
+            <button
+              type="button"
+              class="pdf-pill-btn"
+              aria-label={pdfT("zoomOut")}
+              disabled={!document || zoom <= 0.5}
+              onClick={() => setZoom((value) => Math.max(0.5, value - 0.25))}
+            >
+              −
+            </button>
+            <span class="pdf-zoom-value">{Math.round(zoom * 100)}%</span>
+            <button
+              type="button"
+              class="pdf-pill-btn"
+              aria-label={pdfT("zoomIn")}
+              disabled={!document || zoom >= 2.5}
+              onClick={() => setZoom((value) => Math.min(2.5, value + 0.25))}
+            >
+              +
+            </button>
+          </div>
+
+          <div
+            class="pdf-segmented"
+            role="group"
+            aria-label={sharedLabel("popup.mode", locale)}
+          >
+            {(["dual", "translation"] as const).map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={mode === value}
+                onClick={() => setMode(value)}
+              >
+                {sharedLabel(
+                  value === "dual" ? "mode.dual" : "mode.translation",
+                  locale,
+                )}
+              </button>
+            ))}
+          </div>
         </div>
-        <label htmlFor="pdf-service">
-          <span>{pdfT("service")}</span>
+
+        <div class="pdf-toolbar-right">
           <select
             id="pdf-service"
             name="service"
+            class="pdf-select"
+            aria-label={pdfT("service")}
+            title={pdfT("service")}
             value={service}
             onChange={(event) => setService(event.currentTarget.value)}
           >
@@ -478,12 +550,12 @@ export function PdfReader(): preact.JSX.Element {
               </option>
             ))}
           </select>
-        </label>
-        <label htmlFor="pdf-target-language">
-          <span>{pdfT("targetLanguage")}</span>
           <select
             id="pdf-target-language"
             name="targetLanguage"
+            class="pdf-select pdf-select-lang"
+            aria-label={pdfT("targetLanguage")}
+            title={pdfT("targetLanguage")}
             value={target}
             onChange={(event) =>
               setTarget(event.currentTarget.value as LangCode)
@@ -495,32 +567,45 @@ export function PdfReader(): preact.JSX.Element {
               </option>
             ))}
           </select>
-        </label>
-        <button type="button" disabled={!document} onClick={translateAll}>
-          {pdfT("translateAll")}
-        </button>
-        <button
-          type="button"
-          disabled={!document}
-          onClick={() => void download()}
-        >
-          {pdfT("download")}
-        </button>
+          <button
+            type="button"
+            class="pdf-btn-primary"
+            disabled={!document}
+            onClick={translateAll}
+          >
+            {pdfT("translateAll")}
+          </button>
+          <button
+            type="button"
+            class="pdf-btn-secondary"
+            disabled={!document}
+            onClick={() => void download()}
+          >
+            {pdfT("download")}
+          </button>
+        </div>
       </header>
 
-      <div class="pdf-progress" role="status">
-        {status?.text ??
-          (document
-            ? pdfT("progress", {
-                loaded: pageParagraphs.size,
-                pages: document.numPages,
-                translated: translatedParagraphs,
-                paragraphs: totalParagraphs,
-              })
-            : pdfT("empty"))}
-      </div>
+      {showStatusBanner && (
+        <div
+          class={`pdf-progress${status ? ` pdf-progress-${status.kind}` : ""}`}
+          role="status"
+        >
+          {status?.text ??
+            (document
+              ? pdfT("progress", {
+                  loaded: pageParagraphs.size,
+                  pages: document.numPages,
+                  translated: translatedParagraphs,
+                  paragraphs: totalParagraphs,
+                })
+              : "")}
+        </div>
+      )}
 
-      <div class="pdf-viewport">
+      <div
+        class={`pdf-viewport${!document ? " pdf-viewport-empty" : ""}${showStatusBanner ? " pdf-viewport-with-status" : ""}`}
+      >
         {document ? (
           Array.from({ length: document.numPages }, (_, index) => (
             <PdfPageView
@@ -538,19 +623,71 @@ export function PdfReader(): preact.JSX.Element {
             />
           ))
         ) : (
-          <label class="pdf-empty-drop" htmlFor="pdf-drop-file">
-            <span>{dragging ? pdfT("dragActive") : pdfT("dropFile")}</span>
-            <input
-              id="pdf-drop-file"
-              name="pdfDropFile"
-              type="file"
-              accept="application/pdf,.pdf"
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                if (file) void selectFile(file);
-              }}
-            />
-          </label>
+          <section class="pdf-onboarding-card">
+            <label class="pdf-empty-drop" htmlFor="pdf-drop-file">
+              <span class="pdf-empty-icon-badge" aria-hidden="true">
+                <svg
+                  width="24"
+                  height="24"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.8"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                >
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                  <polyline points="14 2 14 8 20 8" />
+                  <path d="M9 15h6" />
+                  <path d="M9 11h3" />
+                </svg>
+              </span>
+              <h2 class="pdf-empty-title">{pdfT("emptyTitle")}</h2>
+              <p class="pdf-empty-subtitle">{pdfT("emptySubtitle")}</p>
+              <span class="pdf-empty-cta">
+                {dragging ? pdfT("dragActive") : pdfT("chooseLocal")}
+              </span>
+              <span class="pdf-empty-hint">{pdfT("dropFile")}</span>
+              <input
+                id="pdf-drop-file"
+                name="pdfDropFile"
+                type="file"
+                accept="application/pdf,.pdf"
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  if (file) void selectFile(file);
+                  event.currentTarget.value = "";
+                }}
+              />
+            </label>
+
+            <div class="pdf-divider">
+              <span>{pdfT("orOpenUrl")}</span>
+            </div>
+
+            <form
+              class="pdf-url-form"
+              noValidate
+              onSubmit={openOnlineUrl}
+            >
+              <input
+                id="pdf-url-input"
+                name="pdfUrl"
+                type="url"
+                aria-label={pdfT("orOpenUrl")}
+                placeholder={pdfT("urlPlaceholder")}
+                value={urlInput}
+                onInput={(event) => setUrlInput(event.currentTarget.value)}
+              />
+              <button
+                type="submit"
+                class="pdf-url-submit"
+                disabled={openingUrl}
+              >
+                {pdfT("openUrl")}
+              </button>
+            </form>
+          </section>
         )}
       </div>
     </main>

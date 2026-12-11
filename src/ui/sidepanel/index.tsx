@@ -1,5 +1,5 @@
 import { render } from "preact";
-import { useEffect, useMemo, useState } from "preact/hooks";
+import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import browser from "webextension-polyfill";
 
 import {
@@ -9,8 +9,8 @@ import {
   type AssistantClient,
 } from "../../shared/k-assistant";
 import { LANGUAGE_CODES } from "../../shared/lang";
-import type { LangCode, TranslationMode } from "../../shared/types";
-import { Button, Field, Select } from "../shared/components";
+import type { LangCode } from "../../shared/types";
+import { Button, Select } from "../shared/components";
 import {
   currentUiLocale,
   languageName,
@@ -34,18 +34,11 @@ export interface TranslationHistoryItem {
   createdAt: number;
 }
 
-interface PageState {
-  title: string;
-  url: string;
-  translated: boolean;
-  detectedLanguage?: string;
-}
-
 interface SidePanelProps {
   assistant?: AssistantClient;
 }
 
-type PanelTab = "translate" | "chat" | "page";
+type PanelTab = "translate" | "chat";
 
 export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
   const client = useMemo(
@@ -57,45 +50,49 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
   useEffect(() => {
     applyUiTheme(uiTheme);
   }, [uiTheme]);
+
   const [activeTab, setActiveTab] = useState<PanelTab>("translate");
-  const [tabId, setTabId] = useState<number>();
-  const [page, setPage] = useState<PageState>();
   const [source, setSource] = useState("");
   const [output, setOutput] = useState("");
+  const [copied, setCopied] = useState(false);
   const [working, setWorking] = useState(false);
   const [history, setHistory] = useState<TranslationHistoryItem[]>([]);
   const [historyReady, setHistoryReady] = useState(false);
   const [chatInput, setChatInput] = useState("");
   const [messages, setMessages] = useState<AssistantChatMessage[]>([]);
-  const [selectedText, setSelectedText] = useState("");
   const [status, setStatus] = useState<string>();
+
+  const tabIdRef = useRef<number>();
+  const pushedSelectionRef = useRef("");
+  const copyTimerRef = useRef<number>();
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== undefined) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    const container = messagesEndRef.current;
+    if (container) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [messages]);
 
   useEffect(() => {
     let disposed = false;
-    let currentTabId: number | undefined;
     let refreshSeq = 0;
 
-    const syncTab = async (tab: {
-      id?: number;
-      title?: string;
-      url?: string;
-    }): Promise<void> => {
-      const seq = ++refreshSeq;
-      currentTabId = tab.id;
-      if (!disposed) setTabId(tab.id);
-      if (tab.id === undefined) {
-        if (!disposed) setPage(undefined);
-        return;
-      }
-      const nextPage = await readPageState(tab.id, tab.title, tab.url);
-      if (!disposed && seq === refreshSeq) {
-        setPage(nextPage);
-      }
-    };
-
     const refreshActiveTab = async (): Promise<void> => {
+      const seq = ++refreshSeq;
       try {
-        await syncTab(await activeBrowserTab());
+        const tab = await activeBrowserTab();
+        if (!disposed && seq === refreshSeq) {
+          tabIdRef.current = tab.id;
+        }
       } catch {
         // Ignore transient tab query errors.
       }
@@ -109,39 +106,21 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
     });
 
     const onActivated = (activeInfo: { tabId: number }): void => {
-      currentTabId = activeInfo.tabId;
-      void (async () => {
-        try {
-          if (typeof browser.tabs.get === "function") {
-            const tab = await browser.tabs.get(activeInfo.tabId);
-            await syncTab({ id: tab.id, title: tab.title, url: tab.url });
-            return;
-          }
-        } catch {
-          // Fall back to active tab query.
-        }
-        await refreshActiveTab();
-      })();
+      ++refreshSeq;
+      if (!disposed) {
+        tabIdRef.current = activeInfo.tabId;
+        pushedSelectionRef.current = "";
+      }
     };
 
     const onUpdated = (
       updatedTabId: number,
-      changeInfo: { status?: string; url?: string; title?: string },
-      tab: { id?: number; title?: string; url?: string },
+      changeInfo: { status?: string; url?: string },
     ): void => {
-      if (updatedTabId !== currentTabId) return;
-      if (
-        changeInfo.status !== "complete" &&
-        changeInfo.url === undefined &&
-        changeInfo.title === undefined
-      ) {
-        return;
+      if (updatedTabId !== tabIdRef.current) return;
+      if (changeInfo.url !== undefined && !disposed) {
+        pushedSelectionRef.current = "";
       }
-      void syncTab({
-        id: updatedTabId,
-        title: tab?.title ?? changeInfo.title,
-        url: tab?.url ?? changeInfo.url,
-      });
     };
 
     const listener = (message: unknown): void => {
@@ -150,10 +129,11 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
         message.type === "sidePanelSelection" &&
         typeof message.text === "string"
       ) {
-        setSelectedText(message.text.trim());
+        pushedSelectionRef.current = message.text.trim();
         setActiveTab("chat");
       }
     };
+
     browser.runtime.onMessage.addListener(listener);
     browser.tabs.onActivated?.addListener(onActivated);
     browser.tabs.onUpdated?.addListener(onUpdated);
@@ -173,7 +153,7 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
   if (!config) {
     return (
       <main class="side-shell">
-        <p class="ui-status">
+        <p class={error ? "ui-status ui-status-error" : "ui-status"}>
           {error ? t("common.failed") : t("common.loading")}
         </p>
       </main>
@@ -185,6 +165,7 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
     document.title = t("app.name");
     document.documentElement.lang = currentUiLocale();
   }
+
   const service = config.sidePanel.service ?? config.service;
   const targetLanguage =
     config.sidePanel.targetLanguage ?? config.targetLanguage;
@@ -214,16 +195,18 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
   );
 
   const translate = async (): Promise<void> => {
-    if (!source.trim() || working) return;
+    const trimmed = source.trim();
+    if (!trimmed || working) return;
     setWorking(true);
     setStatus(undefined);
+    setCopied(false);
     setOutput("");
     try {
       const translation = await runAssistant(
         client,
         {
           kind: "translate",
-          text: source.trim(),
+          text: trimmed,
           service,
           from: config.sourceLanguage,
           to: targetLanguage,
@@ -233,7 +216,7 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
       setOutput(translation);
       setHistory((items) => [
         {
-          source: source.trim(),
+          source: trimmed,
           translation,
           from: config.sourceLanguage,
           to: targetLanguage,
@@ -249,12 +232,32 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
     }
   };
 
+  const copyOutput = async (): Promise<void> => {
+    if (!output) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(output);
+      }
+      setCopied(true);
+      if (copyTimerRef.current !== undefined) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => {
+        setCopied(false);
+      }, 1500);
+    } catch {
+      setStatus(t("common.failed"));
+    }
+  };
+
   const sendChat = async (rawText = chatInput): Promise<void> => {
     const text = rawText.trim();
     if (!text || working) return;
     const prior = [...messages, { role: "user", content: text } as const];
     setMessages([...prior, { role: "assistant", content: "" }]);
-    setChatInput("");
+    if (rawText === chatInput) {
+      setChatInput("");
+    }
     setWorking(true);
     setStatus(undefined);
     try {
@@ -273,66 +276,143 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
     }
   };
 
+  const resolvePageSelection = async (): Promise<string> => {
+    if (pushedSelectionRef.current) {
+      const text = pushedSelectionRef.current;
+      pushedSelectionRef.current = "";
+      return text;
+    }
+    if (tabIdRef.current !== undefined) {
+      return readSelection(tabIdRef.current);
+    }
+    return "";
+  };
+
   const explainSelection = async (): Promise<void> => {
-    let text = selectedText;
-    if (!text && tabId !== undefined) text = await readSelection(tabId);
+    if (working) return;
+    const text = await resolvePageSelection();
     if (!text) {
       setStatus(t("side.noSelection"));
       return;
     }
-    setSelectedText(text);
     setActiveTab("chat");
     await sendChat(t("side.explainPrompt", { text }));
   };
 
-  const togglePage = async (): Promise<void> => {
-    if (tabId === undefined || !page) return;
-    await browser.tabs.sendMessage(tabId, {
-      type: "toggleTranslate",
-      tabId,
-    });
-    setPage({ ...page, translated: !page.translated });
+  const summarizeSelection = async (): Promise<void> => {
+    if (working) return;
+    const text = await resolvePageSelection();
+    if (!text) {
+      setStatus(t("side.noSelection"));
+      return;
+    }
+    setActiveTab("chat");
+    await sendChat(t("side.quickSummarizePrompt", { text }));
   };
 
   return (
     <main class="side-shell">
       <header class="side-header">
-        <h1>{t("app.name")}</h1>
-        <Button variant="quiet" onClick={() => void explainSelection()}>
-          {t("side.explainSelection")}
-        </Button>
-      </header>
-      <nav class="side-tabs" role="tablist">
-        {(["translate", "chat", "page"] as const).map((panel) => (
+        <div class="side-brand">
+          <img
+            src="../../../icons/icon-32.png"
+            alt=""
+            width="20"
+            height="20"
+            class="side-brand-icon"
+          />
+          <h1>{t("app.name")}</h1>
+        </div>
+        <div class="side-header-actions">
           <button
-            key={panel}
             type="button"
-            role="tab"
-            aria-selected={activeTab === panel}
-            onClick={() => setActiveTab(panel)}
+            class="side-explain-pill"
+            disabled={working}
+            onClick={() => void explainSelection()}
           >
-            {t(`side.${panel}`)}
+            <svg
+              aria-hidden="true"
+              width="12"
+              height="12"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z" />
+            </svg>
+            <span>{t("side.explainSelection")}</span>
           </button>
-        ))}
+          <button
+            type="button"
+            class="side-icon-btn"
+            title={t("popup.settings")}
+            aria-label={t("popup.settings")}
+            onClick={() => void browser.runtime.openOptionsPage?.()}
+          >
+            <svg
+              aria-hidden="true"
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <nav class="side-tabs" role="tablist">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "translate"}
+          onClick={() => {
+            setActiveTab("translate");
+            setStatus(undefined);
+          }}
+        >
+          {t("side.textTab")}
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === "chat"}
+          onClick={() => {
+            setActiveTab("chat");
+            setStatus(undefined);
+          }}
+        >
+          {t("side.chatTab")}
+        </button>
       </nav>
 
-      <div class="side-pickers">
-        <Field label={t("popup.service")} htmlFor="side-service">
-          <Select
-            id="side-service"
-            value={service}
-            options={serviceOptions}
-            onChange={(next) =>
-              void updateConfig((current) => ({
-                sidePanel: { ...current.sidePanel, service: next },
-              }))
-            }
-          />
-        </Field>
+      <div class="side-toolbar">
+        <Select
+          id="side-service"
+          ariaLabel={t("popup.service")}
+          value={service}
+          options={serviceOptions}
+          onChange={(next) =>
+            void updateConfig((current) => ({
+              sidePanel: { ...current.sidePanel, service: next },
+            }))
+          }
+        />
         {activeTab === "translate" && (
-          <Field label={t("popup.targetLanguage")} htmlFor="side-language">
+          <>
+            <span class="side-toolbar-arrow" aria-hidden="true">
+              →
+            </span>
             <Select
               id="side-language"
+              ariaLabel={t("popup.targetLanguage")}
               value={targetLanguage}
               options={languageOptions}
               onChange={(next) =>
@@ -344,163 +424,228 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
                 }))
               }
             />
-          </Field>
+          </>
+        )}
+        {activeTab === "chat" && messages.length > 0 && (
+          <button
+            type="button"
+            class="side-link-btn side-toolbar-action"
+            disabled={working}
+            onClick={() => {
+              setMessages([]);
+              setStatus(undefined);
+            }}
+          >
+            {t("side.clearChat")}
+          </button>
         )}
       </div>
 
+      {status && (
+        <p role="status" class="ui-status ui-status-error side-status">
+          {status}
+        </p>
+      )}
+
       {activeTab === "translate" && (
-        <section class="side-panel" aria-label={t("side.translate")}>
-          <textarea
-            aria-label={t("side.sourceText")}
-            placeholder={t("side.sourceText")}
-            value={source}
-            onInput={(event) => setSource(event.currentTarget.value)}
-          />
-          <Button
-            variant="primary"
-            disabled={working}
-            onClick={() => void translate()}
-          >
-            {t("side.translateAction")}
-          </Button>
-          {output && (
-            <pre class="side-output" aria-live="polite">
-              {output}
-            </pre>
-          )}
-          <h2>{t("side.history")}</h2>
-          {history.length ? (
-            <ol class="side-history">
-              {history.slice(0, config.sidePanel.historyLimit).map((item) => (
-                <li key={`${item.createdAt}-${item.source}`}>
+        <section class="side-translate-panel" aria-label={t("side.textTab")}>
+          <div class="side-composer-card">
+            <textarea
+              aria-label={t("side.sourceText")}
+              placeholder={t("side.sourceText")}
+              value={source}
+              onInput={(event) => setSource(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (
+                  !event.isComposing &&
+                  (event.ctrlKey || event.metaKey) &&
+                  event.key === "Enter"
+                ) {
+                  event.preventDefault();
+                  void translate();
+                }
+              }}
+            />
+            <div class="side-composer-footer">
+              <div class="side-composer-meta">
+                <span class="side-shortcut-hint">{t("side.shortcutHint")}</span>
+                {(source.length > 0 || output.length > 0) && (
                   <button
                     type="button"
+                    class="side-link-btn"
+                    disabled={working}
                     onClick={() => {
-                      setSource(item.source);
-                      setOutput(item.translation);
+                      setSource("");
+                      setOutput("");
+                      setCopied(false);
+                      setStatus(undefined);
                     }}
                   >
-                    <strong>{item.source}</strong>
-                    <span>{item.translation}</span>
+                    {t("side.clearSource")}
                   </button>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p class="ui-status">{t("side.noHistory")}</p>
+                )}
+              </div>
+              <Button
+                variant="primary"
+                class="side-translate-btn"
+                disabled={working || !source.trim()}
+                onClick={() => void translate()}
+              >
+                {working ? t("side.translating") : t("side.translateAction")}
+              </Button>
+            </div>
+          </div>
+
+          {output && (
+            <div class="side-output-card">
+              <div class="side-output-header">
+                <span class="side-output-label">{t("side.resultLabel")}</span>
+                <button
+                  type="button"
+                  class={copied ? "side-copy-btn is-copied" : "side-copy-btn"}
+                  onClick={() => void copyOutput()}
+                >
+                  {copied ? t("writing.copied") : t("common.copy")}
+                </button>
+              </div>
+              <div class="side-output" aria-live="polite">
+                {output}
+              </div>
+            </div>
           )}
+
+          <div class="side-history-section">
+            <div class="side-section-header">
+              <h2>{t("side.history")}</h2>
+              {history.length > 0 && (
+                <button
+                  type="button"
+                  class="side-link-btn"
+                  onClick={() => setHistory([])}
+                >
+                  {t("side.clearHistory")}
+                </button>
+              )}
+            </div>
+            {history.length > 0 ? (
+              <ol class="side-history">
+                {history.slice(0, config.sidePanel.historyLimit).map((item) => (
+                  <li key={`${item.createdAt}-${item.source}`}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSource(item.source);
+                        setOutput(item.translation);
+                        setCopied(false);
+                      }}
+                    >
+                      <strong>{item.source}</strong>
+                      <span>{item.translation}</span>
+                    </button>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p class="ui-status side-empty-hint">{t("side.noHistory")}</p>
+            )}
+          </div>
         </section>
       )}
 
       {activeTab === "chat" && (
-        <section class="side-panel side-chat" aria-label={t("side.chat")}>
-          <div class="side-messages" aria-live="polite">
-            {messages.map((message, index) => (
-              <p
-                key={`${message.role}-${index}`}
-                class={`message-${message.role}`}
-              >
-                {message.content || t("common.loading")}
-              </p>
-            ))}
-          </div>
-          <textarea
-            aria-label={t("side.ask")}
-            placeholder={t("side.ask")}
-            value={chatInput}
-            onInput={(event) => setChatInput(event.currentTarget.value)}
-          />
-          <Button
-            variant="primary"
-            disabled={working}
-            onClick={() => void sendChat()}
+        <section class="side-chat" aria-label={t("side.chatTab")}>
+          <div
+            ref={messagesEndRef}
+            class="side-messages"
+            aria-live="polite"
           >
-            {t("side.send")}
-          </Button>
-        </section>
-      )}
+            {messages.length === 0 ? (
+              <div class="side-chat-empty">
+                <div class="side-chat-empty-badge" aria-hidden="true">
+                  <svg
+                    width="18"
+                    height="18"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.8"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  >
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                    <path d="M8 9h8" />
+                    <path d="M8 13h5" />
+                  </svg>
+                </div>
+                <h3>{t("side.chatEmptyTitle")}</h3>
+                <p>{t("side.chatEmptyHint")}</p>
+                <div class="side-chat-quick-actions">
+                  <button
+                    type="button"
+                    class="side-quick-pill"
+                    disabled={working}
+                    onClick={() => void explainSelection()}
+                  >
+                    {t("side.explainSelection")}
+                  </button>
+                  <button
+                    type="button"
+                    class="side-quick-pill"
+                    disabled={working}
+                    onClick={() => void summarizeSelection()}
+                  >
+                    {t("side.quickSummarize")}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              messages.map((message, index) => (
+                <div
+                  key={`${message.role}-${index}`}
+                  class={`side-message message-${message.role}`}
+                >
+                  {message.content || t("common.loading")}
+                </div>
+              ))
+            )}
+          </div>
 
-      {activeTab === "page" && (
-        <section class="side-panel" aria-label={t("side.pageState")}>
-          {page ? (
-            <>
-              <h2>{page.title || page.url}</h2>
-              <p class="side-url">{page.url}</p>
-              <p>
-                {page.translated
-                  ? t("side.pageTranslated")
-                  : t("side.pageOriginal")}
-              </p>
-              {page.detectedLanguage && (
-                <p>{languageName(page.detectedLanguage)}</p>
-              )}
-              <Button variant="primary" onClick={() => void togglePage()}>
-                {page.translated ? t("side.untranslate") : t("popup.translate")}
-              </Button>
-              <Field label={t("popup.mode")} htmlFor="side-mode">
-                <Select
-                  id="side-mode"
-                  value={config.translationMode}
-                  options={[
-                    { value: "dual", label: t("mode.dual") },
-                    { value: "translation", label: t("mode.translation") },
-                  ]}
-                  onChange={(mode) =>
-                    void updateConfig({
-                      translationMode: mode as TranslationMode,
-                    })
-                  }
-                />
-              </Field>
-            </>
-          ) : (
-            <p class="ui-status">{t("side.loadFailed")}</p>
-          )}
+          <div class="side-chat-composer">
+            <textarea
+              aria-label={t("side.ask")}
+              placeholder={t("side.ask")}
+              rows={2}
+              value={chatInput}
+              onInput={(event) => setChatInput(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (
+                  !event.isComposing &&
+                  (event.ctrlKey || event.metaKey) &&
+                  event.key === "Enter"
+                ) {
+                  event.preventDefault();
+                  void sendChat();
+                }
+              }}
+            />
+            <Button
+              variant="primary"
+              class="side-send-btn"
+              disabled={working || !chatInput.trim()}
+              onClick={() => void sendChat()}
+            >
+              {t("side.send")}
+            </Button>
+          </div>
         </section>
-      )}
-
-      {status && (
-        <p role="status" class="ui-status ui-status-error">
-          {status}
-        </p>
       )}
     </main>
   );
 }
 
-async function activeBrowserTab(): Promise<{
-  id?: number;
-  title?: string;
-  url?: string;
-}> {
+async function activeBrowserTab(): Promise<{ id?: number }> {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-  return { id: tab?.id, title: tab?.title, url: tab?.url };
-}
-
-async function readPageState(
-  tabId: number,
-  title = "",
-  url = "",
-): Promise<PageState> {
-  try {
-    const response: unknown = await browser.tabs.sendMessage(tabId, {
-      type: "getPageState",
-    });
-    if (isRecord(response)) {
-      return {
-        title: typeof response.title === "string" ? response.title : title,
-        url: typeof response.url === "string" ? response.url : url,
-        translated: response.translated === true,
-        detectedLanguage:
-          typeof response.detectedLanguage === "string"
-            ? response.detectedLanguage
-            : undefined,
-      };
-    }
-  } catch {
-    // Restricted pages still have useful tab metadata.
-  }
-  return { title, url, translated: false };
+  return { id: tab?.id };
 }
 
 async function readSelection(tabId: number): Promise<string> {

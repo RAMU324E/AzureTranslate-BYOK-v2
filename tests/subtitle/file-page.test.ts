@@ -73,6 +73,7 @@ describe("local subtitle file workflow", () => {
       text: `Cue ${index}`,
     }));
     expect(batchSubtitleFileCues(cues)).toHaveLength(2);
+    const progressCounts: number[] = [];
     const result = await translateSubtitleFileCues(
       cues,
       {
@@ -82,8 +83,10 @@ describe("local subtitle file workflow", () => {
         glossaries: [],
       } as unknown as Config,
       fakePort,
+      (partial) => progressCounts.push(partial.length),
     );
     expect(result).toHaveLength(51);
     expect(result[50].translation).toBe("译:Cue 50");
+    expect(progressCounts).toEqual([50, 51]);
   });
 });
