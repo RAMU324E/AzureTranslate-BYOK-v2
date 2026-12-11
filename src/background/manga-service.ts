@@ -11,6 +11,7 @@
 import browser from "webextension-polyfill";
 
 import { loadConfig } from "../shared/config";
+import { sendTabMessageWithRecover } from "../shared/tab-messaging";
 import type { Config, ServiceConfig } from "../shared/types";
 import {
   appendByokLog,
@@ -416,32 +417,9 @@ export function registerMangaBackgroundHandlers(): void {
         typeof clickInfo.frameId === "number"
           ? { frameId: clickInfo.frameId }
           : undefined;
-      const chromeTabs = (
-        chrome as unknown as {
-          tabs?: {
-            sendMessage?: (
-              tabId: number,
-              message: unknown,
-              options?: { frameId?: number },
-            ) => unknown;
-          };
-        }
-      ).tabs;
-      if (typeof chromeTabs?.sendMessage === "function") {
-        try {
-          const maybePromise = options
-            ? chromeTabs.sendMessage(tab.id, payload, options)
-            : chromeTabs.sendMessage(tab.id, payload);
-          void Promise.resolve(maybePromise).catch(() => undefined);
-        } catch {
-          // ignore
-        }
-        return;
-      }
-      void (options
-        ? browser.tabs.sendMessage(tab.id, payload, options)
-        : browser.tabs.sendMessage(tab.id, payload)
-      ).catch(() => undefined);
+      void sendTabMessageWithRecover(tab.id, payload, options).catch(
+        () => undefined,
+      );
     });
   } catch {
     // ignore in tests

@@ -23,6 +23,7 @@ import {
   getPromptPresetMeta,
   resolvePromptPreset,
 } from "../shared/prompt-presets";
+import { sendTabMessageWithRecover } from "../shared/tab-messaging";
 import type { Rule, ServiceConfig } from "../shared/types";
 import {
   clearRecentTranslationCache,
@@ -383,7 +384,7 @@ async function dispatchPageCommand(
     targetTabId ??
     (await browser.tabs.query({ active: true, currentWindow: true }))[0]?.id;
   if (tabId === undefined) return;
-  await browser.tabs.sendMessage(
+  await sendTabMessageWithRecover(
     tabId,
     { type: "pageControllerCommand", command },
     { frameId: 0 },
@@ -402,7 +403,7 @@ browser.commands.onCommand.addListener((command) => {
     sendControllerCommand: (tabId, command) =>
       dispatchPageCommand(command, tabId),
     async sendTabMessage(tabId, message) {
-      await browser.tabs.sendMessage(tabId, message, { frameId: 0 });
+      await sendTabMessageWithRecover(tabId, message, { frameId: 0 });
     },
     async openSidePanel(tabId) {
       await openConfiguredSidePanel(tabId);
@@ -418,7 +419,7 @@ browser.contextMenus.onClicked.addListener((info, tab) => {
     sendControllerCommand: (tabId, command) =>
       dispatchPageCommand(command, tabId),
     async sendTabMessage(tabId, message) {
-      await browser.tabs.sendMessage(tabId, message, { frameId: 0 });
+      await sendTabMessageWithRecover(tabId, message, { frameId: 0 });
     },
     async openExtensionPage(path) {
       await browser.tabs.create({ url: browser.runtime.getURL(path) });

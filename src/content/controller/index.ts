@@ -468,6 +468,16 @@ export async function init(): Promise<() => void> {
     debugState.active = controller.isTranslated();
   };
 
+  let initialRefreshDone = false;
+  let initialRefreshPromise: Promise<void> = Promise.resolve();
+  const runWhenReady = (fn: () => void): void => {
+    if (initialRefreshDone) {
+      fn();
+    } else {
+      void initialRefreshPromise.then(fn);
+    }
+  };
+
   const runtimeListener = (message: unknown): unknown => {
     if (
       typeof message !== "object" ||
@@ -480,22 +490,24 @@ export async function init(): Promise<() => void> {
     if (type === "pageControllerCommand") {
       const command = (message as ControllerCommandMessage).command;
       if (frameSync.isTop && isPageCommandId(command)) {
-        runCommand(command);
-        frameSync.broadcast(command);
+        runWhenReady(() => {
+          runCommand(command);
+          frameSync.broadcast(command);
+        });
       }
       return undefined;
     }
 
     const incoming = message as Msg;
     if (incoming.type === "getPageState") {
-      return Promise.resolve({
+      return initialRefreshPromise.then(() => ({
         title: document.title,
         url: location.href,
         translated: controller?.isTranslated() ?? false,
         detectedLanguage: detectLang(
           document.body?.innerText.slice(0, 2_000) ?? "",
         ),
-      });
+      }));
     }
     if (incoming.type === "getSelectionText") {
       const active = document.activeElement;
@@ -516,12 +528,18 @@ export async function init(): Promise<() => void> {
           : incoming.scope === "main"
             ? "toggleTranslateTheMainPage"
             : "toggleTranslatePage";
-      runCommand(command);
-      frameSync.broadcast(command);
+      runWhenReady(() => {
+        runCommand(command);
+        frameSync.broadcast(command);
+      });
     } else if (incoming.type === "translateInput" && frameSync.isTop) {
-      controller?.translateActiveInput();
+      runWhenReady(() => {
+        controller?.translateActiveInput();
+      });
     } else if (incoming.type === "translateSelection" && frameSync.isTop) {
-      if (controller) showSelectionTranslation(controller, incoming.text);
+      runWhenReady(() => {
+        if (controller) showSelectionTranslation(controller, incoming.text);
+      });
     } else if (incoming.type === "configChanged") {
       refreshQueue = refreshQueue.then(() => refresh(incoming.config));
     }
@@ -532,12 +550,17 @@ export async function init(): Promise<() => void> {
     refreshQueue = refreshQueue.then(() => refresh());
   });
 
-  try {
-    await refresh();
-  } catch (error) {
-    debugState.error = error;
-    console.error("[imt] Content initialization failed", error);
-  }
+  initialRefreshPromise = (async () => {
+    try {
+      await refresh();
+    } catch (error) {
+      debugState.error = error;
+      console.error("[imt] Content initialization failed", error);
+    } finally {
+      initialRefreshDone = true;
+    }
+  })();
+  await initialRefreshPromise;
 
   return () => {
     browser.runtime.onMessage.removeListener(runtimeListener);

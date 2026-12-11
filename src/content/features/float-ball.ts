@@ -133,6 +133,9 @@ export function init(ctx: FeatureContext): () => void {
   if (!ctx.config.floatBall.enabled) return () => undefined;
   if (isDockHiddenForCurrentPage()) return () => undefined;
 
+  // Remove any stale orphaned dock left by a previous extension reload before mounting.
+  document.querySelectorAll('[data-imt="float-ball"]').forEach((el) => el.remove());
+
   const host = document.createElement("div");
   host.dataset.imt = "float-ball";
   host.dataset.side = ctx.config.floatBall.position;

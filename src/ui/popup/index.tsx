@@ -3,7 +3,8 @@ import { useEffect, useState } from "preact/hooks";
 import browser from "webextension-polyfill";
 
 import { LANGUAGE_CODES } from "../../shared/lang";
-import { sendToBackground, sendToTab } from "../../shared/messages";
+import { sendToBackground } from "../../shared/messages";
+import { sendTabMessageWithRecover } from "../../shared/tab-messaging";
 import {
   getPromptPresetMeta,
   PROMPT_PRESETS,
@@ -126,10 +127,14 @@ export function Popup(): preact.JSX.Element {
       return;
     }
     try {
-      await sendToTab(activeTab.id, {
-        type: "toggleTranslate",
-        tabId: activeTab.id,
-      });
+      await sendTabMessageWithRecover(
+        activeTab.id,
+        {
+          type: "toggleTranslate",
+          tabId: activeTab.id,
+        },
+        { frameId: 0 },
+      );
       setTranslated((value) => !value);
       setToggleError(false);
     } catch {
@@ -140,9 +145,13 @@ export function Popup(): preact.JSX.Element {
   const triggerManga = async (): Promise<void> => {
     if (activeTab.id === undefined) return;
     try {
-      await browser.tabs.sendMessage(activeTab.id, {
-        type: "byok_manga_toggle_chapter",
-      });
+      await sendTabMessageWithRecover(
+        activeTab.id,
+        {
+          type: "byok_manga_toggle_chapter",
+        },
+        { frameId: 0 },
+      );
       setMenuStatus("已触发当前页漫画翻译");
     } catch {
       setMenuStatus("当前页面未就绪，请刷新后重试");
