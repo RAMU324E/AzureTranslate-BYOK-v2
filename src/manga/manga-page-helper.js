@@ -55,12 +55,18 @@
 
   let lastContextImg = null;
   let lastContextTs = 0;
+  let lastContextX = -1;
+  let lastContextY = -1;
 
   if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
     document.addEventListener(
       "contextmenu",
       (e) => {
         try {
+          if (typeof e.clientX === "number" && typeof e.clientY === "number") {
+            lastContextX = e.clientX;
+            lastContextY = e.clientY;
+          }
           const path = typeof e.composedPath === "function" ? e.composedPath() : [e.target];
           let hit = path.find((el) => el instanceof HTMLImageElement);
           if (!hit && typeof document.elementsFromPoint === "function") {
@@ -109,6 +115,93 @@
     return false;
   }
 
+  // 拦截书架/图库多列封面网格：同一水平行（top 差 <= 60px）并排 >= 3 张图时必为封面列表而非漫画正文页
+  function _hasThreeColRow(points) {
+    if (!points || points.length < 3) return false;
+    const rows = [];
+    for (const item of points) {
+      let placed = false;
+      for (const row of rows) {
+        if (Math.abs(item.top - row.refTop) <= 60) {
+          row.items.push(item);
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) rows.push({ refTop: item.top, items: [item] });
+    }
+    return rows.some((row) => {
+      if (row.items.length < 3) return false;
+      const distinctCols = [];
+      for (const it of row.items) {
+        if (!distinctCols.some((x) => Math.abs(x - it.left) <= 40)) {
+          distinctCols.push(it.left);
+        }
+      }
+      return distinctCols.length >= 3;
+    });
+  }
+
+  function isMultiColCoverGrid(input) {
+    if (!input) return false;
+    try {
+      if (Array.isArray(input)) {
+        const points = [];
+        for (const item of input) {
+          if (!item) continue;
+          if (typeof item.getBoundingClientRect === "function") {
+            const r = item.getBoundingClientRect();
+            if (r.width < 20 || r.height < 20) continue;
+            points.push({ top: r.top, left: r.left });
+          } else if (typeof item.top === "number" && typeof item.left === "number") {
+            points.push({ top: item.top, left: item.left });
+          }
+        }
+        return _hasThreeColRow(points);
+      }
+
+      if (typeof input.getBoundingClientRect === "function") {
+        const r = input.getBoundingClientRect();
+        if (r.width < 20 || r.height < 20) return false;
+        const allImgs = Array.from(document.querySelectorAll("img:not(.imt-img)"));
+        const sameRowCols = [r.left];
+        for (const other of allImgs) {
+          if (other === input) continue;
+          const or = other.getBoundingClientRect();
+          if (or.width < 60 || or.height < 60) continue;
+          if (Math.abs(or.top - r.top) <= 60) {
+            if (!sameRowCols.some((x) => Math.abs(x - or.left) <= 40)) {
+              sameRowCols.push(or.left);
+              if (sameRowCols.length >= 3) return true;
+            }
+          }
+        }
+        // Check incomplete trailing row inside a multi-col cover grid container
+        let container = input.parentElement;
+        if (container && container.tagName === "A") container = container.parentElement;
+        if (container && container.parentElement) container = container.parentElement;
+        if (
+          container &&
+          container !== document.body &&
+          container !== document.documentElement &&
+          container.tagName !== "MAIN"
+        ) {
+          const siblingImgs = Array.from(container.querySelectorAll("img:not(.imt-img)"));
+          if (siblingImgs.length >= 3 && siblingImgs.length <= 200) {
+            const pts = [];
+            for (const im of siblingImgs) {
+              const ir = im.getBoundingClientRect();
+              if (ir.width < 60 || ir.height < 60) continue;
+              pts.push({ top: ir.top, left: ir.left });
+            }
+            if (_hasThreeColRow(pts)) return true;
+          }
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
   function discoverMangaImagesSmart(imgRule, opts = {}, invalidRegexFn = null) {
     try {
       const imgs = Array.from(document.querySelectorAll("img:not(.imt-img)"));
@@ -117,8 +210,10 @@
       for (const img of imgs) {
         if (isBadMangaAncestor(img)) continue;
         const invalidFn =
-          imgRule?.inValidSrcRegex && typeof invalidRegexFn === "function"
-            ? (url) => invalidRegexFn(imgRule.inValidSrcRegex, url)
+          typeof invalidRegexFn === "function"
+            ? imgRule?.inValidSrcRegex
+              ? (url) => invalidRegexFn(imgRule.inValidSrcRegex, url)
+              : (url) => invalidRegexFn(url)
             : null;
         const lazyInfo = getLazyImageSrc(img, invalidFn);
         const lazySrc = lazyInfo.fromLazyAttr ? lazyInfo.src : "";
@@ -161,33 +256,6 @@
         cands.push({ img, w, h, top: r.top, left: r.left, container: container || document.body });
       }
       if (!cands.length) return [];
-
-      // 拦截书架/图库多列封面网格：同一水平行（top 差 <= 60px）并排 >= 3 张图时必为封面列表而非漫画正文页
-      const isMultiColCoverGrid = (list) => {
-        if (list.length < 3) return false;
-        const rows = [];
-        for (const item of list) {
-          let placed = false;
-          for (const row of rows) {
-            if (Math.abs(item.top - row.refTop) <= 60) {
-              row.items.push(item);
-              placed = true;
-              break;
-            }
-          }
-          if (!placed) rows.push({ refTop: item.top, items: [item] });
-        }
-        return rows.some((row) => {
-          if (row.items.length < 3) return false;
-          const distinctCols = [];
-          for (const it of row.items) {
-            if (!distinctCols.some((x) => Math.abs(x - it.left) <= 40)) {
-              distinctCols.push(it.left);
-            }
-          }
-          return distinctCols.length >= 3;
-        });
-      };
 
       const groups = new Map();
       for (const c of cands) {
@@ -435,10 +503,66 @@
           if (el instanceof HTMLPictureElement) return el.querySelector("img") || null;
         }
       }
+      // Pass 4: 已译图片兜底（>15s 超时或超长 data:/blob: URL 截断时，按最后右键坐标或 srcUrl 前缀定位）
+      const translatedImgs = Array.from(
+        document.querySelectorAll('img[data-byok-translated="1"]')
+      );
+      if (translatedImgs.length) {
+        if (lastContextX >= 0 && lastContextY >= 0) {
+          for (const img of translatedImgs) {
+            const r = img.getBoundingClientRect();
+            if (
+              r.width > 0 &&
+              r.height > 0 &&
+              lastContextX >= r.left &&
+              lastContextX <= r.right &&
+              lastContextY >= r.top &&
+              lastContextY <= r.bottom
+            ) {
+              return img;
+            }
+          }
+        }
+        const prefixLen = Math.min(srcUrl.length, 256);
+        if (prefixLen >= 16) {
+          const prefix = srcUrl.slice(0, prefixLen);
+          for (const img of translatedImgs) {
+            const cur = img.currentSrc || img.src || "";
+            if (cur && (cur.startsWith(prefix) || srcUrl.startsWith(cur.slice(0, prefixLen)))) {
+              return img;
+            }
+          }
+        }
+        if (
+          /^(?:data:|blob:)/i.test(srcUrl) &&
+          lastContextImg &&
+          lastContextImg.isConnected &&
+          lastContextImg.dataset?.byokTranslated === "1"
+        ) {
+          return lastContextImg;
+        }
+      }
       return null;
     }
 
-    return recent || (fallbackDomImg && fallbackDomImg.isConnected ? fallbackDomImg : null);
+    if (recent) return recent;
+    if (fallbackDomImg && fallbackDomImg.isConnected) return fallbackDomImg;
+    if (lastContextX >= 0 && lastContextY >= 0) {
+      for (const img of document.querySelectorAll('img[data-byok-translated="1"]')) {
+        const r = img.getBoundingClientRect();
+        if (
+          r.width > 0 &&
+          r.height > 0 &&
+          lastContextX >= r.left &&
+          lastContextX <= r.right &&
+          lastContextY >= r.top &&
+          lastContextY <= r.bottom
+        ) {
+          return img;
+        }
+      }
+    }
+    return null;
   }
 
   /**
@@ -713,9 +837,11 @@
   }
 
   global.BYOKMangaPageHelper = {
+    LAZY_SRC_ATTRS,
     isPlaceholderImageSrc,
     isSmartTarget,
     isBadMangaAncestor,
+    isMultiColCoverGrid,
     discoverMangaImagesSmart,
     isAutoDetectedMangaPage,
     matchCustomSitePattern,

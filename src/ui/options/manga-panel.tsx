@@ -160,7 +160,7 @@ export function MangaPanel({
           <div class="setting-row">
             <div class="setting-row-label">
               <span>启用漫画 / 图片视觉翻译</span>
-              <small>在漫画站自动展示蓝色 M 按钮，也支持任意网页图片右键翻译</small>
+              <small>在漫画站自动展示右侧贴边栏 M 按钮，也支持任意网页图片右键翻译</small>
             </div>
             <div class="setting-row-control-compact">
               <Toggle
@@ -209,7 +209,7 @@ export function MangaPanel({
           <div class="setting-row">
             <div class="setting-row-label">
               <label for="manga-preload-scope">章节预加载范围</label>
-              <small>点击蓝色 M 按钮后提前并发翻译的章节范围</small>
+              <small>点击右侧贴边栏 M 按钮后提前并发翻译的章节范围</small>
             </div>
             <div class="setting-row-control">
               <Select
@@ -311,7 +311,7 @@ export function MangaPanel({
       >
         <div class="form-stack">
           <Field
-            label="自定义漫画站点白名单 / 排除（每行一个域名，支持 * 通配符，前缀 - 表示隐藏蓝色 M 按钮）"
+            label="自定义漫画站点白名单 / 排除（每行一个域名，支持 * 通配符，前缀 - 表示隐藏右侧贴边栏 M 按钮）"
             htmlFor="manga-custom-sites"
           >
             <textarea

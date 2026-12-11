@@ -42,4 +42,40 @@ describe("TranslationCache", () => {
     await cache.clear();
     expect(await cache.get(freshKey)).toBeUndefined();
   });
+
+  it("enforces maxAgeDays expiry on get/getMany and supports clearRecent", async () => {
+    const cache = new TranslationCache({ indexedDB: null });
+    const now = Date.now();
+    const expiredKey = { ...firstKey, text: "expired" };
+    const oldValidKey = { ...firstKey, text: "old-valid" };
+    const recentKey = { ...firstKey, text: "recent" };
+
+    await cache.set(expiredKey, {
+      text: "过期",
+      ts: now - 10 * 86_400_000,
+    });
+    await cache.set(oldValidKey, {
+      text: "两小时前",
+      ts: now - 2 * 3_600_000,
+    });
+    await cache.set(recentKey, {
+      text: "五分钟前",
+      ts: now - 5 * 60_000,
+    });
+
+    expect(await cache.get(expiredKey, 7)).toBeUndefined();
+    expect(await cache.get(oldValidKey, 7)).toMatchObject({ text: "两小时前" });
+    expect(
+      await cache.getMany([expiredKey, oldValidKey, recentKey], 7),
+    ).toEqual([
+      undefined,
+      expect.objectContaining({ text: "两小时前" }),
+      expect.objectContaining({ text: "五分钟前" }),
+    ]);
+
+    const removed = await cache.clearRecent(30 * 60_000);
+    expect(removed).toBe(1);
+    expect(await cache.get(recentKey)).toBeUndefined();
+    expect(await cache.get(oldValidKey)).toMatchObject({ text: "两小时前" });
+  });
 });

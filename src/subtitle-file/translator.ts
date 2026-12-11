@@ -2,6 +2,7 @@ import {
   connectTranslatePort,
   type ContentTranslatePort,
 } from "../shared/messages";
+import { resolvePromptPreset } from "../shared/prompt-presets";
 import type { Config } from "../shared/types";
 import type {
   BilingualSubtitleCue,
@@ -83,6 +84,7 @@ function translateBatch(
       to: config.targetLanguage,
       service: config.service,
       glossary: config.glossaries,
+      promptPreset: resolvePromptPreset(config.promptPreset),
       priority: "interactive",
       context: { title: "Local subtitle file" },
     });

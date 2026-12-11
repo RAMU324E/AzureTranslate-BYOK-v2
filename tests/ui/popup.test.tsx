@@ -193,4 +193,69 @@ describe("Popup", () => {
       Array.from(select.options).map((option) => option.value),
     ).not.toContain("chatgpt");
   });
+
+  it("syncs initial translated state from active tab getPageState", async () => {
+    browserMock.tabs.sendMessage.mockImplementation(
+      async (_tabId: number, message: { type?: string }) => {
+        if (message.type === "getPageState") {
+          return { translated: true };
+        }
+        return undefined;
+      },
+    );
+    render(<Popup />);
+
+    await screen.findByRole("button", { name: "显示原文" });
+    expect(browserMock.tabs.sendMessage).toHaveBeenCalledWith(42, {
+      type: "getPageState",
+    });
+  });
+
+  it("handles disabled services, sidePanel.enabled=false, and unified 30m cache clear", async () => {
+    stored.sidePanel = { ...stored.sidePanel, enabled: false };
+    stored.services.claude = {
+      kind: "claude",
+      enabled: false,
+      apiKey: "sk-ant-valid",
+    };
+    browserMock.runtime.sendMessage.mockImplementation(
+      async (message: { type?: string; maxAgeMs?: number }) => {
+        if (message.type === "clearCache") return { cleared: 2 };
+        if (message.type === "byok_purge_manga_cache")
+          return { ok: true, removed: 1 };
+        return undefined;
+      },
+    );
+
+    render(<Popup />);
+    await screen.findByRole("button", { name: "翻译" });
+
+    fireEvent.change(screen.getByLabelText("翻译服务"), {
+      target: { value: "openai-compatible" },
+    });
+    await screen.findByText("需先在设置中填写 API Key");
+    expect(stored.service).toBe("google");
+
+    fireEvent.change(screen.getByLabelText("翻译服务"), {
+      target: { value: "claude" },
+    });
+    await waitFor(() => {
+      expect(stored.service).toBe("claude");
+      expect(stored.services.claude?.enabled).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    expect(screen.queryByRole("menuitem", { name: "打开侧边栏" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "清30分缓存" }));
+    await screen.findByText(/已清近30分缓存/);
+    expect(browserMock.runtime.sendMessage).toHaveBeenCalledWith({
+      type: "clearCache",
+      maxAgeMs: 30 * 60 * 1000,
+    });
+    expect(browserMock.runtime.sendMessage).toHaveBeenCalledWith({
+      type: "byok_purge_manga_cache",
+      maxAgeMs: 30 * 60 * 1000,
+    });
+  });
 });

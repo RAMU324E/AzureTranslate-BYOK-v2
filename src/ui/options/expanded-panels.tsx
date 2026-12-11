@@ -1,4 +1,5 @@
-import { useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
+import browser from "webextension-polyfill";
 
 import type {
   KConfig,
@@ -29,6 +30,17 @@ export function VideoSubtitlePanel({
       <Card
         title="双语视频字幕"
         subtitle="支持 YouTube、Netflix、B站、ニコニコ、动画疯、Twitch、Hanime1、Iwara 及通用 HTML5 播放器"
+        actions={
+          <Button
+            onClick={() =>
+              void browser.tabs.create({
+                url: browser.runtime.getURL("src/subtitle-file/index.html"),
+              })
+            }
+          >
+            打开字幕文件翻译
+          </Button>
+        }
       >
         <div class="subtitle-preview-stage" data-pos={sub.position}>
           <div
@@ -463,14 +475,14 @@ export function ExpandedFeatureCards({
           <summary>划词生效范围与语音映射</summary>
           <div class="ui-disclosure-body">
             <Field label={t("features.sitePatterns")} htmlFor="selection-sites">
-              <textarea
+              <DraftLinesTextarea
                 id="selection-sites"
-                value={config.selection.enabledPatterns.join("\n")}
-                onInput={(event) =>
+                values={config.selection.enabledPatterns}
+                onCommit={(enabledPatterns) =>
                   void onPatch((current) => ({
                     selection: {
                       ...current.selection,
-                      enabledPatterns: lines(event.currentTarget.value),
+                      enabledPatterns,
                     },
                   }))
                 }
@@ -721,7 +733,20 @@ export function ExpandedFeatureCards({
         </div>
       </Card>
 
-      <Card title="PDF、侧边栏与搜索增强">
+      <Card
+        title="PDF、侧边栏与搜索增强"
+        actions={
+          <Button
+            onClick={() =>
+              void browser.tabs.create({
+                url: browser.runtime.getURL("src/pdf/index.html"),
+              })
+            }
+          >
+            打开 PDF 阅读器
+          </Button>
+        }
+      >
         <div class="setting-rows">
           <div class="setting-row">
             <div class="setting-row-label">
@@ -920,43 +945,39 @@ export function LanguageRuleCards({
       >
         <div class="form-grid two-columns">
           <Field label="始终自动翻译的网站（每行一个域名）" htmlFor="always-sites">
-            <textarea
+            <DraftLinesTextarea
               id="always-sites"
               placeholder={"github.com\nnews.ycombinator.com"}
-              value={config.alwaysTranslateSites.join("\n")}
-              onInput={(e) =>
-                void onPatch({
-                  alwaysTranslateSites: lines(e.currentTarget.value),
-                })
+              values={config.alwaysTranslateSites}
+              onCommit={(alwaysTranslateSites) =>
+                void onPatch({ alwaysTranslateSites })
               }
             />
           </Field>
           <Field label="从不翻译的网站（每行一个域名）" htmlFor="never-sites">
-            <textarea
+            <DraftLinesTextarea
               id="never-sites"
               placeholder={"localhost\n127.0.0.1"}
-              value={config.neverTranslateSites.join("\n")}
-              onInput={(e) =>
-                void onPatch({
-                  neverTranslateSites: lines(e.currentTarget.value),
-                })
+              values={config.neverTranslateSites}
+              onCommit={(neverTranslateSites) =>
+                void onPatch({ neverTranslateSites })
               }
             />
           </Field>
-          <TextField
+          <DraftLanguagesInput
             id="always-languages"
             label={t("rules.alwaysLanguages")}
-            value={config.alwaysTranslateLangs.join(", ")}
-            onChange={(value) =>
-              void onPatch({ alwaysTranslateLangs: languages(value) })
+            values={config.alwaysTranslateLangs}
+            onCommit={(alwaysTranslateLangs) =>
+              void onPatch({ alwaysTranslateLangs })
             }
           />
-          <TextField
+          <DraftLanguagesInput
             id="never-languages"
             label={t("rules.neverLanguages")}
-            value={config.neverTranslateLangs.join(", ")}
-            onChange={(value) =>
-              void onPatch({ neverTranslateLangs: languages(value) })
+            values={config.neverTranslateLangs}
+            onCommit={(neverTranslateLangs) =>
+              void onPatch({ neverTranslateLangs })
             }
           />
         </div>
@@ -1003,6 +1024,147 @@ export function LanguageRuleCards({
         </div>
       </Card>
     </>
+  );
+}
+
+const VALID_LANG_CODES = new Set<string>(LANGUAGE_CODES);
+
+function parseValidLanguages(raw: string): LangCode[] | null {
+  const tokens = raw
+    .split(/[,\s]+/)
+    .map((language) => language.trim())
+    .filter(Boolean);
+  if (
+    tokens.some(
+      (token) => token.length < 2 || !VALID_LANG_CODES.has(token),
+    )
+  ) {
+    return null;
+  }
+  return tokens as LangCode[];
+}
+
+function DraftLinesTextarea({
+  id,
+  placeholder,
+  values,
+  onCommit,
+}: {
+  id: string;
+  placeholder?: string;
+  values: readonly string[];
+  onCommit: (next: string[]) => void;
+}): preact.JSX.Element {
+  const externalValue = values.join("\n");
+  const [draft, setDraft] = useState(externalValue);
+  const focusedRef = useRef(false);
+  const lastExternalRef = useRef(externalValue);
+  const lastCommittedRef = useRef(externalValue);
+
+  useEffect(() => {
+    if (externalValue !== lastExternalRef.current) {
+      lastExternalRef.current = externalValue;
+      if (!focusedRef.current && externalValue !== lastCommittedRef.current) {
+        setDraft(externalValue);
+      }
+    }
+  }, [externalValue]);
+
+  const commit = (raw: string, normalize: boolean): void => {
+    const parsed = lines(raw);
+    const serialized = parsed.join("\n");
+    lastCommittedRef.current = serialized;
+    onCommit(parsed);
+    if (normalize) setDraft(serialized);
+  };
+
+  return (
+    <textarea
+      id={id}
+      placeholder={placeholder}
+      value={draft}
+      onFocus={() => {
+        focusedRef.current = true;
+      }}
+      onInput={(event) => {
+        const next = event.currentTarget.value;
+        setDraft(next);
+        commit(next, false);
+      }}
+      onBlur={() => {
+        focusedRef.current = false;
+        commit(draft, true);
+      }}
+    />
+  );
+}
+
+function DraftLanguagesInput({
+  id,
+  label,
+  values,
+  onCommit,
+}: {
+  id: string;
+  label: string;
+  values: readonly LangCode[];
+  onCommit: (next: LangCode[]) => void;
+}): preact.JSX.Element {
+  const externalValue = values.join(", ");
+  const [draft, setDraft] = useState(externalValue);
+  const [invalid, setInvalid] = useState(false);
+  const focusedRef = useRef(false);
+  const lastExternalRef = useRef(externalValue);
+  const lastCommittedRef = useRef(externalValue);
+
+  useEffect(() => {
+    if (externalValue !== lastExternalRef.current) {
+      lastExternalRef.current = externalValue;
+      if (!focusedRef.current && externalValue !== lastCommittedRef.current) {
+        setDraft(externalValue);
+        setInvalid(false);
+      }
+    }
+  }, [externalValue]);
+
+  const commit = (raw: string, normalize: boolean): void => {
+    const parsed = parseValidLanguages(raw);
+    if (!parsed) {
+      setInvalid(true);
+      return;
+    }
+    setInvalid(false);
+    const serialized = parsed.join(", ");
+    lastCommittedRef.current = serialized;
+    onCommit(parsed);
+    if (normalize) setDraft(serialized);
+  };
+
+  return (
+    <Field
+      label={label}
+      htmlFor={id}
+      hint={invalid ? "请输入有效语言代码（如 en, ja, zh-CN），以逗号分隔" : undefined}
+    >
+      <input
+        id={id}
+        type="text"
+        class={invalid ? "json-invalid" : undefined}
+        value={draft}
+        onFocus={() => {
+          focusedRef.current = true;
+        }}
+        onInput={(event) => {
+          const next = event.currentTarget.value;
+          setDraft(next);
+          commit(next, false);
+        }}
+        onBlur={() => {
+          focusedRef.current = false;
+          commit(draft, true);
+        }}
+      />
+    </Field>
   );
 }
 
@@ -1156,13 +1318,6 @@ function lines(value: string): string[] {
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
-}
-
-function languages(value: string): LangCode[] {
-  return value
-    .split(/[,\s]+/)
-    .map((language) => language.trim())
-    .filter(Boolean) as LangCode[];
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

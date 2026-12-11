@@ -1,5 +1,6 @@
 import { render } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
+import browser from "webextension-polyfill";
 
 import { EXTENSION_COMMAND_IDS } from "../../background/commands";
 import { builtinRules } from "../../background/rules/builtin-rules";
@@ -911,19 +912,25 @@ function ServicesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
   const deleteCustomProfile = (id: string): void => {
     if (id in DEFAULT_SERVICES) return;
     if (!window.confirm("确定删除此自定义服务配置吗？")) return;
+    let fallbackService = "google";
     save(onPatch, (current) => {
       const next = { ...current.services };
       delete next[id];
+      fallbackService =
+        next.google && next.google.enabled !== false
+          ? "google"
+          : (Object.entries(next).find(([, svc]) => svc.enabled)?.[0] ??
+              "google");
       return {
         services: next,
-        service: current.service === id ? "openai-compatible" : current.service,
+        service: current.service === id ? fallbackService : current.service,
         manga:
           current.manga.visionService === id
             ? { ...current.manga, visionService: "" }
             : current.manga,
       };
     });
-    setSelectedService("openai-compatible");
+    setSelectedService(fallbackService);
   };
 
   return (
@@ -1247,6 +1254,43 @@ export function serviceSupportsPair(
   }
 }
 
+function isValidHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+function isValidHeadersJson(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return true;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    return (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      !Array.isArray(parsed) &&
+      Object.values(parsed as Record<string, unknown>).every(
+        (item) => typeof item === "string",
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+function normalizeModelLines(raw: string): string {
+  return raw
+    .split(/\r?\n/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .join("\n");
+}
+
 function ServiceField({
   descriptor,
   serviceId,
@@ -1266,6 +1310,27 @@ function ServiceField({
   const value = serviceFieldValue(service, descriptor.name);
   const label = descriptor.label;
   const hint = descriptor.hint;
+  const usesDraft =
+    descriptor.name === "models" ||
+    descriptor.name === "headers" ||
+    descriptor.name === "baseUrl";
+  const [draft, setDraft] = useState(value);
+  const [invalid, setInvalid] = useState(false);
+  const focusedRef = useRef(false);
+  const lastExternalRef = useRef(value);
+  const lastCommittedRef = useRef(value);
+
+  useEffect(() => {
+    if (!usesDraft) return;
+    if (value !== lastExternalRef.current) {
+      lastExternalRef.current = value;
+      if (!focusedRef.current && value !== lastCommittedRef.current) {
+        setDraft(value);
+        setInvalid(false);
+      }
+    }
+  }, [usesDraft, value]);
+
   if (descriptor.type === "checkbox") {
     return (
       <Toggle
@@ -1292,6 +1357,58 @@ function ServiceField({
     );
   }
   if (descriptor.type === "textarea") {
+    if (descriptor.name === "models" || descriptor.name === "headers") {
+      const isHeaders = descriptor.name === "headers";
+      const commitDraft = (next: string, normalizeOnCommit: boolean): void => {
+        if (isHeaders) {
+          const valid = isValidHeadersJson(next);
+          setInvalid(!valid);
+          if (!valid) return;
+          const trimmed = next.trim();
+          const normalized = trimmed
+            ? JSON.stringify(JSON.parse(trimmed), null, 2)
+            : "";
+          lastCommittedRef.current = normalized;
+          onChange(trimmed);
+          if (normalizeOnCommit) setDraft(normalized);
+          return;
+        }
+        const normalized = normalizeModelLines(next);
+        lastCommittedRef.current = normalized;
+        onChange(next);
+        if (normalizeOnCommit) setDraft(normalized);
+      };
+      return (
+        <Field
+          label={label}
+          htmlFor={id}
+          hint={
+            isHeaders && invalid
+              ? "JSON 格式有误（需为键值均为字符串的对象），暂未保存"
+              : hint
+          }
+        >
+          <textarea
+            id={id}
+            class={isHeaders && invalid ? "json-invalid" : undefined}
+            spellcheck={isHeaders ? false : undefined}
+            value={draft}
+            onFocus={() => {
+              focusedRef.current = true;
+            }}
+            onInput={(event) => {
+              const next = event.currentTarget.value;
+              setDraft(next);
+              commitDraft(next, false);
+            }}
+            onBlur={() => {
+              focusedRef.current = false;
+              commitDraft(draft, true);
+            }}
+          />
+        </Field>
+      );
+    }
     return (
       <Field label={label} htmlFor={id}>
         <textarea
@@ -1316,7 +1433,40 @@ function ServiceField({
           return direct.length ? direct : getModels(service.kind, service.models);
         })()
       : undefined;
-  const input = (
+  const isBaseUrl = descriptor.name === "baseUrl";
+  const input = isBaseUrl ? (
+    <input
+      id={id}
+      type="url"
+      class={invalid ? "json-invalid" : undefined}
+      value={draft}
+      onFocus={() => {
+        focusedRef.current = true;
+      }}
+      onInput={(event) => {
+        const next = event.currentTarget.value;
+        setDraft(next);
+        const valid = isValidHttpUrl(next);
+        setInvalid(!valid);
+        if (valid) {
+          const trimmed = next.trim();
+          lastCommittedRef.current = trimmed;
+          onChange(trimmed);
+        }
+      }}
+      onBlur={() => {
+        focusedRef.current = false;
+        const valid = isValidHttpUrl(draft);
+        setInvalid(!valid);
+        if (valid) {
+          const trimmed = draft.trim();
+          lastCommittedRef.current = trimmed;
+          onChange(trimmed);
+          setDraft(trimmed);
+        }
+      }}
+    />
+  ) : (
     <input
       id={id}
       type={
@@ -1332,7 +1482,11 @@ function ServiceField({
     />
   );
   return (
-    <Field label={label} htmlFor={id} hint={hint}>
+    <Field
+      label={label}
+      htmlFor={id}
+      hint={isBaseUrl && invalid ? "请输入完整的 http(s):// 地址" : hint}
+    >
       {descriptor.type === "password" ? (
         <div class="password-field">
           {input}
@@ -1808,9 +1962,15 @@ function ShortcutsPanel(): preact.JSX.Element {
           );
         })}
       </dl>
-      <a href="chrome://extensions/shortcuts" target="_blank">
+      <button
+        type="button"
+        class="btn ui-button ui-button-secondary"
+        onClick={() =>
+          void browser.tabs.create({ url: "chrome://extensions/shortcuts" })
+        }
+      >
         {t("shortcuts.manage")}
-      </a>
+      </button>
     </Card>
   );
 }
@@ -1832,13 +1992,26 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
 
   const clear = async (): Promise<void> => {
     try {
-      const cleared = await clearCache();
-      if (cleared === undefined) {
+      const [cleared, mangaRes] = await Promise.all([
+        clearCache(),
+        browser.runtime
+          .sendMessage({ type: "byok_purge_manga_cache", maxAgeMs: 0 })
+          .catch(() => undefined) as Promise<
+          { ok?: boolean; removed?: number } | undefined
+        >,
+      ]);
+      if (cleared === undefined && !mangaRes?.ok) {
         setCacheStatus(t("data.cacheClearFailed"));
         return;
       }
       setCacheCount(0);
-      setCacheStatus(t("data.cacheCleared", { count: cleared }));
+      const webCount = cleared ?? 0;
+      const mangaCount = mangaRes?.ok ? (mangaRes.removed ?? 0) : 0;
+      setCacheStatus(
+        mangaCount > 0
+          ? `${t("data.cacheCleared", { count: webCount })}，同时清除 ${mangaCount} 页漫画缓存`
+          : t("data.cacheCleared", { count: webCount }),
+      );
     } catch {
       setCacheStatus(t("data.cacheClearFailed"));
     }

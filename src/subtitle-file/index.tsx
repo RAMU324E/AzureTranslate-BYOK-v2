@@ -3,6 +3,7 @@ import { useEffect, useState } from "preact/hooks";
 
 import { sendToBackground } from "../shared/messages";
 import type { Config } from "../shared/types";
+import { applyUiTheme, type UiTheme } from "../ui/shared/theme";
 import {
   parseSubtitleFile,
   serializeSubtitleFile,
@@ -23,7 +24,7 @@ function download(
   document: SubtitleFileDocument,
   mode: "bilingual" | "translation-only",
 ): void {
-  const blob = new Blob([serializeSubtitleFile(document, mode)], {
+  const blob = new Blob(["\uFEFF", serializeSubtitleFile(document, mode)], {
     type: "text/plain;charset=utf-8",
   });
   const url = URL.createObjectURL(blob);
@@ -42,9 +43,17 @@ export function SubtitleFilePage(): preact.JSX.Element {
 
   useEffect(() => {
     void sendToBackground({ type: "getConfig" })
-      .then(setConfig)
+      .then((next) => {
+        setConfig(next);
+        applyUiTheme((next as { uiTheme?: UiTheme }).uiTheme);
+      })
       .catch(() => setError(t("configFailed")));
   }, []);
+
+  const uiTheme = (config as { uiTheme?: UiTheme } | undefined)?.uiTheme;
+  useEffect(() => {
+    applyUiTheme(uiTheme);
+  }, [uiTheme]);
 
   const chooseFile = async (event: Event): Promise<void> => {
     const input = event.currentTarget as HTMLInputElement;

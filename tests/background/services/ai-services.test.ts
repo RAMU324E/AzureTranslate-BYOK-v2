@@ -129,6 +129,31 @@ describe("phase-3 AI services", () => {
     expect(JSON.stringify(body)).toContain("Greeting");
   });
 
+  it("strips trailing /models from Gemini baseUrl to prevent /models/models duplication", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          candidates: [
+            { content: { parts: [{ text: "- id: 1\n  text: 你好" }] } },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      ),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await new GeminiService({
+      apiKey: "gemini-key",
+      baseUrl: "https://proxy.example.com/v1beta/models/",
+      model: "gemini-2.5-flash",
+    }).translate(request, new AbortController().signal);
+
+    const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe(
+      "https://proxy.example.com/v1beta/models/gemini-2.5-flash:generateContent?key=gemini-key",
+    );
+  });
+
   it("streams OpenAI-compatible deltas through onPartial and returns aligned YAML", async () => {
     vi.stubGlobal(
       "fetch",

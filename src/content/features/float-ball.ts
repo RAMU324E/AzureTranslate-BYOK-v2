@@ -41,6 +41,79 @@ type DockWindow = Window & {
   __byokEdgeDock?: EdgeDockBridge;
 };
 
+const MANGA_DISABLED_TOAST = "漫画翻译未启用，请在设置 → 漫画 / 图片中开启";
+const hiddenDockPages = new Set<string>();
+
+function getHiddenDockKey(): string {
+  try {
+    return `byok:hidden-dock:${window.location.origin}${window.location.pathname}`;
+  } catch {
+    return "byok:hidden-dock:default";
+  }
+}
+
+function isDockHiddenForCurrentPage(): boolean {
+  const key = getHiddenDockKey();
+  if (hiddenDockPages.has(key)) return true;
+  try {
+    return window.sessionStorage?.getItem(key) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function markDockHiddenForCurrentPage(): void {
+  const key = getHiddenDockKey();
+  hiddenDockPages.add(key);
+  try {
+    window.sessionStorage?.setItem(key, "1");
+  } catch {
+    // ignore storage restrictions
+  }
+}
+
+/** Reset SPA hidden-dock state for the current page (used by tests). */
+export function resetHiddenDockPages(): void {
+  hiddenDockPages.clear();
+  try {
+    window.sessionStorage?.removeItem(getHiddenDockKey());
+  } catch {
+    // ignore
+  }
+}
+
+function showDockToast(text: string): void {
+  const prev = document.querySelector('[data-byok="dock-toast"]');
+  prev?.remove();
+  const el = document.createElement("div");
+  el.dataset.byok = "dock-toast";
+  el.textContent = text;
+  el.style.cssText = [
+    "position:fixed",
+    "bottom:24px",
+    "left:50%",
+    "transform:translateX(-50%)",
+    "z-index:2147483647",
+    "max-width:420px",
+    "padding:9px 16px",
+    "border-radius:10px",
+    "font:500 13px/1.45 system-ui,'PingFang SC',sans-serif",
+    "color:#faf6f0",
+    "background:rgba(28,24,22,0.92)",
+    "border:1px solid rgba(220,200,185,0.16)",
+    "backdrop-filter:blur(8px)",
+    "-webkit-backdrop-filter:blur(8px)",
+    "box-shadow:0 8px 24px rgba(18,12,10,0.30)",
+    "pointer-events:none",
+    "transition:opacity 180ms ease",
+  ].join(";");
+  document.documentElement.append(el);
+  window.setTimeout(() => {
+    el.style.opacity = "0";
+    window.setTimeout(() => el.remove(), 220);
+  }, 3200);
+}
+
 function isPosition(value: unknown): value is FloatBallPosition {
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as Partial<FloatBallPosition>;
@@ -56,7 +129,9 @@ function clampPosition(position: FloatBallPosition): FloatBallPosition {
 
 /** Mount the frosted terracotta edge-dock capsule and quick-action menu. */
 export function init(ctx: FeatureContext): () => void {
+  if (window !== window.top) return () => undefined;
   if (!ctx.config.floatBall.enabled) return () => undefined;
+  if (isDockHiddenForCurrentPage()) return () => undefined;
 
   const host = document.createElement("div");
   host.dataset.imt = "float-ball";
@@ -246,6 +321,14 @@ export function init(ctx: FeatureContext): () => void {
         height: 17px;
         pointer-events: none;
       }
+      .m-label {
+        font-size: 13px;
+        font-weight: 700;
+        line-height: 1;
+        letter-spacing: -0.02em;
+        font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+        pointer-events: none;
+      }
       .status-dot,
       .m-dot {
         position: absolute;
@@ -363,11 +446,7 @@ export function init(ctx: FeatureContext): () => void {
         <div class="slot-divider" hidden aria-hidden="true"></div>
         <div class="slot manga-slot" hidden>
           <button class="m-btn" type="button" title="整章漫画翻译 / 还原" aria-label="整章漫画翻译" aria-pressed="false" data-busy="0">
-            <svg class="icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="3.5" y="3.5" width="17" height="17" rx="3"/>
-              <line x1="3.5" y1="11.5" x2="20.5" y2="11.5"/>
-              <line x1="12" y1="11.5" x2="12" y2="20.5"/>
-            </svg>
+            <span class="m-label" aria-hidden="true">M</span>
           </button>
           <span class="m-dot" aria-hidden="true"></span>
           <span class="m-badge" hidden></span>
@@ -622,7 +701,7 @@ export function init(ctx: FeatureContext): () => void {
     if (!drag || drag.pointerId !== event.pointerId) return;
     const dx = event.clientX - drag.startX;
     const dy = event.clientY - drag.startY;
-    if (Math.abs(dx) + Math.abs(dy) >= 4) {
+    if (dx * dx + dy * dy >= 64) {
       drag.moved = true;
       closeMenu();
     }
@@ -652,8 +731,11 @@ export function init(ctx: FeatureContext): () => void {
       return;
     }
     closeMenu();
-    ctx.toggleTranslate();
-    pulseBusy();
+    try {
+      ctx.toggleTranslate();
+    } finally {
+      pulseBusy();
+    }
   };
 
   const onMangaSlotClick = (): void => {
@@ -686,6 +768,10 @@ export function init(ctx: FeatureContext): () => void {
   };
 
   const triggerMangaTranslate = (): void => {
+    if (ctx.config.manga && !ctx.config.manga.enabled) {
+      showDockToast(MANGA_DISABLED_TOAST);
+      return;
+    }
     const mangaEvent = new CustomEvent(FLOAT_BALL_TRANSLATE_MANGA_EVENT, {
       cancelable: true,
     });
@@ -698,7 +784,11 @@ export function init(ctx: FeatureContext): () => void {
       const mangaBtn = document
         .querySelector<HTMLElement>('[data-byok="manga-button"]')
         ?.shadowRoot?.querySelector<HTMLButtonElement>(".m-btn");
-      mangaBtn?.click();
+      if (mangaBtn) {
+        mangaBtn.click();
+        return;
+      }
+      showDockToast(MANGA_DISABLED_TOAST);
     }
   };
 
@@ -777,6 +867,7 @@ export function init(ctx: FeatureContext): () => void {
     }
 
     if (action === "hide-page") {
+      markDockHiddenForCurrentPage();
       host.hidden = true;
       host.style.display = "none";
     }
@@ -794,6 +885,10 @@ export function init(ctx: FeatureContext): () => void {
     drag = undefined;
   };
 
+  const onPageStateChanged = (): void => {
+    if (!disposed) syncBallState(false);
+  };
+
   button.addEventListener("pointerdown", onPointerDown);
   button.addEventListener("click", onClick);
   button.addEventListener("contextmenu", onContextMenu);
@@ -806,6 +901,7 @@ export function init(ctx: FeatureContext): () => void {
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", onPointerCancel);
+  window.addEventListener("imt:page-state-changed", onPageStateChanged);
   document.addEventListener("pointerdown", onDocumentPointerDown);
   document.addEventListener("keydown", onKeyDown);
 
@@ -829,6 +925,7 @@ export function init(ctx: FeatureContext): () => void {
     window.removeEventListener("pointermove", onPointerMove);
     window.removeEventListener("pointerup", onPointerUp);
     window.removeEventListener("pointercancel", onPointerCancel);
+    window.removeEventListener("imt:page-state-changed", onPageStateChanged);
     document.removeEventListener("pointerdown", onDocumentPointerDown);
     document.removeEventListener("keydown", onKeyDown);
     host.remove();

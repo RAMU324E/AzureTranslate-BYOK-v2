@@ -19,8 +19,13 @@ import {
   type ServiceInfo,
   type TranslateMessage,
 } from "../shared/messages";
+import {
+  getPromptPresetMeta,
+  resolvePromptPreset,
+} from "../shared/prompt-presets";
 import type { Rule, ServiceConfig } from "../shared/types";
 import {
+  clearRecentTranslationCache,
   clearTranslationCache,
   cleanupTranslationCache,
   getTranslationCacheCount,
@@ -134,18 +139,29 @@ async function configuredService(serviceId: string): Promise<{
   return { service, config };
 }
 
+async function openConfiguredSidePanel(tabId: number): Promise<boolean> {
+  const config = await loadConfig();
+  if (config.sidePanel.enabled === false) return false;
+  const api = sidePanelApi();
+  if (!api) return false;
+  await api.open({ tabId });
+  return true;
+}
+
 async function runAssistantRequest(
   request: AssistantRequest,
   signal = new AbortController().signal,
 ): Promise<string> {
   const { service, config } = await configuredService(request.service);
   if (request.kind === "translate") {
+    const promptPreset = resolvePromptPreset(config.promptPreset);
     const result = await service.translate(
       {
         texts: [request.text],
         from: request.from ?? config.sourceLanguage,
         to: request.to ?? config.targetLanguage,
         glossary: config.glossaries,
+        promptPreset,
         variant: "selection",
       },
       signal,
@@ -223,11 +239,18 @@ browser.runtime.onMessage.addListener(
         return testService(request.serviceId, request.config);
       case "getCacheStats":
         return getTranslationCacheCount().then((count) => ({ count }));
-      case "clearCache":
+      case "clearCache": {
+        const maxAgeMs = (request as { maxAgeMs?: unknown }).maxAgeMs;
+        if (typeof maxAgeMs === "number" && maxAgeMs > 0) {
+          return clearRecentTranslationCache(maxAgeMs).then((cleared) => ({
+            cleared,
+          }));
+        }
         return getTranslationCacheCount().then(async (cleared) => {
           await clearTranslationCache();
           return { cleared };
         });
+      }
       case "validateRule":
         return Promise.resolve(validateRule(request.rule));
       case "openOptions":
@@ -238,13 +261,10 @@ browser.runtime.onMessage.addListener(
         return configuredService(request.serviceId).then(({ service }) => ({
           streaming: typeof service.onPartial === "function",
         }));
-      case "openSidePanel": {
-        const api = sidePanelApi();
-        if (!api) return Promise.resolve({ opened: false });
-        return api
-          .open({ tabId: request.tabId })
-          .then(() => ({ opened: true }));
-      }
+      case "openSidePanel":
+        return openConfiguredSidePanel(request.tabId).then((opened) => ({
+          opened,
+        }));
       default:
         return undefined;
     }
@@ -303,7 +323,7 @@ browser.runtime.onConnect.addListener((port) => {
     const controller = new AbortController();
     controllers.set(requestId, controller);
     void configuredService(request.service)
-      .then(async ({ service }) => {
+      .then(async ({ service, config }) => {
         const emit = (text: string): void => {
           if (!disconnected) {
             port.postMessage({
@@ -314,8 +334,18 @@ browser.runtime.onConnect.addListener((port) => {
             });
           }
         };
+        const promptPreset = resolvePromptPreset(config.promptPreset);
+        const streamingRequest: AssistantRequest =
+          request.kind === "translate" &&
+          !request.instruction?.trim() &&
+          promptPreset !== "general"
+            ? {
+                ...request,
+                instruction: `把用户文本从 ${request.from ?? config.sourceLanguage} 翻译为 ${request.to ?? config.targetLanguage}。只输出译文，不要解释。\nTranslation style (${getPromptPresetMeta(promptPreset).label}): ${getPromptPresetMeta(promptPreset).styleGuide}`,
+              }
+            : request;
         const text = service.onPartial
-          ? await service.onPartial(request, emit, controller.signal)
+          ? await service.onPartial(streamingRequest, emit, controller.signal)
           : await runAssistantRequest(request, controller.signal);
         if (!disconnected) {
           port.postMessage({
@@ -375,7 +405,10 @@ browser.commands.onCommand.addListener((command) => {
       await browser.tabs.sendMessage(tabId, message, { frameId: 0 });
     },
     async openSidePanel(tabId) {
-      await sidePanelApi()?.open({ tabId });
+      await openConfiguredSidePanel(tabId);
+    },
+    async isSidePanelEnabled() {
+      return (await loadConfig()).sidePanel.enabled !== false;
     },
   }).catch(() => undefined);
 });
@@ -391,7 +424,7 @@ browser.contextMenus.onClicked.addListener((info, tab) => {
       await browser.tabs.create({ url: browser.runtime.getURL(path) });
     },
     async openSidePanel(tabId) {
-      await sidePanelApi()?.open({ tabId });
+      await openConfiguredSidePanel(tabId);
     },
   }).catch(() => undefined);
 });

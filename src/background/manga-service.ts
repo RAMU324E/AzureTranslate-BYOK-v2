@@ -127,7 +127,8 @@ function isAiVisionCandidate(id: string, svc: ServiceConfig): boolean {
     kind === "claude" ||
     kind === "gemini" ||
     kind === "openai-compatible" ||
-    kind === "openai-responses"
+    kind === "openai-responses" ||
+    kind === "azure-openai"
   ) {
     return true;
   }
@@ -351,38 +352,97 @@ export async function fetchImageWithAntiHotlink(
   return blobToDataUrl(blob);
 }
 
-export function registerMangaContextMenu(): void {
-  try {
-    chrome.contextMenus?.remove?.(MANGA_CONTEXT_MENU_ID, () => {
-      void chrome.runtime?.lastError;
-      chrome.contextMenus?.create?.(
-        {
-          id: MANGA_CONTEXT_MENU_ID,
-          title: "翻译图片 / 还原图片",
-          contexts: ["image"],
-        },
-        () => {
-          void chrome.runtime?.lastError;
-        },
-      );
-    });
-  } catch {
-    // ignore in tests
-  }
+let contextMenuRegisterChain: Promise<void> = Promise.resolve();
+
+export function registerMangaContextMenu(): Promise<void> {
+  contextMenuRegisterChain = contextMenuRegisterChain
+    .catch(() => undefined)
+    .then(
+      () =>
+        new Promise<void>((resolve) => {
+          try {
+            if (!chrome.contextMenus?.create) {
+              resolve();
+              return;
+            }
+            const createItem = () => {
+              try {
+                chrome.contextMenus.create(
+                  {
+                    id: MANGA_CONTEXT_MENU_ID,
+                    title: "翻译图片 / 还原图片",
+                    contexts: ["image"],
+                  },
+                  () => {
+                    void chrome.runtime?.lastError;
+                    resolve();
+                  },
+                );
+              } catch {
+                resolve();
+              }
+            };
+            if (typeof chrome.contextMenus.remove === "function") {
+              chrome.contextMenus.remove(MANGA_CONTEXT_MENU_ID, () => {
+                void chrome.runtime?.lastError;
+                createItem();
+              });
+            } else {
+              createItem();
+            }
+          } catch {
+            resolve();
+          }
+        }),
+    );
+  return contextMenuRegisterChain;
 }
 
 export function registerMangaBackgroundHandlers(): void {
-  registerMangaContextMenu();
+  void registerMangaContextMenu();
 
   try {
     chrome.contextMenus?.onClicked?.addListener((info, tab) => {
-      if (info.menuItemId !== MANGA_CONTEXT_MENU_ID || !tab?.id) return;
-      void browser.tabs
-        .sendMessage(tab.id, {
-          type: "byok_context_translate_image",
-          srcUrl: info.srcUrl || "",
-        })
-        .catch(() => undefined);
+      const clickInfo = info as {
+        menuItemId: string | number;
+        srcUrl?: string;
+        frameId?: number;
+      };
+      if (clickInfo.menuItemId !== MANGA_CONTEXT_MENU_ID || !tab?.id) return;
+      const payload = {
+        type: "byok_context_translate_image",
+        srcUrl: clickInfo.srcUrl || "",
+      };
+      const options =
+        typeof clickInfo.frameId === "number"
+          ? { frameId: clickInfo.frameId }
+          : undefined;
+      const chromeTabs = (
+        chrome as unknown as {
+          tabs?: {
+            sendMessage?: (
+              tabId: number,
+              message: unknown,
+              options?: { frameId?: number },
+            ) => unknown;
+          };
+        }
+      ).tabs;
+      if (typeof chromeTabs?.sendMessage === "function") {
+        try {
+          const maybePromise = options
+            ? chromeTabs.sendMessage(tab.id, payload, options)
+            : chromeTabs.sendMessage(tab.id, payload);
+          void Promise.resolve(maybePromise).catch(() => undefined);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+      void (options
+        ? browser.tabs.sendMessage(tab.id, payload, options)
+        : browser.tabs.sendMessage(tab.id, payload)
+      ).catch(() => undefined);
     });
   } catch {
     // ignore in tests
@@ -431,7 +491,7 @@ export function registerMangaBackgroundHandlers(): void {
             visionCfg,
             renderOpts: {
               dir: config.manga.direction || "vertical",
-              fontFamily: config.manga.fontFamily || "source-han",
+              fontFamily: config.manga.fontFamily || "default",
               customFont: config.manga.customFont || "",
               fontScale: config.manga.fontScale ?? 1.0,
             },

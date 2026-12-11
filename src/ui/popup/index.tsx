@@ -36,9 +36,35 @@ export function Popup(): preact.JSX.Element {
   const [toggleError, setToggleError] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [menuStatus, setMenuStatus] = useState<string>();
+  const [serviceHint, setServiceHint] = useState<string>();
 
   useEffect(() => {
-    void getActiveTab().then(setActiveTab).catch(console.error);
+    let cancelled = false;
+    void getActiveTab()
+      .then(async (tab) => {
+        if (cancelled) return;
+        setActiveTab(tab);
+        if (tab.id === undefined) return;
+        try {
+          const state: unknown = await browser.tabs.sendMessage(tab.id, {
+            type: "getPageState",
+          });
+          if (
+            !cancelled &&
+            typeof state === "object" &&
+            state !== null &&
+            "translated" in state
+          ) {
+            setTranslated((state as { translated?: unknown }).translated === true);
+          }
+        } catch {
+          // Content script may not be available on restricted pages.
+        }
+      })
+      .catch(console.error);
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const uiTheme = (config as { uiTheme?: UiTheme } | undefined)?.uiTheme;
@@ -248,11 +274,43 @@ export function Popup(): preact.JSX.Element {
             id="popup-service"
             value={config.service}
             options={services}
-            onChange={(service) => {
-              void updateConfig({ service }).catch(console.error);
+            onChange={(nextService) => {
+              const svc = config.services[nextService];
+              const keyFree =
+                nextService === "google" ||
+                nextService === "bing" ||
+                nextService === "ollama" ||
+                svc?.kind === "google" ||
+                svc?.kind === "bing";
+              const hasKey = Boolean(svc?.apiKey?.trim());
+              if (svc && svc.enabled === false) {
+                if (keyFree || hasKey) {
+                  setServiceHint(undefined);
+                  void updateConfig((current) => ({
+                    service: nextService,
+                    services: {
+                      ...current.services,
+                      [nextService]: {
+                        ...current.services[nextService]!,
+                        enabled: true,
+                      },
+                    },
+                  })).catch(console.error);
+                } else {
+                  setServiceHint("需先在设置中填写 API Key");
+                }
+                return;
+              }
+              setServiceHint(undefined);
+              void updateConfig({ service: nextService }).catch(console.error);
             }}
           />
         </div>
+        {serviceHint && (
+          <p role="status" class="ui-status ui-status-error">
+            {serviceHint}
+          </p>
+        )}
         <div class="popup-row-field">
           <label for="popup-target">{t("popup.targetLanguage")}</label>
           <Select
@@ -360,10 +418,12 @@ export function Popup(): preact.JSX.Element {
                   label={t("popup.settings")}
                   onClick={() => void browser.runtime.openOptionsPage()}
                 />
-                <MenuButton
-                  label={t("popup.openSidePanel")}
-                  onClick={() => void openSidePanel(activeTab.id)}
-                />
+                {config.sidePanel?.enabled !== false && (
+                  <MenuButton
+                    label={t("popup.openSidePanel")}
+                    onClick={() => void openSidePanel(activeTab.id)}
+                  />
+                )}
                 <MenuButton
                   label={t("popup.translatePdf")}
                   onClick={() => void openExtensionPage("src/pdf/index.html")}
@@ -398,11 +458,29 @@ export function Popup(): preact.JSX.Element {
                         ) {
                           return;
                         }
-                        const cleared = await clearCache();
+                        const [cleared, mangaRes] = await Promise.all([
+                          clearCache(),
+                          browser.runtime
+                            .sendMessage({
+                              type: "byok_purge_manga_cache",
+                              maxAgeMs: 0,
+                            })
+                            .catch(() => undefined) as Promise<
+                            { ok?: boolean; removed?: number } | undefined
+                          >,
+                        ]);
+                        if (cleared === undefined && !mangaRes?.ok) {
+                          setMenuStatus(t("data.cacheClearFailed"));
+                          return;
+                        }
+                        const webCount = cleared ?? 0;
+                        const mangaCount = mangaRes?.ok
+                          ? (mangaRes.removed ?? 0)
+                          : 0;
                         setMenuStatus(
-                          cleared === undefined
-                            ? t("data.cacheClearFailed")
-                            : t("popup.cacheCleared", { count: cleared }),
+                          mangaCount > 0
+                            ? `${t("popup.cacheCleared", { count: webCount })}，漫画 ${mangaCount} 页`
+                            : t("popup.cacheCleared", { count: webCount }),
                         );
                       })
                       .catch(() => setMenuStatus(t("data.cacheClearFailed")));
@@ -425,28 +503,49 @@ export function Popup(): preact.JSX.Element {
           </div>
           <button
             type="button"
-            title="清除最近 30 分钟漫画视觉翻译缓存"
+            title="清除最近 30 分钟网页与漫画翻译缓存"
             onClick={() => {
-              void browser.runtime
-                .sendMessage({
-                  type: "byok_purge_manga_cache",
-                  maxAgeMs: 30 * 60 * 1000,
-                })
-                .then((res: unknown) => {
-                  const data = res as
-                    | { ok?: boolean; removed?: number }
-                    | undefined;
-                  if (data?.ok) {
+              const thirtyMinutesMs = 30 * 60 * 1000;
+              void Promise.all([
+                browser.runtime
+                  .sendMessage({
+                    type: "clearCache",
+                    maxAgeMs: thirtyMinutesMs,
+                  })
+                  .catch(() => undefined) as Promise<
+                  { cleared?: number } | undefined
+                >,
+                browser.runtime
+                  .sendMessage({
+                    type: "byok_purge_manga_cache",
+                    maxAgeMs: thirtyMinutesMs,
+                  })
+                  .catch(() => undefined) as Promise<
+                  { ok?: boolean; removed?: number } | undefined
+                >,
+              ])
+                .then(([webRes, mangaRes]) => {
+                  const webOk = typeof webRes?.cleared === "number";
+                  const mangaOk = mangaRes?.ok === true;
+                  if (!webOk && !mangaOk) {
+                    setMenuStatus("清除近期缓存失败");
+                    return;
+                  }
+                  const webCount = webOk ? (webRes.cleared ?? 0) : 0;
+                  const mangaCount = mangaOk ? (mangaRes.removed ?? 0) : 0;
+                  if (webCount === 0 && mangaCount === 0) {
+                    setMenuStatus("近30分钟无翻译缓存");
+                  } else if (webCount > 0 && mangaCount > 0) {
                     setMenuStatus(
-                      data.removed
-                        ? `已清 ${data.removed} 条近30分漫画缓存`
-                        : "近30分钟无漫画缓存",
+                      `已清近30分缓存（网页 ${webCount} 条，漫画 ${mangaCount} 页）`,
                     );
+                  } else if (mangaCount > 0) {
+                    setMenuStatus(`已清 ${mangaCount} 条近30分漫画缓存`);
                   } else {
-                    setMenuStatus("清除漫画缓存失败");
+                    setMenuStatus(`已清 ${webCount} 条近30分网页缓存`);
                   }
                 })
-                .catch(() => setMenuStatus("清除漫画缓存失败"));
+                .catch(() => setMenuStatus("清除近期缓存失败"));
             }}
           >
             清30分缓存

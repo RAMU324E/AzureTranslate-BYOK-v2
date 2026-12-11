@@ -23,6 +23,7 @@ import {
   MENU_CLOSE_DELAY_MS,
   type EdgeDockBridge,
   init,
+  resetHiddenDockPages,
 } from "./float-ball";
 
 function createContext(
@@ -57,6 +58,7 @@ function createContext(
 
 afterEach(() => {
   vi.useRealTimers();
+  resetHiddenDockPages();
   document.body.replaceChildren();
   document.documentElement
     .querySelectorAll("[data-imt], [data-byok]")
@@ -261,7 +263,10 @@ describe("upgraded floating ball", () => {
 
     expect(divider.hidden).toBe(false);
     expect(mangaSlot.hidden).toBe(false);
-    expect(handle.button.querySelector("svg")).not.toBeNull();
+    const label = handle.button.querySelector<HTMLElement>(".m-label");
+    expect(label).not.toBeNull();
+    expect(label!.textContent).toBe("M");
+    expect(handle.button.querySelector("svg")).toBeNull();
 
     handle.setState({ active: true, busy: true, badge: "3/14" });
     expect(handle.button.getAttribute("aria-pressed")).toBe("true");
@@ -282,5 +287,70 @@ describe("upgraded floating ball", () => {
     expect(
       (window as Window & { __byokEdgeDock?: EdgeDockBridge }).__byokEdgeDock,
     ).toBeUndefined();
+  });
+
+  it("does not mount inside an iframe (window !== window.top)", () => {
+    const origTop = Object.getOwnPropertyDescriptor(window, "top");
+    Object.defineProperty(window, "top", {
+      value: {} as Window,
+      configurable: true,
+    });
+    try {
+      const { ctx } = createContext();
+      const dispose = init(ctx);
+      expect(document.querySelector('[data-imt="float-ball"]')).toBeNull();
+      dispose();
+    } finally {
+      if (origTop) {
+        Object.defineProperty(window, "top", origTop);
+      } else {
+        Object.defineProperty(window, "top", {
+          value: window,
+          configurable: true,
+        });
+      }
+    }
+  });
+
+  it("syncs active state on imt:page-state-changed and persists hide-page across re-init", () => {
+    const { ctx, setTranslated } = createContext({}, false);
+    const dispose = init(ctx);
+
+    const host = document.querySelector<HTMLElement>('[data-imt="float-ball"]')!;
+    const ball = host.shadowRoot!.querySelector<HTMLButtonElement>(".ball")!;
+    expect(ball.getAttribute("aria-pressed")).toBe("false");
+
+    setTranslated(true);
+    window.dispatchEvent(new CustomEvent("imt:page-state-changed"));
+    expect(ball.getAttribute("aria-pressed")).toBe("true");
+
+    host.shadowRoot!
+      .querySelector<HTMLButtonElement>('[data-action="hide-page"]')!
+      .click();
+    dispose();
+
+    // SPA re-mount on the same page should stay hidden
+    const disposeAgain = init(ctx);
+    expect(document.querySelector('[data-imt="float-ball"]')).toBeNull();
+    disposeAgain();
+  });
+
+  it("shows a bottom toast when translate-manga is clicked while manga is disabled", () => {
+    const { ctx } = createContext({
+      manga: { enabled: false } as FeatureContext["config"]["manga"],
+    });
+    const dispose = init(ctx);
+
+    const host = document.querySelector<HTMLElement>('[data-imt="float-ball"]')!;
+    host.shadowRoot!
+      .querySelector<HTMLButtonElement>('[data-action="translate-manga"]')!
+      .click();
+
+    const toast = document.querySelector<HTMLElement>('[data-byok="dock-toast"]');
+    expect(toast).not.toBeNull();
+    expect(toast!.textContent).toBe(
+      "漫画翻译未启用，请在设置 → 漫画 / 图片中开启",
+    );
+    dispose();
   });
 });

@@ -73,6 +73,20 @@ async function copyText(text: string): Promise<void> {
   }
 }
 
+const AI_DICTIONARY_KINDS = new Set([
+  "openai-compatible",
+  "openai-responses",
+  "claude",
+  "gemini",
+  "azure-openai",
+]);
+
+function supportsAiDictionary(config: ReturnType<typeof withKDefaults>): boolean {
+  const serviceId = config.service ?? "google";
+  const kind = config.services?.[serviceId]?.kind ?? serviceId;
+  return AI_DICTIONARY_KINDS.has(kind);
+}
+
 /** Install selection translation and its isolated mini panel. */
 export function init(
   ctx: FeatureContext,
@@ -107,6 +121,9 @@ export function init(
     close();
     const selectionHost = document.createElement("div");
     selectionHost.dataset.imt = "selection";
+    if (config.uiTheme === "light" || config.uiTheme === "dark") {
+      selectionHost.dataset.theme = config.uiTheme;
+    }
     selectionHost.style.cssText = [
       "position:fixed",
       `left:${position.left}px`,
@@ -117,27 +134,68 @@ export function init(
     const shadow = selectionHost.attachShadow({ mode: "open" });
     shadow.innerHTML = `
       <style>
-        :host { color-scheme: light; font-family: system-ui, sans-serif; }
+        :host {
+          color-scheme: light dark;
+          font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+          --sel-bg: #fffdf9;
+          --sel-text: #26211e;
+          --sel-border: #e6dfd5;
+          --sel-btn-bg: #f3eee6;
+          --sel-btn-hover: #efe9df;
+          --sel-accent: #b54935;
+          --sel-accent-hover: #9b3b2a;
+          --sel-accent-text: #fffcf8;
+          --sel-shadow: 0 8px 24px rgb(38 33 30 / 18%);
+        }
+        :host([data-theme="light"]) {
+          color-scheme: light;
+        }
+        :host([data-theme="dark"]) {
+          color-scheme: dark;
+          --sel-bg: #221f1d;
+          --sel-text: #ece6df;
+          --sel-border: #3a332f;
+          --sel-btn-bg: #2b2623;
+          --sel-btn-hover: #352f2b;
+          --sel-accent: #d4846a;
+          --sel-accent-hover: #c57258;
+          --sel-accent-text: #1c1917;
+          --sel-shadow: 0 10px 28px rgb(0 0 0 / 48%);
+        }
+        @media (prefers-color-scheme: dark) {
+          :host(:not([data-theme="light"])) {
+            --sel-bg: #221f1d;
+            --sel-text: #ece6df;
+            --sel-border: #3a332f;
+            --sel-btn-bg: #2b2623;
+            --sel-btn-hover: #352f2b;
+            --sel-accent: #d4846a;
+            --sel-accent-hover: #c57258;
+            --sel-accent-text: #1c1917;
+            --sel-shadow: 0 10px 28px rgb(0 0 0 / 48%);
+          }
+        }
         button { font: inherit; }
         .trigger {
           width: 30px;
           height: 30px;
           border: 0;
           border-radius: 50%;
-          color: white;
-          background: #2563eb;
-          box-shadow: 0 3px 10px rgb(0 0 0 / 25%);
+          color: var(--sel-accent-text);
+          background: var(--sel-accent);
+          box-shadow: 0 3px 10px rgb(0 0 0 / 24%);
           cursor: pointer;
           padding: 0;
         }
+        .trigger:hover { background: var(--sel-accent-hover); }
         .panel {
           width: min(320px, calc(100vw - 24px));
-          border: 1px solid rgb(0 0 0 / 10%);
+          border: 1px solid var(--sel-border);
           border-radius: 10px;
           padding: 12px;
-          color: #111827;
-          background: white;
-          box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+          color: var(--sel-text);
+          background: var(--sel-bg);
+          box-shadow: var(--sel-shadow);
           font-size: 14px;
           line-height: 1.5;
         }
@@ -145,13 +203,14 @@ export function init(
         .result { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
         .actions { display: flex; justify-content: flex-end; gap: 6px; }
         .actions button {
-          border: 1px solid #d1d5db;
+          border: 1px solid var(--sel-border);
           border-radius: 6px;
           padding: 4px 8px;
-          color: #111827;
-          background: #f9fafb;
+          color: var(--sel-text);
+          background: var(--sel-btn-bg);
           cursor: pointer;
         }
+        .actions button:hover { background: var(--sel-btn-hover); }
       </style>
       <button class="trigger" type="button" title="${t("selection.translate")}" aria-label="${t("selection.translate")}">译</button>
       <section class="panel" aria-live="polite" hidden>
@@ -177,21 +236,26 @@ export function init(
       panel.hidden = false;
       result.textContent = t("selection.translating");
       const currentRequest = ++requestNumber;
-      const request =
-        config.selection.dictionary && isSingleWord(text)
-          ? runAssistant(assistant, {
-              kind: "dictionary",
-              text,
-              instruction: DICTIONARY_PROMPT,
-              service: config.service,
-              from: config.sourceLanguage,
-              to: config.targetLanguage,
-            })
-          : ctx.translateText(
-              text,
-              config.sourceLanguage,
-              config.targetLanguage,
-            );
+      const useDictionary =
+        config.selection.dictionary &&
+        isSingleWord(text) &&
+        supportsAiDictionary(config);
+      const fallbackTranslate = (): Promise<string> =>
+        ctx.translateText(
+          text,
+          config.sourceLanguage,
+          config.targetLanguage,
+        );
+      const request = useDictionary
+        ? runAssistant(assistant, {
+            kind: "dictionary",
+            text,
+            instruction: DICTIONARY_PROMPT,
+            service: config.service,
+            from: config.sourceLanguage,
+            to: config.targetLanguage,
+          }).catch(() => fallbackTranslate())
+        : fallbackTranslate();
       void request
         .then((translation) => {
           if (host === selectionHost && requestNumber === currentRequest) {

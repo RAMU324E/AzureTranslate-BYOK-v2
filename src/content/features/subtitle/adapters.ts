@@ -247,7 +247,7 @@ export const SUBTITLE_ADAPTERS: readonly SubtitleAdapter[] = [
     "youtube",
     ["youtube.com", "youtubekids.com"],
     "(?:youtube\\.com|youtubekids\\.com)/api/timedtext",
-    "youtube-json3",
+    "auto",
     {
       mountConfig: {
         videoSelector: "video.html5-main-video, video",
@@ -549,7 +549,11 @@ export function matchingSubtitleAdapters(
 export function getCuratedVideoSiteMount(
   value: string | URL,
 ): SubtitleMountConfig | undefined {
-  const matched = matchingSubtitleAdapters(value).find(
+  const normalized =
+    typeof value === "string" && value.trim() && !value.includes("://")
+      ? `https://${value.trim()}/`
+      : value;
+  const matched = matchingSubtitleAdapters(normalized).find(
     (adapter) => adapter.id !== "generic-track" && adapter.mountConfig,
   );
   return matched?.mountConfig;

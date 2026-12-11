@@ -198,4 +198,119 @@ describe("selection translation", () => {
     ] as SpeechSynthesisVoice[];
     expect(selectVoice(voices, "ja", "Japanese")?.name).toBe("Japanese");
   });
+
+  it("falls back to plain translation for single words on Google/Bing instead of failing", async () => {
+    const paragraph = document.createElement("p");
+    paragraph.textContent = "serendipity";
+    document.body.append(paragraph);
+    vi.spyOn(window, "getSelection").mockReturnValue({
+      anchorNode: paragraph.firstChild,
+      focusNode: paragraph.firstChild,
+      rangeCount: 1,
+      getRangeAt: () =>
+        ({
+          getBoundingClientRect: () => ({
+            right: 60,
+            bottom: 30,
+            width: 40,
+            height: 12,
+          }),
+        }) as unknown as Range,
+      toString: () => "serendipity",
+    } as unknown as Selection);
+    const assistant = {
+      complete: vi.fn().mockRejectedValue(new Error("AI not supported")),
+    };
+    const translateText = vi.fn().mockResolvedValue("意外之喜");
+    const dispose = init(
+      {
+        config: {
+          sourceLanguage: "en",
+          targetLanguage: "zh-CN",
+          service: "google",
+          services: { google: { kind: "google", enabled: true } },
+          uiTheme: "dark",
+          selection: {
+            enabled: true,
+            dictionary: true,
+            triggerMode: "direct",
+          },
+        } as unknown as FeatureContext["config"],
+        rule: { matches: ["<all_urls>"] },
+        translateText,
+        translateParagraph: vi.fn(),
+        toggleTranslate: vi.fn(),
+        isTranslated: vi.fn(),
+      },
+      { assistant },
+    );
+
+    paragraph.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    const host = document.querySelector<HTMLElement>('[data-imt="selection"]')!;
+    expect(host.dataset.theme).toBe("dark");
+    await vi.waitFor(() =>
+      expect(host.shadowRoot!.querySelector(".result")!.textContent).toBe(
+        "意外之喜",
+      ),
+    );
+    expect(assistant.complete).not.toHaveBeenCalled();
+    expect(translateText).toHaveBeenCalledWith("serendipity", "en", "zh-CN");
+    dispose();
+  });
+
+  it("falls back to plain translation when AI dictionary assistant throws", async () => {
+    const paragraph = document.createElement("p");
+    paragraph.textContent = "ephemeral";
+    document.body.append(paragraph);
+    vi.spyOn(window, "getSelection").mockReturnValue({
+      anchorNode: paragraph.firstChild,
+      focusNode: paragraph.firstChild,
+      rangeCount: 1,
+      getRangeAt: () =>
+        ({
+          getBoundingClientRect: () => ({
+            right: 60,
+            bottom: 30,
+            width: 40,
+            height: 12,
+          }),
+        }) as unknown as Range,
+      toString: () => "ephemeral",
+    } as unknown as Selection);
+    const assistant = {
+      complete: vi.fn().mockRejectedValue(new Error("401 unauthorized")),
+    };
+    const translateText = vi.fn().mockResolvedValue("短暂的");
+    const dispose = init(
+      {
+        config: {
+          sourceLanguage: "en",
+          targetLanguage: "zh-CN",
+          service: "openai-compatible",
+          selection: {
+            enabled: true,
+            dictionary: true,
+            triggerMode: "direct",
+          },
+        } as unknown as FeatureContext["config"],
+        rule: { matches: ["<all_urls>"] },
+        translateText,
+        translateParagraph: vi.fn(),
+        toggleTranslate: vi.fn(),
+        isTranslated: vi.fn(),
+      },
+      { assistant },
+    );
+
+    paragraph.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    const host = document.querySelector<HTMLElement>('[data-imt="selection"]')!;
+    await vi.waitFor(() =>
+      expect(host.shadowRoot!.querySelector(".result")!.textContent).toBe(
+        "短暂的",
+      ),
+    );
+    expect(assistant.complete).toHaveBeenCalledOnce();
+    expect(translateText).toHaveBeenCalledWith("ephemeral", "en", "zh-CN");
+    dispose();
+  });
 });

@@ -336,4 +336,54 @@ describe("TranslationScheduler", () => {
 
     await expect(pending).rejects.toMatchObject({ code: "ABORTED" });
   });
+
+  it("bypasses cache reads and writes when config.cache.enabled is false", async () => {
+    const cache = memoryCache();
+    await cache.set(
+      { serviceId: "primary", from: "en", to: "zh-CN", text: "cached" },
+      { text: "旧缓存", ts: Date.now() },
+    );
+    const service = new FakeService(
+      "primary",
+      10,
+      100,
+      { rps: 10_000, concurrency: 1 },
+      async ({ texts }) => ({ texts: texts.map((text) => `fresh:${text}`) }),
+    );
+    const scheduler = new TranslationScheduler({
+      cache,
+      services: [service],
+      configProvider: async () =>
+        ({
+          cache: { enabled: false, maxAgeDays: 30 },
+        }) as never,
+    });
+    const output: Array<{ id: string; text?: string }> = [];
+
+    await scheduler.translateParagraphs(
+      request({
+        items: [
+          { id: "a", text: "cached" },
+          { id: "b", text: "new-item" },
+        ],
+        onResult: (batch) => {
+          output.push(...batch);
+        },
+      }),
+    );
+
+    expect(service.calls).toEqual([["cached", "new-item"]]);
+    expect(output).toEqual([
+      { id: "a", text: "fresh:cached" },
+      { id: "b", text: "fresh:new-item" },
+    ]);
+    expect(
+      await cache.get({
+        serviceId: "primary",
+        from: "en",
+        to: "zh-CN",
+        text: "new-item",
+      }),
+    ).toBeUndefined();
+  });
 });

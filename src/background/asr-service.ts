@@ -65,6 +65,31 @@ function openAsrDb(): Promise<IDBDatabase | null> {
   return asrDbPromise;
 }
 
+const VOLATILE_ASR_QUERY_PARAMS = new Set([
+  "t",
+  "time",
+  "start",
+  "si",
+  "fbclid",
+  "gclid",
+  "spm",
+  "spm_id_from",
+  "vd_source",
+  "from",
+  "share_source",
+  "share_medium",
+  "share_plat",
+  "feature",
+  "pp",
+  "ab_channel",
+  "index",
+]);
+
+function isVolatileAsrParam(key: string): boolean {
+  const lower = key.toLowerCase();
+  return lower.startsWith("utm_") || VOLATILE_ASR_QUERY_PARAMS.has(lower);
+}
+
 export function normalizeAsrCacheKey(
   pageUrl: string,
   model: string,
@@ -72,15 +97,17 @@ export function normalizeAsrCacheKey(
 ): string {
   try {
     const u = new URL(pageUrl);
-    u.hash = "";
-    const keepParams = new URLSearchParams();
-    for (const [k, v] of u.searchParams.entries()) {
-      if (/^(v|id|p|ep|episode|vid|num|bvid|aid|watch)$/i.test(k)) {
-        keepParams.set(k, v);
+    if (u.hash && !/^#[/!]/.test(u.hash)) {
+      u.hash = "";
+    }
+    for (const key of Array.from(u.searchParams.keys())) {
+      if (isVolatileAsrParam(key)) {
+        u.searchParams.delete(key);
       }
     }
-    const qs = keepParams.toString();
-    const normUrl = `${u.origin}${u.pathname}${qs ? "?" + qs : ""}`;
+    u.searchParams.sort();
+    const qs = u.searchParams.toString();
+    const normUrl = `${u.origin}${u.pathname}${qs ? `?${qs}` : ""}${u.hash}`;
     return `${normUrl}|${model}|${language}`;
   } catch {
     return `${pageUrl}|${model}|${language}`;
@@ -238,8 +265,7 @@ export function registerAsrBackgroundHandlers(): void {
             if (!asrApiKey) {
               port.postMessage({
                 ok: false,
-                error:
-                  "请先在「设置 → 视频 / 交互 → AI 语音识别字幕 (Whisper ASR)」中填写 ASR API Key",
+                error: "请先在「设置 → 视频字幕」中填写 ASR API Key",
               });
               return;
             }

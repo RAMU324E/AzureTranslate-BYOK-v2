@@ -56,7 +56,10 @@ import {
   shouldAutoTranslatePage,
 } from "./patterns";
 import { pageTranslationState } from "./page-state";
-import type { PageControllerActions } from "./commands";
+import {
+  resolveServiceCommandId,
+  type PageControllerActions,
+} from "./commands";
 
 const PLACEHOLDER_STYLE = { open: "{", close: "}" } as const;
 const RECONNECT_DELAY_MS = 250;
@@ -166,6 +169,7 @@ export class TranslationController implements PageControllerActions {
     if (this.active || this.destroyed) return;
     this.active = true;
     this.scope = scope;
+    this.notifyPageStateChanged();
     this.injectPageStyles();
     if (!this.immediate) {
       this.viewport = observeViewport([], (ids) => {
@@ -220,16 +224,23 @@ export class TranslationController implements PageControllerActions {
   translateWithService(serviceId: string): void {
     const scope = this.scope;
     this.removeAll();
-    this.runtimeService = serviceId;
+    this.runtimeService = resolveServiceCommandId(
+      serviceId,
+      this.config.services,
+    );
     this.start(scope);
   }
 
   update(config: Config, rule: Rule): void {
     const wasActive = this.active;
-    const scope = this.scope;
+    const prevTranslateMainOnly = this.config.translateMainOnly;
+    const prevScope = this.scope;
     this.removeAll();
     this.config = config as AdvancedPageConfig;
     this.rule = rule as AdvancedPageRule;
+    if (this.config.translateMainOnly !== prevTranslateMainOnly) {
+      this.scope = this.config.translateMainOnly === false ? "whole" : "main";
+    }
     this.overrideStore = new TranslationOverrideStore(window.location.hostname);
     this.pageLanguage = detectPageLanguage(document);
     this.immediate = this.config.translateToPageEndImmediately === true;
@@ -243,7 +254,13 @@ export class TranslationController implements PageControllerActions {
     this.installMutationObserver();
     this.installEditing();
     this.installDirectHover();
-    if (wasActive) this.start(scope);
+    if (wasActive) {
+      this.start(
+        this.config.translateMainOnly !== prevTranslateMainOnly
+          ? this.scope
+          : prevScope,
+      );
+    }
   }
 
   async translateParagraph(container: Element): Promise<void> {
@@ -327,7 +344,11 @@ export class TranslationController implements PageControllerActions {
     this.stopEditing?.();
     this.stopDirectHover?.();
     if (this.reconnectTimer !== undefined) clearTimeout(this.reconnectTimer);
-    this.port?.disconnect();
+    try {
+      this.port?.disconnect();
+    } catch {
+      // Extension context may already be invalidated.
+    }
     this.port = undefined;
   }
 
@@ -781,7 +802,23 @@ export class TranslationController implements PageControllerActions {
     this.emitState();
   }
 
+  private notifyPageStateChanged(): void {
+    if (typeof window === "undefined" || typeof CustomEvent === "undefined") {
+      return;
+    }
+    try {
+      window.dispatchEvent(
+        new CustomEvent("imt:page-state-changed", {
+          detail: { active: this.active },
+        }),
+      );
+    } catch {
+      // Ignore dispatch failures in detached contexts.
+    }
+  }
+
   private emitState(): void {
+    this.notifyPageStateChanged();
     this.reportState?.(this.state());
   }
 }

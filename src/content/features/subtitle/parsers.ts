@@ -3,6 +3,7 @@ import type {
   SubtitleCue,
   SubtitleNetworkFormat,
 } from "../../../shared/subtitle-types";
+import { parseAss } from "./ass";
 
 const TIMING_SEPARATOR = /\s+-->\s+/;
 
@@ -215,20 +216,107 @@ export function parseBilibiliJson(input: string | unknown): SubtitleCue[] {
   });
 }
 
+function parseAssCaptured(body: string): SubtitleCue[] {
+  const direct = parseAss(body).cues;
+  if (direct.length) return direct;
+  if (!/^\s*\[Events\]\s*$/im.test(body)) {
+    return parseAss(`[Events]\n${body}`).cues;
+  }
+  return [];
+}
+
+/** Parse YouTube XML timedtext responses (`srv3` `<p t d>` and `srv1` `<text start dur>`). */
+export function parseYouTubeXml(input: string): SubtitleCue[] {
+  const doc = new DOMParser().parseFromString(input, "application/xml");
+  if (doc.querySelector("parsererror")) return [];
+
+  const srv3 = Array.from(doc.getElementsByTagNameNS("*", "p")).filter((el) =>
+    el.hasAttribute("t"),
+  );
+  if (srv3.length) {
+    return srv3.flatMap((paragraph, index) => {
+      const startMs = Number(paragraph.getAttribute("t"));
+      const rawDuration = paragraph.getAttribute("d");
+      const durationMs = rawDuration !== null ? Number(rawDuration) : 2_000;
+      const text = nodeText(paragraph)
+        .replace(/[ \t]+/g, " ")
+        .trim();
+      if (!Number.isFinite(startMs) || !Number.isFinite(durationMs) || !text) {
+        return [];
+      }
+      return [
+        {
+          id: paragraph.id || String(index + 1),
+          start: startMs / 1000,
+          end: (startMs + Math.max(durationMs, 1)) / 1000,
+          text,
+        },
+      ];
+    });
+  }
+
+  const srv1 = Array.from(doc.getElementsByTagNameNS("*", "text")).filter(
+    (el) => el.hasAttribute("start"),
+  );
+  return srv1.flatMap((node, index) => {
+    const start = Number(node.getAttribute("start"));
+    const rawDur = node.getAttribute("dur");
+    const dur = rawDur !== null ? Number(rawDur) : 2;
+    const text = nodeText(node)
+      .replace(/[ \t]+/g, " ")
+      .trim();
+    if (!Number.isFinite(start) || !Number.isFinite(dur) || !text) return [];
+    return [
+      {
+        id: node.id || String(index + 1),
+        start,
+        end: start + Math.max(dur, 0.001),
+        text,
+      },
+    ];
+  });
+}
+
+function parseAutoSubtitle(body: string): SubtitleCue[] {
+  const trimmed = body.replace(/^\uFEFF/, "").trimStart();
+  if (trimmed.startsWith("WEBVTT")) return parseWebVtt(body);
+  if (
+    /^\[Script Info\]/i.test(trimmed) ||
+    /(?:^|\r?\n)\s*Dialogue\s*:/i.test(trimmed)
+  ) {
+    const ass = parseAssCaptured(body);
+    if (ass.length) return ass;
+  }
+  if (
+    /\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}[,.]\d{3}/.test(
+      trimmed,
+    )
+  ) {
+    return parseSrt(body);
+  }
+  if (trimmed.startsWith("<")) {
+    const ttml = parseTtml(body);
+    return ttml.length ? ttml : parseYouTubeXml(body);
+  }
+  const youtube = parseYouTubeJson3(body);
+  return youtube.length ? youtube : parseBilibiliJson(body);
+}
+
 export function parseCapturedSubtitle(
-  format: SubtitleNetworkFormat,
+  format: SubtitleNetworkFormat | "srt" | "ass",
   body: string,
 ): SubtitleCue[] {
   if (format === "webvtt") return parseWebVtt(body);
+  if (format === "srt") return parseSrt(body);
+  if (format === "ass") return parseAssCaptured(body);
   if (format === "ttml") return parseTtml(body);
-  if (format === "youtube-json3") return parseYouTubeJson3(body);
+  if (format === "youtube-json3") {
+    const parsed = parseYouTubeJson3(body);
+    return parsed.length ? parsed : parseAutoSubtitle(body);
+  }
   if (format === "bilibili-json") return parseBilibiliJson(body);
 
-  const trimmed = body.trimStart();
-  if (trimmed.startsWith("WEBVTT")) return parseWebVtt(body);
-  if (trimmed.startsWith("<")) return parseTtml(body);
-  const youtube = parseYouTubeJson3(body);
-  return youtube.length ? youtube : parseBilibiliJson(body);
+  return parseAutoSubtitle(body);
 }
 
 function timestamp(value: number, separator: "." | ","): string {

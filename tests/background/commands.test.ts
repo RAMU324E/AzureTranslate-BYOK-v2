@@ -60,4 +60,17 @@ describe("manifest command routing", () => {
       type: "openAiWriting",
     });
   });
+
+  it("does not open sidePanel when sidePanel is disabled in config", async () => {
+    const target: CommandRouterDependencies = {
+      ...dependencies(),
+      isSidePanelEnabled: vi.fn().mockResolvedValue(false),
+    };
+
+    await expect(
+      routeExtensionCommand("toggleSidePanel", target),
+    ).resolves.toBe(true);
+
+    expect(target.openSidePanel).not.toHaveBeenCalled();
+  });
 });

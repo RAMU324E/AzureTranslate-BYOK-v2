@@ -101,6 +101,7 @@ export interface CommandRouterDependencies {
   sendControllerCommand(tabId: number, command: PageCommandId): Promise<void>;
   sendTabMessage(tabId: number, message: TabMessage): Promise<void>;
   openSidePanel(tabId: number): Promise<void>;
+  isSidePanelEnabled?(): Promise<boolean>;
 }
 
 export function isExtensionCommandId(
@@ -121,6 +122,10 @@ export async function routeExtensionCommand(
   if (route.kind === "controller") {
     await dependencies.sendControllerCommand(tabId, route.command);
   } else if (route.kind === "sidePanel") {
+    if (dependencies.isSidePanelEnabled) {
+      const enabled = await dependencies.isSidePanelEnabled();
+      if (!enabled) return true;
+    }
     await dependencies.openSidePanel(tabId);
   } else {
     const message: TabMessage =

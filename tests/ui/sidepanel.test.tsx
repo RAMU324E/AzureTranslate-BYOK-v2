@@ -9,8 +9,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const browserMock = vi.hoisted(() => {
   const messageListeners = new Set<(message: unknown) => void>();
+  const activatedListeners = new Set<(info: { tabId: number }) => void>();
+  const updatedListeners = new Set<
+    (
+      tabId: number,
+      changeInfo: { status?: string; url?: string; title?: string },
+      tab: { id?: number; title?: string; url?: string },
+    ) => void
+  >();
   return {
     messageListeners,
+    activatedListeners,
+    updatedListeners,
     runtime: {
       onMessage: {
         addListener: vi.fn((listener: (message: unknown) => void) =>
@@ -23,7 +33,36 @@ const browserMock = vi.hoisted(() => {
     },
     tabs: {
       query: vi.fn(),
+      get: vi.fn(),
       sendMessage: vi.fn(),
+      onActivated: {
+        addListener: vi.fn((listener: (info: { tabId: number }) => void) =>
+          activatedListeners.add(listener),
+        ),
+        removeListener: vi.fn((listener: (info: { tabId: number }) => void) =>
+          activatedListeners.delete(listener),
+        ),
+      },
+      onUpdated: {
+        addListener: vi.fn(
+          (
+            listener: (
+              tabId: number,
+              changeInfo: { status?: string; url?: string; title?: string },
+              tab: { id?: number; title?: string; url?: string },
+            ) => void,
+          ) => updatedListeners.add(listener),
+        ),
+        removeListener: vi.fn(
+          (
+            listener: (
+              tabId: number,
+              changeInfo: { status?: string; url?: string; title?: string },
+              tab: { id?: number; title?: string; url?: string },
+            ) => void,
+          ) => updatedListeners.delete(listener),
+        ),
+      },
     },
     storage: {
       local: { get: vi.fn(), set: vi.fn() },
@@ -44,11 +83,20 @@ let storage: Record<string, unknown>;
 beforeEach(() => {
   storage = { config: withKDefaults(DEFAULT_CONFIG), kSidePanelHistory: [] };
   browserMock.messageListeners.clear();
+  browserMock.activatedListeners.clear();
+  browserMock.updatedListeners.clear();
   browserMock.tabs.query
     .mockReset()
     .mockResolvedValue([
       { id: 8, title: "Article", url: "https://example.com/article" },
     ]);
+  browserMock.tabs.get
+    .mockReset()
+    .mockResolvedValue({
+      id: 8,
+      title: "Article",
+      url: "https://example.com/article",
+    });
   browserMock.tabs.sendMessage
     .mockReset()
     .mockImplementation(async (_id, message) => {
@@ -117,5 +165,62 @@ describe("SidePanel", () => {
       }),
     );
     expect(screen.getByRole("button", { name: "显示原文" })).toBeTruthy();
+  });
+
+  it("refreshes tracked tab metadata and translated state on tab activation and navigation", async () => {
+    const assistant: AssistantClient = {
+      complete: vi.fn().mockResolvedValue("ok"),
+    };
+    const { unmount } = render(<SidePanel assistant={assistant} />);
+
+    fireEvent.click(await screen.findByRole("tab", { name: "页面" }));
+    await screen.findByText("Article");
+
+    browserMock.tabs.get.mockResolvedValueOnce({
+      id: 19,
+      title: "Second Tab",
+      url: "https://docs.example.com/guide",
+    });
+    browserMock.tabs.sendMessage.mockImplementation(async (id, message) => {
+      if (id === 19 && message.type === "getPageState") {
+        return {
+          title: "Second Tab",
+          url: "https://docs.example.com/guide",
+          translated: true,
+        };
+      }
+      return undefined;
+    });
+    for (const listener of browserMock.activatedListeners) {
+      listener({ tabId: 19 });
+    }
+
+    await screen.findByText("Second Tab");
+    expect(screen.getByRole("button", { name: "显示原文" })).toBeTruthy();
+
+    browserMock.tabs.sendMessage.mockImplementationOnce(async (_id, message) => {
+      if (message.type === "getPageState") {
+        return {
+          title: "Navigated Page",
+          url: "https://docs.example.com/next",
+          translated: false,
+        };
+      }
+      return undefined;
+    });
+    for (const listener of browserMock.updatedListeners) {
+      listener(
+        19,
+        { status: "complete", url: "https://docs.example.com/next" },
+        { id: 19, title: "Navigated Page", url: "https://docs.example.com/next" },
+      );
+    }
+
+    await screen.findByText("Navigated Page");
+    expect(screen.getByRole("button", { name: "翻译" })).toBeTruthy();
+
+    unmount();
+    expect(browserMock.activatedListeners.size).toBe(0);
+    expect(browserMock.updatedListeners.size).toBe(0);
   });
 });

@@ -65,6 +65,15 @@ async function cacheHash(key: TranslationCacheKey): Promise<string> {
   ).join("");
 }
 
+function isExpired(
+  value: TranslationCacheValue | undefined,
+  maxAgeDays: number | undefined,
+  now: number,
+): boolean {
+  if (!value || maxAgeDays === undefined || maxAgeDays <= 0) return false;
+  return now - value.ts > maxAgeDays * 86_400_000;
+}
+
 /** IndexedDB cache with an automatic in-memory fallback. */
 export class TranslationCache {
   private databaseFactory: IDBFactory | null;
@@ -124,9 +133,14 @@ export class TranslationCache {
 
   async get(
     key: TranslationCacheKey,
+    maxAgeDays?: number,
   ): Promise<TranslationCacheValue | undefined> {
     const hash = await cacheHash(key);
-    if (!this.databaseFactory) return this.memory.get(hash);
+    const now = Date.now();
+    if (!this.databaseFactory) {
+      const value = this.memory.get(hash);
+      return isExpired(value, maxAgeDays, now) ? undefined : value;
+    }
 
     try {
       const database = await this.openDatabase();
@@ -136,10 +150,12 @@ export class TranslationCache {
           CacheRecord | undefined
         >,
       );
-      return record ? { text: record.text, ts: record.ts } : undefined;
+      const value = record ? { text: record.text, ts: record.ts } : undefined;
+      return isExpired(value, maxAgeDays, now) ? undefined : value;
     } catch {
       this.useMemory();
-      return this.memory.get(hash);
+      const value = this.memory.get(hash);
+      return isExpired(value, maxAgeDays, now) ? undefined : value;
     }
   }
 
@@ -168,10 +184,16 @@ export class TranslationCache {
 
   async getMany(
     keys: readonly TranslationCacheKey[],
+    maxAgeDays?: number,
   ): Promise<Array<TranslationCacheValue | undefined>> {
     const hashes = await Promise.all(keys.map(cacheHash));
-    if (!this.databaseFactory)
-      return hashes.map((hash) => this.memory.get(hash));
+    const now = Date.now();
+    if (!this.databaseFactory) {
+      return hashes.map((hash) => {
+        const value = this.memory.get(hash);
+        return isExpired(value, maxAgeDays, now) ? undefined : value;
+      });
+    }
 
     try {
       const database = await this.openDatabase();
@@ -182,12 +204,16 @@ export class TranslationCache {
           requestResult(store.get(hash) as IDBRequest<CacheRecord | undefined>),
         ),
       );
-      return records.map((record) =>
-        record ? { text: record.text, ts: record.ts } : undefined,
-      );
+      return records.map((record) => {
+        const value = record ? { text: record.text, ts: record.ts } : undefined;
+        return isExpired(value, maxAgeDays, now) ? undefined : value;
+      });
     } catch {
       this.useMemory();
-      return hashes.map((hash) => this.memory.get(hash));
+      return hashes.map((hash) => {
+        const value = this.memory.get(hash);
+        return isExpired(value, maxAgeDays, now) ? undefined : value;
+      });
     }
   }
 
@@ -259,6 +285,55 @@ export class TranslationCache {
     }
   }
 
+  async clearRecent(maxAgeMs: number): Promise<number> {
+    if (!(maxAgeMs > 0)) return 0;
+    const cutoff = Date.now() - maxAgeMs;
+    const clearMemoryRecent = (): number => {
+      let removed = 0;
+      for (const [key, value] of this.memory) {
+        if (value.ts >= cutoff) {
+          this.memory.delete(key);
+          removed += 1;
+        }
+      }
+      return removed;
+    };
+
+    if (!this.databaseFactory) {
+      return clearMemoryRecent();
+    }
+
+    try {
+      const database = await this.openDatabase();
+      const transaction = database.transaction(STORE_NAME, "readwrite");
+      const store = transaction.objectStore(STORE_NAME);
+      let removed = 0;
+      await new Promise<void>((resolve, reject) => {
+        const request = store.openCursor();
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor) {
+            resolve();
+            return;
+          }
+          const record = cursor.value as CacheRecord;
+          if (record.ts >= cutoff) {
+            cursor.delete();
+            removed += 1;
+          }
+          cursor.continue();
+        };
+        request.onerror = () =>
+          reject(request.error ?? new Error("Recent cache clear failed."));
+      });
+      await transactionDone(transaction);
+      return removed;
+    } catch {
+      this.useMemory();
+      return clearMemoryRecent();
+    }
+  }
+
   async clear(): Promise<void> {
     this.memory.clear();
     if (!this.databaseFactory) return;
@@ -292,8 +367,9 @@ export const translationCache = new TranslationCache();
 /** Look up a translation in IndexedDB. */
 export async function getCachedTranslation(
   key: TranslationCacheKey,
+  maxAgeDays?: number,
 ): Promise<CachedTranslation | undefined> {
-  const value = await translationCache.get(key);
+  const value = await translationCache.get(key, maxAgeDays);
   return value ? { text: value.text, createdAt: value.ts } : undefined;
 }
 
@@ -314,6 +390,12 @@ export async function cleanupTranslationCache(
 
 export async function clearTranslationCache(): Promise<void> {
   await translationCache.clear();
+}
+
+export async function clearRecentTranslationCache(
+  maxAgeMs: number,
+): Promise<number> {
+  return translationCache.clearRecent(maxAgeMs);
 }
 
 export async function getTranslationCacheCount(): Promise<number> {

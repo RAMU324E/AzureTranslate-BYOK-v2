@@ -146,11 +146,28 @@ export async function getByokLogs(): Promise<{
 export async function clearByokLogs(): Promise<void> {
   ringBuffer = [];
   pendingLines = [];
+  if (flushTimer) {
+    clearTimeout(flushTimer);
+    flushTimer = null;
+  }
   hydratePromise = Promise.resolve();
   try {
     await chrome.storage?.session?.remove?.(SESSION_LOG_KEY);
   } catch {
     // ignore
+  }
+  if ((await ensureFileSinkState()) && chrome.runtime?.sendNativeMessage) {
+    try {
+      chrome.runtime.sendNativeMessage(
+        BYOK_NATIVE_HOST_NAME,
+        { action: "debug_log_clear" },
+        () => {
+          void chrome.runtime?.lastError;
+        },
+      );
+    } catch {
+      // ignore if native host not installed
+    }
   }
 }
 

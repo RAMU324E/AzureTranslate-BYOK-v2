@@ -8,6 +8,20 @@ import mainWorldScript from "./main-world?script&iife";
 
 const CONTENT_SOURCE = "imt-subtitle-content";
 const MAIN_SOURCE = "imt-subtitle-main";
+const MAX_BUFFERED_CAPTURES = 50;
+
+interface BridgeState {
+  loaded: boolean;
+  patterns: readonly SubtitleCapturePattern[];
+  buffer: SubtitleCapture[];
+  script: HTMLScriptElement | null;
+  onMessage: (event: MessageEvent<unknown>) => void;
+  onLoad: () => void;
+  onReadyState?: () => void;
+  subscriber?: (capture: SubtitleCapture) => void;
+}
+
+let earlyBridge: BridgeState | null = null;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -23,42 +37,158 @@ function isCapture(value: unknown): value is SubtitleCapture {
   );
 }
 
+function appendScriptSafely(
+  script: HTMLScriptElement,
+  onDeferred?: (cleanup: () => void) => void,
+): void {
+  const mount = (): boolean => {
+    const parent = document.head || document.documentElement;
+    if (!parent) return false;
+    parent.append(script);
+    return true;
+  };
+  if (mount()) return;
+  const onReady = (): void => {
+    if (mount()) {
+      document.removeEventListener("readystatechange", onReady);
+      document.removeEventListener("DOMContentLoaded", onReady);
+    }
+  };
+  document.addEventListener("readystatechange", onReady);
+  document.addEventListener("DOMContentLoaded", onReady, { once: true });
+  onDeferred?.(() => {
+    document.removeEventListener("readystatechange", onReady);
+    document.removeEventListener("DOMContentLoaded", onReady);
+  });
+}
+
+function teardownBridge(state: BridgeState): void {
+  window.removeEventListener("message", state.onMessage);
+  state.script?.removeEventListener("load", state.onLoad);
+  state.script?.remove();
+  state.onReadyState?.();
+  state.buffer.length = 0;
+  state.subscriber = undefined;
+  window.postMessage({ source: CONTENT_SOURCE, type: "dispose" }, "*");
+}
+
+function createBridge(
+  patterns: readonly SubtitleCapturePattern[],
+  subscriber?: (capture: SubtitleCapture) => void,
+): BridgeState {
+  const script = document.createElement("script");
+  script.dataset.imt = "subtitle-main";
+  script.src = browser.runtime.getURL(mainWorldScript);
+
+  const state: BridgeState = {
+    loaded: false,
+    patterns,
+    buffer: [],
+    script,
+    subscriber,
+    onLoad: () => {
+      state.loaded = true;
+      window.postMessage(
+        { source: CONTENT_SOURCE, type: "configure", patterns: state.patterns },
+        "*",
+      );
+      script.remove();
+      state.script = null;
+    },
+    onMessage: (event: MessageEvent<unknown>) => {
+      if (event.source !== window || !isRecord(event.data)) return;
+      if (
+        event.data.source === MAIN_SOURCE &&
+        event.data.type === "captured" &&
+        isCapture(event.data.capture)
+      ) {
+        if (state.subscriber) {
+          state.subscriber(event.data.capture);
+        } else {
+          if (state.buffer.length >= MAX_BUFFERED_CAPTURES) {
+            state.buffer.shift();
+          }
+          state.buffer.push(event.data.capture);
+        }
+      }
+    },
+  };
+
+  script.addEventListener("load", state.onLoad, { once: true });
+  window.addEventListener("message", state.onMessage);
+  appendScriptSafely(script, (cleanup) => {
+    state.onReadyState = cleanup;
+  });
+  return state;
+}
+
+/**
+ * Inject the MAIN-world response interceptor as early as `document_start`
+ * and buffer any subtitle responses captured before `initSubtitles` attaches.
+ */
+export function installEarlySubtitleCapture(
+  patterns: readonly SubtitleCapturePattern[],
+): () => void {
+  if (!patterns.length) return () => undefined;
+  if (earlyBridge) {
+    earlyBridge.patterns = patterns;
+    if (earlyBridge.loaded) {
+      window.postMessage(
+        { source: CONTENT_SOURCE, type: "configure", patterns },
+        "*",
+      );
+    }
+    return () => disposeEarlySubtitleCapture();
+  }
+  earlyBridge = createBridge(patterns);
+  return () => disposeEarlySubtitleCapture();
+}
+
+/** Dispose any pending early subtitle bridge that was never adopted. */
+export function disposeEarlySubtitleCapture(): void {
+  if (!earlyBridge) return;
+  const state = earlyBridge;
+  earlyBridge = null;
+  teardownBridge(state);
+}
+
 /** Inject and configure the MAIN-world response interceptor. */
 export function installCaptureBridge(
   patterns: readonly SubtitleCapturePattern[],
   onCapture: (capture: SubtitleCapture) => void,
 ): () => void {
-  if (!patterns.length) return () => undefined;
-  const script = document.createElement("script");
-  script.dataset.imt = "subtitle-main";
-  script.src = browser.runtime.getURL(mainWorldScript);
+  if (!patterns.length) {
+    disposeEarlySubtitleCapture();
+    return () => undefined;
+  }
 
-  const configure = (): void => {
-    window.postMessage(
-      { source: CONTENT_SOURCE, type: "configure", patterns },
-      "*",
-    );
-    script.remove();
-  };
-  script.addEventListener("load", configure, { once: true });
-
-  const onMessage = (event: MessageEvent<unknown>): void => {
-    if (event.source !== window || !isRecord(event.data)) return;
-    if (
-      event.data.source === MAIN_SOURCE &&
-      event.data.type === "captured" &&
-      isCapture(event.data.capture)
-    ) {
-      onCapture(event.data.capture);
+  let state: BridgeState;
+  if (earlyBridge) {
+    state = earlyBridge;
+    earlyBridge = null;
+    state.patterns = patterns;
+    state.subscriber = onCapture;
+    if (state.loaded) {
+      window.postMessage(
+        { source: CONTENT_SOURCE, type: "configure", patterns },
+        "*",
+      );
     }
-  };
-  window.addEventListener("message", onMessage);
-  (document.head ?? document.documentElement).append(script);
+    const allowedAdapters = new Set(patterns.map((p) => p.adapterId));
+    const pending = state.buffer.splice(0, state.buffer.length);
+    for (const capture of pending) {
+      if (allowedAdapters.has(capture.adapterId)) {
+        onCapture(capture);
+      }
+    }
+  } else {
+    state = createBridge(patterns, onCapture);
+  }
 
+  let disposed = false;
   return () => {
-    window.removeEventListener("message", onMessage);
-    script.removeEventListener("load", configure);
-    script.remove();
-    window.postMessage({ source: CONTENT_SOURCE, type: "dispose" }, "*");
+    if (disposed) return;
+    disposed = true;
+    teardownBridge(state);
   };
 }

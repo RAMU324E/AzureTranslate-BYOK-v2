@@ -367,7 +367,18 @@ export class TranslationScheduler {
             service.supportsLangs?.(request.from, request.to) ??
             true),
         );
-      let { primary, fallback } = await this.resolveServices(request.serviceId);
+      let loadedConfig: Config | undefined;
+      try {
+        loadedConfig = await this.configProvider();
+      } catch {
+        // Unit tests injecting services may not mock extension storage.
+      }
+      const cacheEnabled = loadedConfig?.cache?.enabled !== false;
+      const cacheMaxAgeDays = loadedConfig?.cache?.maxAgeDays;
+      let { primary, fallback } = await this.resolveServices(
+        request.serviceId,
+        loadedConfig,
+      );
       const requestedServiceId = primary.id;
       if (!supports(primary)) {
         if (!supports(fallback)) {
@@ -382,18 +393,22 @@ export class TranslationScheduler {
       } else if (!supports(fallback)) {
         fallback = undefined;
       }
-      const cacheKeys = request.items.map((item) =>
-        this.cacheKey(
-          primary.id,
-          request.from,
-          request.to,
-          item.text,
-          request.glossary,
-          request.context,
-          request.promptPreset,
-        ),
-      );
-      const cached = await this.cache.getMany(cacheKeys);
+      const cacheKeys = cacheEnabled
+        ? request.items.map((item) =>
+            this.cacheKey(
+              primary.id,
+              request.from,
+              request.to,
+              item.text,
+              request.glossary,
+              request.context,
+              request.promptPreset,
+            ),
+          )
+        : [];
+      const cached = cacheEnabled
+        ? await this.cache.getMany(cacheKeys, cacheMaxAgeDays)
+        : [];
       if (controller.signal.aborted) throw cancellationError(primary.id);
 
       const hits: ParagraphTranslationResult[] = [];
@@ -455,31 +470,33 @@ export class TranslationScheduler {
           }
           if (controller.signal.aborted) throw cancellationError(primary.id);
 
-          const cacheEntries = values.flatMap((value, index) =>
-            value.error ||
-            !isCacheableTranslation(
-              batch[index].text,
-              value.text,
-              request.from,
-              request.to,
-            )
-              ? []
-              : [
-                  {
-                    key: this.cacheKey(
-                      primary.id,
-                      request.from,
-                      request.to,
-                      batch[index].text,
-                      request.glossary,
-                      request.context,
-                      request.promptPreset,
-                    ),
-                    value: { text: value.text!, ts: Date.now() },
-                  },
-                ],
-          );
-          if (cacheEntries.length) await this.cache.setMany(cacheEntries);
+          if (cacheEnabled) {
+            const cacheEntries = values.flatMap((value, index) =>
+              value.error ||
+              !isCacheableTranslation(
+                batch[index].text,
+                value.text,
+                request.from,
+                request.to,
+              )
+                ? []
+                : [
+                    {
+                      key: this.cacheKey(
+                        primary.id,
+                        request.from,
+                        request.to,
+                        batch[index].text,
+                        request.glossary,
+                        request.context,
+                        request.promptPreset,
+                      ),
+                      value: { text: value.text!, ts: Date.now() },
+                    },
+                  ],
+            );
+            if (cacheEntries.length) await this.cache.setMany(cacheEntries);
+          }
 
           await request.onResult(
             batch.map((item, index) => {
@@ -599,7 +616,10 @@ export class TranslationScheduler {
     return merged;
   }
 
-  private async resolveServices(serviceId: string): Promise<{
+  private async resolveServices(
+    serviceId: string,
+    preloadedConfig?: Config,
+  ): Promise<{
     primary: TranslationService;
     fallback?: TranslationService;
   }> {
@@ -615,7 +635,7 @@ export class TranslationScheduler {
       };
     }
 
-    const config = await this.configProvider();
+    const config = preloadedConfig ?? (await this.configProvider());
     const serviceConfig = config.services[serviceId];
     if (serviceConfig && serviceConfig.enabled !== true) {
       throw new TranslateError(

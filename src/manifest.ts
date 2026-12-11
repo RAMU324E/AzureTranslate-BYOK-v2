@@ -48,7 +48,7 @@ export default defineManifest({
     {
       matches: ["<all_urls>"],
       js: ["src/content/index.ts"],
-      run_at: "document_idle",
+      run_at: "document_start",
       all_frames: true,
     },
   ],

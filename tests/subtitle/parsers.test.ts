@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   parseBilibiliJson,
+  parseCapturedSubtitle,
   parseSrt,
   parseTimestamp,
   parseTtml,
@@ -118,5 +119,75 @@ World
     expect(output).toBe(
       "WEBVTT\n\na\n00:00:01.000 --> 00:00:02.000 align:start\n你好\n",
     );
+  });
+
+  it("auto-parses SRT and ASS subtitles in parseCapturedSubtitle", () => {
+    const srt = `1
+00:00:01,200 --> 00:00:03,400
+First SRT line
+
+2
+00:00:04,000 --> 00:00:06,500
+Second SRT line
+`;
+    const srtCues = parseCapturedSubtitle("auto", srt);
+    expect(srtCues).toEqual([
+      {
+        id: "1",
+        start: 1.2,
+        end: 3.4,
+        text: "First SRT line",
+        settings: undefined,
+      },
+      {
+        id: "2",
+        start: 4,
+        end: 6.5,
+        text: "Second SRT line",
+        settings: undefined,
+      },
+    ]);
+
+    const ass = `[Script Info]
+Title: Test Anime
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:01.50,0:00:04.25,Default,,0,0,0,,Hello ASS world
+Dialogue: 0,0:00:05.00,0:00:07.00,Default,,0,0,0,,Second line
+`;
+    const assCues = parseCapturedSubtitle("auto", ass);
+    expect(assCues).toEqual([
+      { id: "1", start: 1.5, end: 4.25, text: "Hello ASS world" },
+      { id: "2", start: 5, end: 7, text: "Second line" },
+    ]);
+
+    expect(parseCapturedSubtitle("srt", srt)).toHaveLength(2);
+    expect(parseCapturedSubtitle("ass", ass)).toHaveLength(2);
+  });
+
+  it("falls back from youtube-json3 to XML srv3/srv1 and WebVTT", () => {
+    const srv3 = `<?xml version="1.0" encoding="utf-8" ?>
+<timedtext format="3"><body><p t="1500" d="2000"><s>Hello </s><s>YouTube</s></p></body></timedtext>`;
+    expect(parseCapturedSubtitle("youtube-json3", srv3)).toEqual([
+      { id: "1", start: 1.5, end: 3.5, text: "Hello YouTube" },
+    ]);
+
+    const srv1 = `<?xml version="1.0" encoding="utf-8" ?>
+<transcript><text start="2.5" dur="1.5">Legacy srv1</text></transcript>`;
+    expect(parseCapturedSubtitle("auto", srv1)).toEqual([
+      { id: "1", start: 2.5, end: 4, text: "Legacy srv1" },
+    ]);
+
+    const vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nFallback VTT\n";
+    expect(parseCapturedSubtitle("youtube-json3", vtt)).toEqual([
+      {
+        id: undefined,
+        start: 1,
+        end: 2,
+        text: "Fallback VTT",
+        settings: undefined,
+      },
+    ]);
   });
 });

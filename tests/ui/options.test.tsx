@@ -11,6 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const browserMock = vi.hoisted(() => ({
   runtime: {
     sendMessage: vi.fn(),
+    getURL: vi.fn((path: string) => `chrome-extension://test/${path}`),
+  },
+  tabs: {
+    create: vi.fn(),
   },
   storage: {
     local: {
@@ -40,6 +44,8 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/");
   stored = structuredClone(DEFAULT_CONFIG);
   browserMock.runtime.sendMessage.mockReset();
+  browserMock.runtime.getURL.mockClear();
+  browserMock.tabs.create.mockReset().mockResolvedValue(undefined);
   browserMock.storage.local.get.mockReset();
   browserMock.storage.local.set.mockReset();
   browserMock.storage.onChanged.addListener.mockReset();
@@ -118,11 +124,12 @@ describe("Options", () => {
     );
     expect(screen.getByText("Alt+A")).toBeTruthy();
     expect(screen.getByText("toggleSidePanel action")).toBeTruthy();
-    expect(
-      screen
-        .getByRole("link", { name: "在 Chrome 中管理快捷键" })
-        .getAttribute("href"),
-    ).toBe("chrome://extensions/shortcuts");
+    fireEvent.click(
+      screen.getByRole("button", { name: "在 Chrome 中管理快捷键" }),
+    );
+    expect(browserMock.tabs.create).toHaveBeenCalledWith({
+      url: "chrome://extensions/shortcuts",
+    });
   });
 
   it("opens the import/export panel from the popup shortcut hash", async () => {
@@ -315,6 +322,74 @@ describe("Options", () => {
       );
       expect(customKey).toBeTruthy();
       expect(stored.services[customKey!]?.kind).toBe("openai-compatible");
+    });
+  });
+
+  it("preserves Enter newlines and avoids save errors on partial URLs or language codes", async () => {
+    render(<Options />);
+    await screen.findByRole("heading", { name: "基本", level: 2 });
+
+    fireEvent.click(screen.getByRole("tab", { name: "站点规则" }));
+    const alwaysSites = screen.getByLabelText(
+      "始终自动翻译的网站（每行一个域名）",
+    ) as HTMLTextAreaElement;
+    fireEvent.focus(alwaysSites);
+    fireEvent.input(alwaysSites, { target: { value: "github.com\n" } });
+    await waitFor(() =>
+      expect(stored.alwaysTranslateSites).toEqual(["github.com"]),
+    );
+    expect(alwaysSites.value).toBe("github.com\n");
+
+    const alwaysLangs = screen.getByLabelText(
+      "总是翻译语言",
+    ) as HTMLInputElement;
+    fireEvent.focus(alwaysLangs);
+    fireEvent.input(alwaysLangs, { target: { value: "e" } });
+    expect(alwaysLangs.value).toBe("e");
+    expect(screen.queryByText("保存失败")).toBeNull();
+    fireEvent.input(alwaysLangs, { target: { value: "en, " } });
+    await waitFor(() => expect(stored.alwaysTranslateLangs).toEqual(["en"]));
+    expect(alwaysLangs.value).toBe("en, ");
+
+    fireEvent.click(screen.getByRole("tab", { name: "翻译服务" }));
+    const baseUrlInput = screen.getByLabelText("接口地址") as HTMLInputElement;
+    fireEvent.focus(baseUrlInput);
+    fireEvent.input(baseUrlInput, { target: { value: "https://" } });
+    expect(baseUrlInput.value).toBe("https://");
+    expect(screen.queryByText("保存失败")).toBeNull();
+    fireEvent.input(baseUrlInput, {
+      target: { value: "https://relay.example.com/v1" },
+    });
+    await waitFor(() =>
+      expect(stored.services["openai-compatible"]?.baseUrl).toBe(
+        "https://relay.example.com/v1",
+      ),
+    );
+  });
+
+  it("clears both webpage and manga caches from the Data tab", async () => {
+    browserMock.runtime.sendMessage.mockImplementation(
+      async (message: { type?: string }) => {
+        if (message.type === "getCacheStats") return { count: 3 };
+        if (message.type === "clearCache") return { cleared: 3 };
+        if (message.type === "byok_purge_manga_cache")
+          return { ok: true, removed: 2 };
+        return undefined;
+      },
+    );
+    render(<Options />);
+    await screen.findByRole("heading", { name: "基本", level: 2 });
+
+    fireEvent.click(screen.getByRole("tab", { name: "缓存 / 导入导出" }));
+    fireEvent.click(screen.getByRole("button", { name: "清空缓存" }));
+
+    await screen.findByText(/已清空 3 条缓存.*2 页漫画缓存/);
+    expect(browserMock.runtime.sendMessage).toHaveBeenCalledWith({
+      type: "clearCache",
+    });
+    expect(browserMock.runtime.sendMessage).toHaveBeenCalledWith({
+      type: "byok_purge_manga_cache",
+      maxAgeMs: 0,
     });
   });
 });

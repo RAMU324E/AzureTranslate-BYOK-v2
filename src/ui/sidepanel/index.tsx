@@ -70,15 +70,78 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
   const [status, setStatus] = useState<string>();
 
   useEffect(() => {
-    void activeBrowserTab().then(async (tab) => {
-      setTabId(tab.id);
-      if (tab.id === undefined) return;
-      setPage(await readPageState(tab.id, tab.title, tab.url));
-    });
+    let disposed = false;
+    let currentTabId: number | undefined;
+    let refreshSeq = 0;
+
+    const syncTab = async (tab: {
+      id?: number;
+      title?: string;
+      url?: string;
+    }): Promise<void> => {
+      const seq = ++refreshSeq;
+      currentTabId = tab.id;
+      if (!disposed) setTabId(tab.id);
+      if (tab.id === undefined) {
+        if (!disposed) setPage(undefined);
+        return;
+      }
+      const nextPage = await readPageState(tab.id, tab.title, tab.url);
+      if (!disposed && seq === refreshSeq) {
+        setPage(nextPage);
+      }
+    };
+
+    const refreshActiveTab = async (): Promise<void> => {
+      try {
+        await syncTab(await activeBrowserTab());
+      } catch {
+        // Ignore transient tab query errors.
+      }
+    };
+
+    void refreshActiveTab();
     void loadHistory().then((items) => {
+      if (disposed) return;
       setHistory(items);
       setHistoryReady(true);
     });
+
+    const onActivated = (activeInfo: { tabId: number }): void => {
+      currentTabId = activeInfo.tabId;
+      void (async () => {
+        try {
+          if (typeof browser.tabs.get === "function") {
+            const tab = await browser.tabs.get(activeInfo.tabId);
+            await syncTab({ id: tab.id, title: tab.title, url: tab.url });
+            return;
+          }
+        } catch {
+          // Fall back to active tab query.
+        }
+        await refreshActiveTab();
+      })();
+    };
+
+    const onUpdated = (
+      updatedTabId: number,
+      changeInfo: { status?: string; url?: string; title?: string },
+      tab: { id?: number; title?: string; url?: string },
+    ): void => {
+      if (updatedTabId !== currentTabId) return;
+      if (
+        changeInfo.status !== "complete" &&
+        changeInfo.url === undefined &&
+        changeInfo.title === undefined
+      ) {
+        return;
+      }
+      void syncTab({
+        id: updatedTabId,
+        title: tab?.title ?? changeInfo.title,
+        url: tab?.url ?? changeInfo.url,
+      });
+    };
 
     const listener = (message: unknown): void => {
       if (
@@ -91,7 +154,14 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
       }
     };
     browser.runtime.onMessage.addListener(listener);
-    return () => browser.runtime.onMessage.removeListener(listener);
+    browser.tabs.onActivated?.addListener(onActivated);
+    browser.tabs.onUpdated?.addListener(onUpdated);
+    return () => {
+      disposed = true;
+      browser.runtime.onMessage.removeListener(listener);
+      browser.tabs.onActivated?.removeListener(onActivated);
+      browser.tabs.onUpdated?.removeListener(onUpdated);
+    };
   }, []);
 
   useEffect(() => {

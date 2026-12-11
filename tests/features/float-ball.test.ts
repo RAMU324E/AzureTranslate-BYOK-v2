@@ -85,4 +85,34 @@ describe("float ball", () => {
     expect(host.style.top).toBe("250px");
     dispose();
   });
+
+  it("ignores sub-8px pointer jitter so normal clicks still toggle translation", () => {
+    const ctx = context();
+    const dispose = init(ctx);
+    const host = document.querySelector<HTMLElement>(
+      '[data-imt="float-ball"]',
+    )!;
+    const button = host.shadowRoot!.querySelector<HTMLButtonElement>(".ball")!;
+    vi.spyOn(button, "getBoundingClientRect").mockReturnValue({
+      x: 100,
+      y: 200,
+      left: 100,
+      top: 200,
+      right: 136,
+      bottom: 236,
+      width: 36,
+      height: 36,
+      toJSON: () => ({}),
+    });
+
+    // Euclidean distance sqrt(4^2 + 4^2) = 5.66px < 8px
+    button.dispatchEvent(pointerEvent("pointerdown", 110, 210));
+    window.dispatchEvent(pointerEvent("pointermove", 114, 214));
+    window.dispatchEvent(pointerEvent("pointerup", 114, 214));
+    button.click();
+
+    expect(browserMock.storage.local.set).not.toHaveBeenCalled();
+    expect(ctx.toggleTranslate).toHaveBeenCalledTimes(1);
+    dispose();
+  });
 });

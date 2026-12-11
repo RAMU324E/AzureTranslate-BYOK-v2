@@ -172,4 +172,38 @@ describe("input translation", () => {
     expect(translateText).toHaveBeenCalledWith("hello", "auto", "en");
     dispose();
   });
+
+  it("ignores single-slash paths when trigger is // and disables slash prefix when trigger is space3", async () => {
+    const input = document.createElement("input");
+    input.value = "/help";
+    document.body.append(input);
+    const translateText = vi.fn().mockResolvedValue("帮助");
+    const disposeSlash = init({
+      ...context(translateText),
+      config: {
+        sourceLanguage: "auto",
+        input: { enabled: true, trigger: "//" },
+      } as unknown as FeatureContext["config"],
+    });
+
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+    );
+    expect(translateText).not.toHaveBeenCalled();
+    disposeSlash();
+
+    input.value = "//hello";
+    const disposeSpace = init({
+      ...context(translateText),
+      config: {
+        sourceLanguage: "auto",
+        input: { enabled: true, trigger: "space3" },
+      } as unknown as FeatureContext["config"],
+    });
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+    );
+    expect(translateText).not.toHaveBeenCalled();
+    disposeSpace();
+  });
 });

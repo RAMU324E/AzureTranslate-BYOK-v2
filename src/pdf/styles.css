@@ -6,6 +6,7 @@
   --pdf-muted: #7d7269;
   --pdf-border: #dfd6ca;
   --pdf-accent: #b54935;
+  --pdf-accent-text: #fffcf8;
   --pdf-danger: #c6362c;
   font-family:
     system-ui,
@@ -155,7 +156,7 @@ select:focus-visible {
 
 .pdf-segmented button[aria-pressed="true"] {
   border-color: var(--pdf-accent);
-  color: #fff;
+  color: var(--pdf-accent-text, #fffcf8);
   background: var(--pdf-accent);
 }
 
@@ -192,6 +193,7 @@ select:focus-visible {
   position: relative;
   overflow: hidden;
   color-scheme: only light;
+  color: #1c1917;
   background: #fff;
 }
 
@@ -245,26 +247,34 @@ select:focus-visible {
   visibility: hidden;
 }
 
+.pdf-text-layer {
+  color: #1c1917;
+}
+
 .pdf-translation-layer {
   position: absolute;
   z-index: 3;
   inset: 0;
+  color: #1c1917;
   pointer-events: none;
 }
 
 .pdf-translation {
   position: absolute;
   padding: 1px 2px;
+  color: #1c1917;
   overflow-wrap: anywhere;
   line-height: 1.22 !important;
   pointer-events: auto;
 }
 
 .pdf-mode-dual {
+  color: #1c1917;
   background: rgb(255 255 255 / 88%);
 }
 
 .pdf-mode-translation {
+  color: #1c1917;
   background: #fff;
 }
 
@@ -319,13 +329,25 @@ select:focus-visible {
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --pdf-bg: #141211;
     --pdf-panel: #221f1d;
     --pdf-text: #ece6df;
     --pdf-muted: #9c9187;
     --pdf-border: #3a332f;
     --pdf-accent: #d4846a;
+    --pdf-accent-text: #1c1917;
     --pdf-danger: #e9756a;
   }
+}
+
+:root[data-theme="dark"] {
+  --pdf-bg: #141211;
+  --pdf-panel: #221f1d;
+  --pdf-text: #ece6df;
+  --pdf-muted: #9c9187;
+  --pdf-border: #3a332f;
+  --pdf-accent: #d4846a;
+  --pdf-accent-text: #1c1917;
+  --pdf-danger: #e9756a;
 }

@@ -16,7 +16,9 @@ import {
 
 import { LANGUAGE_CODES } from "../shared/lang";
 import { loadConfig } from "../shared/config";
+import { resolvePromptPreset } from "../shared/prompt-presets";
 import type { Config, LangCode, TranslationMode } from "../shared/types";
+import { applyUiTheme, type UiTheme } from "../ui/shared/theme";
 import { readPdfConfig } from "./config";
 import { fetchPdfFile, isPdfFile, readPdfFile } from "./file";
 import {
@@ -81,6 +83,7 @@ export function PdfReader(): preact.JSX.Element {
       .then((next) => {
         const pdf = readPdfConfig(next);
         setConfig(next);
+        applyUiTheme((next as { uiTheme?: UiTheme }).uiTheme);
         setService(next.service);
         setTarget(next.targetLanguage);
         setMode(pdf.mode);
@@ -90,6 +93,11 @@ export function PdfReader(): preact.JSX.Element {
         setStatus({ kind: "error", text: errorMessage(cause) });
       });
   }, []);
+
+  const uiTheme = (config as { uiTheme?: UiTheme } | undefined)?.uiTheme;
+  useEffect(() => {
+    applyUiTheme(uiTheme);
+  }, [uiTheme]);
 
   useEffect(() => {
     if (!config) return;
@@ -214,9 +222,9 @@ export function PdfReader(): preact.JSX.Element {
     const enabled = entries.filter(
       ([id, value]) => value.enabled === true || id === service,
     );
-    return (enabled.length ? enabled : entries).map(([id]) => ({
+    return (enabled.length ? enabled : entries).map(([id, svc]) => ({
       id,
-      label: pdfServiceName(id, locale),
+      label: svc.name || pdfServiceName(id, locale),
     }));
   }, [config, locale, service]);
 
@@ -536,6 +544,7 @@ function requestTranslations(
     service: settings.service,
     glossary: settings.config.glossaries,
     context: { title: globalThis.document.title },
+    promptPreset: resolvePromptPreset(settings.config.promptPreset),
   });
 }
 

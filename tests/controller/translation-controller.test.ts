@@ -222,4 +222,38 @@ describe("TranslationController", () => {
     );
     controller.destroy();
   });
+
+  it("dispatches imt:page-state-changed and resolves custom1 service shortcut dynamically", async () => {
+    vi.useFakeTimers();
+    document.body.innerHTML =
+      "<article><p>This article verifies state event sync and custom shortcut resolution.</p></article>";
+    const advanced = Object.assign(config(), {
+      services: {
+        ...config().services,
+        "custom-relay-one": { kind: "openai-compatible" as const, enabled: true },
+      },
+    }) as AdvancedPageConfig;
+    const events: boolean[] = [];
+    const onState = (event: Event): void => {
+      events.push((event as CustomEvent<{ active: boolean }>).detail.active);
+    };
+    window.addEventListener("imt:page-state-changed", onState);
+
+    const controller = new TranslationController(advanced, generalRule);
+    controller.translateWithService("custom1");
+    await vi.advanceTimersByTimeAsync(150);
+
+    const request = portPosts.find(
+      (item): item is { type: "translate"; service?: string } =>
+        (item as { type?: string }).type === "translate",
+    );
+    expect(request?.service).toBe("custom-relay-one");
+    expect(events).toContain(true);
+
+    controller.removeAll();
+    expect(events[events.length - 1]).toBe(false);
+
+    window.removeEventListener("imt:page-state-changed", onState);
+    controller.destroy();
+  });
 });

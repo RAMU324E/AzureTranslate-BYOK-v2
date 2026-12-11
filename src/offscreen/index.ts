@@ -9,7 +9,7 @@ import "../manga/manga-renderer.js";
 import { calcIoU, detectTextBoxes } from "../manga/detector";
 
 interface VisionCfg {
-  providerKind: "openai-compatible" | "claude" | "gemini";
+  providerKind: "openai-compatible" | "openai-responses" | "claude" | "gemini";
   apiUrl: string;
   key: string;
   model: string;
@@ -19,7 +19,7 @@ interface VisionCfg {
 }
 
 interface RenderOptions {
-  dir: "vertical" | "horizontal";
+  dir: "vertical" | "horizontal" | "auto";
   fontFamily: string;
   customFont: string;
   fontScale: number;
@@ -202,7 +202,7 @@ async function handleTranslateManga(req: TranslateMangaRequest) {
         (b) => analyzeBoxColors(ctx, b),
         {
           dir: req.renderOpts.dir || "vertical",
-          fontFamily: req.renderOpts.fontFamily || "source-han",
+          fontFamily: req.renderOpts.fontFamily || "default",
           customFont: req.renderOpts.customFont || "",
           fontScale: req.renderOpts.fontScale || 1.0,
           align: "center",

@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 
-import { runPageCommand, type PageControllerActions } from "../../src/content/controller/commands";
+import {
+  resolveServiceCommandId,
+  runPageCommand,
+  type PageControllerActions,
+} from "../../src/content/controller/commands";
 import { PAGE_COMMAND_IDS } from "../../src/shared/j-types";
 
 function actions(): PageControllerActions {
@@ -32,5 +36,17 @@ describe("page controller commands", () => {
     expect(target.translateWithService).toHaveBeenCalledTimes(9);
     expect(target.translateWithService).toHaveBeenCalledWith("openai-compatible");
     expect(target.translateWithService).toHaveBeenCalledWith("custom3");
+  });
+
+  it("resolves custom1..custom3 dynamically to user custom services", () => {
+    const services = {
+      google: { kind: "google" as const, enabled: true },
+      "custom-my-relay": { kind: "openai-compatible" as const, enabled: true },
+      "custom-http": { kind: "custom-http" as const, enabled: true },
+      "custom-3rd": { kind: "custom-http" as const, enabled: true },
+    };
+    expect(resolveServiceCommandId("custom1", services)).toBe("custom-my-relay");
+    expect(resolveServiceCommandId("custom2", services)).toBe("custom-http");
+    expect(resolveServiceCommandId("custom3", services)).toBe("custom-3rd");
   });
 });

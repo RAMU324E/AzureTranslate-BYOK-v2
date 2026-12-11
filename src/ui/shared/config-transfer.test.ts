@@ -225,4 +225,10 @@ describe("config-transfer parseImportedConfig (v1 & v2)", () => {
     expect(res.v1MangaPatch).toEqual({ customSites: "comic.example.com" });
     expect(res.v1SubtitlePatch).toBeUndefined();
   });
+
+  it("recognizes promptPreset in partial v2 configs", () => {
+    const res = parseImportedConfig(JSON.stringify({ promptPreset: "tech" }));
+    expect(res.sourceFormat).toBe("v2");
+    expect(res.patch.promptPreset).toBe("tech");
+  });
 });

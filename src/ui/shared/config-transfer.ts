@@ -37,6 +37,7 @@ const RECOGNIZED_V2_KEYS = new Set<string>([
   "theme",
   "font",
   "service",
+  "promptPreset",
   "services",
   "shortcuts",
   "alwaysTranslateSites",

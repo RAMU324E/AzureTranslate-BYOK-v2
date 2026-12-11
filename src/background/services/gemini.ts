@@ -146,6 +146,13 @@ export class GeminiService extends BaseService {
     return this.runAssistant(request, signal);
   }
 
+  private endpointUrl(method: string, query: string): string {
+    const normalizedBase = this.baseUrl
+      .replace(/\/+$/, "")
+      .replace(/\/models$/i, "");
+    return `${normalizedBase}/models/${encodeURIComponent(this.model)}:${method}${query}`;
+  }
+
   private async runAssistant(
     request: AssistantRequest,
     signal: AbortSignal,
@@ -156,7 +163,7 @@ export class GeminiService extends BaseService {
     if (this.stream) params.set("alt", "sse");
     if (this.apiKey) params.set("key", this.apiKey);
     const query = params.size ? `?${params}` : "";
-    const url = `${this.baseUrl.replace(/\/+$/, "")}/models/${encodeURIComponent(this.model)}:${method}${query}`;
+    const url = this.endpointUrl(method, query);
     const buildBody = (includeThinking: boolean): string => {
       const budget = includeThinking
         ? resolveThinkingBudget(this.reasoningEffort)
@@ -262,7 +269,7 @@ export class GeminiService extends BaseService {
     if (this.stream) params.set("alt", "sse");
     if (this.apiKey) params.set("key", this.apiKey);
     const query = params.size ? `?${params}` : "";
-    const url = `${this.baseUrl.replace(/\/+$/, "")}/models/${encodeURIComponent(this.model)}:${method}${query}`;
+    const url = this.endpointUrl(method, query);
     const buildTranslateBody = (includeThinking: boolean): string => {
       const budget = includeThinking
         ? resolveThinkingBudget(this.reasoningEffort)

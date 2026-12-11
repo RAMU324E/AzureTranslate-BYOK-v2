@@ -2,6 +2,7 @@ import {
   PAGE_COMMAND_IDS,
   type PageCommandId,
 } from "../../shared/j-types";
+import type { ServiceConfig } from "../../shared/types";
 
 export interface PageControllerActions {
   togglePage(): void;
@@ -26,6 +27,42 @@ const SERVICE_COMMANDS: Readonly<Partial<Record<PageCommandId, string>>> = {
   translateWithCustom2: "custom2",
   translateWithCustom3: "custom3",
 };
+
+/**
+ * Resolve dynamic shortcut service aliases (`custom1`..`custom3`, `deepl`)
+ * against the user's configured services map.
+ */
+export function resolveServiceCommandId(
+  serviceId: string,
+  services?: Readonly<Record<string, ServiceConfig>>,
+): string {
+  if (!services) return serviceId;
+  if (serviceId in services) return serviceId;
+
+  const customMatch = /^custom([1-3])$/.exec(serviceId);
+  if (customMatch) {
+    const slotIndex = Number(customMatch[1]) - 1;
+    const customKeys = Object.entries(services)
+      .filter(
+        ([key, cfg]) =>
+          key.startsWith("custom-") ||
+          key === "custom-http" ||
+          cfg?.kind === "custom-http",
+      )
+      .map(([key]) => key);
+    if (customKeys[slotIndex]) {
+      return customKeys[slotIndex];
+    }
+    return serviceId;
+  }
+
+  if (serviceId === "deepl") {
+    if (services["deepl-pro"]?.enabled) return "deepl-pro";
+    if (services.deeplx?.enabled) return "deeplx";
+  }
+
+  return serviceId;
+}
 
 export function isPageCommandId(value: unknown): value is PageCommandId {
   return typeof value === "string" && PAGE_COMMAND_IDS.includes(value as PageCommandId);

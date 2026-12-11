@@ -6,6 +6,7 @@ import {
   type TranslateResultMessage,
 } from "../shared/messages";
 import type {
+  ConcretePromptPresetId,
   GlossaryEntry,
   LangCode,
   TranslateParagraph,
@@ -21,6 +22,7 @@ interface PdfTranslationRequest {
   service?: string;
   glossary?: GlossaryEntry[];
   context?: TranslationContext;
+  promptPreset?: ConcretePromptPresetId;
 }
 
 interface PendingRequest {
@@ -57,6 +59,7 @@ export class PdfTranslationClient {
       service: request.service,
       glossary: request.glossary,
       context: request.context,
+      ...(request.promptPreset ? { promptPreset: request.promptPreset } : {}),
       priority: "viewport",
     };
     this.requests.set(requestId, {

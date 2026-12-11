@@ -22,8 +22,20 @@ import {
 } from "../float-ball";
 
 interface MangaPageHelperApi {
-  discoverMangaImagesSmart(root?: Document | Element): HTMLImageElement[];
-  isAutoDetectedMangaPage(): boolean;
+  LAZY_SRC_ATTRS?: readonly string[];
+  isBadMangaAncestor?(el: Element | null): boolean;
+  isMultiColCoverGrid?(
+    input: HTMLImageElement | readonly HTMLImageElement[],
+  ): boolean;
+  discoverMangaImagesSmart(
+    imgRule?: { inValidSrcRegex?: string[] } | null,
+    opts?: { strictChapter?: boolean },
+    invalidRegexFn?: ((url: string) => boolean) | null,
+  ): HTMLImageElement[];
+  isAutoDetectedMangaPage(
+    imgRule?: { inValidSrcRegex?: string[] } | null,
+    invalidRegexFn?: ((url: string) => boolean) | null,
+  ): boolean;
   getLazyImageSrc(img: HTMLImageElement): string | { src?: string };
   resolveContextImageTarget(srcUrl?: string): HTMLImageElement | null;
   mountFixedImageSpinner(
@@ -45,14 +57,30 @@ interface MangaPageHelperApi {
 
 interface ImageRecord {
   origSrc: string;
+  realOrigSrc: string;
   origSrcset: string;
+  lazyAttrs: Array<[string, string]>;
   translatedUrl: string;
+  cacheGen: number;
   active: boolean;
 }
+
+const DEFAULT_LAZY_SRC_ATTRS = [
+  "data-original",
+  "data-src",
+  "data-lazy-src",
+  "data-echo",
+  "data-url",
+  "data-img",
+  "data-image",
+  "data-actualsrc",
+  "data-cfsrc",
+] as const;
 
 const imageRecords = new WeakMap<HTMLImageElement, ImageRecord>();
 const pageUrlCache = new Map<string, string>();
 const inFlightImgs = new WeakSet<HTMLImageElement>();
+let cacheGeneration = 0;
 
 function getHelper(): MangaPageHelperApi | undefined {
   return (
@@ -169,14 +197,36 @@ function tryCaptureDataUrlLocally(img: HTMLImageElement): string {
   }
 }
 
-function applyTranslatedImage(img: HTMLImageElement, translatedUrl: string): void {
+function applyTranslatedImage(
+  img: HTMLImageElement,
+  translatedUrl: string,
+  realOrigUrl?: string,
+  currentCacheGen = cacheGeneration,
+): void {
   const existing = imageRecords.get(img);
   const origSrc = existing?.origSrc ?? img.getAttribute("src") ?? img.src ?? "";
+  const realOrigSrc = existing?.realOrigSrc || realOrigUrl || origSrc;
   const origSrcset = existing?.origSrcset ?? img.getAttribute("srcset") ?? "";
+  const lazyAttrNames = getHelper()?.LAZY_SRC_ATTRS ?? DEFAULT_LAZY_SRC_ATTRS;
+  const lazyAttrs: Array<[string, string]> = existing?.lazyAttrs
+    ? [...existing.lazyAttrs]
+    : [];
+  for (const attr of lazyAttrNames) {
+    const val = img.getAttribute(attr);
+    if (val !== null) {
+      if (!lazyAttrs.some(([k]) => k === attr)) {
+        lazyAttrs.push([attr, val]);
+      }
+      img.removeAttribute(attr);
+    }
+  }
   imageRecords.set(img, {
     origSrc,
+    realOrigSrc,
     origSrcset,
+    lazyAttrs,
     translatedUrl,
+    cacheGen: currentCacheGen,
     active: true,
   });
   img.dataset.byokTranslated = "1";
@@ -192,7 +242,10 @@ function restoreOriginalImage(img: HTMLImageElement): boolean {
   if (rec.origSrcset) {
     img.setAttribute("srcset", rec.origSrcset);
   }
-  img.src = rec.origSrc;
+  for (const [attr, val] of rec.lazyAttrs) {
+    img.setAttribute(attr, val);
+  }
+  img.src = rec.realOrigSrc || rec.origSrc;
   return true;
 }
 
@@ -268,14 +321,19 @@ export function initManga(ctx: FeatureContext): () => void {
       return false;
     }
 
-    // Fast in-page cache hit
-    const cachedUrl = existing?.translatedUrl || pageUrlCache.get(realUrl);
+    // Fast in-page cache hit (invalidated when cacheGeneration bumps)
+    const validExistingUrl =
+      existing && existing.cacheGen === cacheGeneration
+        ? existing.translatedUrl
+        : "";
+    const cachedUrl = validExistingUrl || pageUrlCache.get(realUrl);
     if (cachedUrl) {
-      applyTranslatedImage(img, cachedUrl);
+      applyTranslatedImage(img, cachedUrl, realUrl, cacheGeneration);
       return true;
     }
 
     const runId = chapterRunId;
+    const reqGen = cacheGeneration;
     const helper = getHelper();
     const concurrency = ctx.config.manga?.concurrency ?? 10;
 
@@ -333,8 +391,10 @@ export function initManga(ctx: FeatureContext): () => void {
       }
 
       if (res.translatedCount && res.translatedCount > 0) {
-        pageUrlCache.set(realUrl, res.dataUrl);
-        applyTranslatedImage(img, res.dataUrl);
+        if (reqGen === cacheGeneration) {
+          pageUrlCache.set(realUrl, res.dataUrl);
+        }
+        applyTranslatedImage(img, res.dataUrl, realUrl, reqGen);
       } else if (options.isPriority) {
         showToast("未在该图片中检测到需要翻译的文字");
       }
@@ -387,10 +447,17 @@ export function initManga(ctx: FeatureContext): () => void {
     updateButtonUi();
   };
 
-  const discoverSiteSpecificImages = (): HTMLImageElement[] => {
-    if (!siteSelectorRules.length) return [];
+  const discoverSiteSpecificImages = (): {
+    images: HTMLImageElement[];
+    skippedCoverGrid: boolean;
+  } => {
+    if (!siteSelectorRules.length) {
+      return { images: [], skippedCoverGrid: false };
+    }
+    const helper = getHelper();
     const seen = new Set<HTMLImageElement>();
     const found: HTMLImageElement[] = [];
+    let skippedCoverGrid = false;
 
     for (const rule of siteSelectorRules) {
       for (const selector of rule.imageSelectors) {
@@ -402,6 +469,11 @@ export function initManga(ctx: FeatureContext): () => void {
         }
         for (const node of nodes) {
           if (!(node instanceof HTMLImageElement) || seen.has(node)) continue;
+          if (helper?.isBadMangaAncestor?.(node)) continue;
+          if (helper?.isMultiColCoverGrid?.(node)) {
+            skippedCoverGrid = true;
+            continue;
+          }
           const src = getRealImageUrl(node);
           if (!src || isInvalidMangaImageSrc(src, siteSelectorRules)) continue;
           if (
@@ -418,35 +490,64 @@ export function initManga(ctx: FeatureContext): () => void {
       if (found.length > 0) break;
     }
 
+    if (found.length > 0 && helper?.isMultiColCoverGrid?.(found)) {
+      return { images: [], skippedCoverGrid: true };
+    }
+
     found.sort((a, b) => {
       const pos = a.compareDocumentPosition(b);
       if (pos & Node.DOCUMENT_POSITION_FOLLOWING) return -1;
       if (pos & Node.DOCUMENT_POSITION_PRECEDING) return 1;
       return 0;
     });
-    return found;
+    return { images: found, skippedCoverGrid };
   };
 
   const startChapterTranslation = (): void => {
     const helper = getHelper();
-    let images = discoverSiteSpecificImages();
+    const siteDiscovery = discoverSiteSpecificImages();
+    let images = siteDiscovery.images;
+    let skippedCoverGrid = siteDiscovery.skippedCoverGrid;
+
     if (!images.length) {
       const smartImages = helper?.discoverMangaImagesSmart
-        ? helper.discoverMangaImagesSmart(document)
+        ? helper.discoverMangaImagesSmart(
+            null,
+            {},
+            siteSelectorRules.length > 0
+              ? (url) => isInvalidMangaImageSrc(url, siteSelectorRules)
+              : null,
+          )
         : Array.from(document.querySelectorAll("img")).filter(
             (img) => img.naturalWidth >= 300 && img.naturalHeight >= 300,
           );
-      images =
-        siteSelectorRules.length > 0
-          ? smartImages.filter(
-              (img) =>
-                !isInvalidMangaImageSrc(getRealImageUrl(img), siteSelectorRules),
-            )
-          : smartImages;
+      images = smartImages.filter((img) => {
+        if (helper?.isBadMangaAncestor?.(img)) return false;
+        if (helper?.isMultiColCoverGrid?.(img)) {
+          skippedCoverGrid = true;
+          return false;
+        }
+        if (
+          siteSelectorRules.length > 0 &&
+          isInvalidMangaImageSrc(getRealImageUrl(img), siteSelectorRules)
+        ) {
+          return false;
+        }
+        return true;
+      });
+    }
+
+    if (images.length > 0 && helper?.isMultiColCoverGrid?.(images)) {
+      images = [];
+      skippedCoverGrid = true;
     }
 
     if (!images.length) {
-      showToast("当前页面未检测到漫画章节图片，可右键单图翻译");
+      showToast(
+        siteDecision.matched || skippedCoverGrid
+          ? "当前页面未检测到可翻译的漫画章节图片（已自动跳过封面列表）"
+          : "当前页面未检测到漫画章节图片，可右键单图翻译",
+      );
       return;
     }
 
@@ -646,6 +747,14 @@ export function initManga(ctx: FeatureContext): () => void {
           box-shadow: 0 0 0 1.5px var(--md-accent-ring);
           animation: byokTerracottaPulse 1.3s ease-in-out infinite;
         }
+        .m-label {
+          font-size: 13px;
+          font-weight: 700;
+          line-height: 1;
+          letter-spacing: -0.02em;
+          font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+          pointer-events: none;
+        }
         .m-dot {
           position: absolute;
           top: 2px;
@@ -689,11 +798,7 @@ export function initManga(ctx: FeatureContext): () => void {
         <div class="dock" data-active="false">
           <div class="slot">
             <button class="m-btn" type="button" title="整章漫画翻译 / 还原" aria-label="整章漫画翻译" aria-pressed="false" data-busy="0">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <rect x="3.5" y="3.5" width="17" height="17" rx="3"/>
-                <line x1="3.5" y1="11.5" x2="20.5" y2="11.5"/>
-                <line x1="12" y1="11.5" x2="12" y2="20.5"/>
-              </svg>
+              <span class="m-label" aria-hidden="true">M</span>
             </button>
             <span class="m-dot" aria-hidden="true"></span>
             <span class="m-badge" hidden></span>
@@ -795,6 +900,7 @@ export function initManga(ctx: FeatureContext): () => void {
     }
 
     if (data.type === "byok_manga_cache_purged") {
+      cacheGeneration++;
       pageUrlCache.clear();
     }
   };
@@ -840,9 +946,10 @@ export function initManga(ctx: FeatureContext): () => void {
     for (const el of stack) {
       if (el instanceof HTMLImageElement) {
         const rec = imageRecords.get(el);
-        if (rec?.active && rec.origSrc) {
+        const peekSrc = rec?.realOrigSrc || rec?.origSrc;
+        if (rec?.active && peekSrc) {
           peekingImg = el;
-          el.src = rec.origSrc;
+          el.src = peekSrc;
           break;
         }
       }

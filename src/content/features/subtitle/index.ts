@@ -2,6 +2,7 @@ import browser from "webextension-polyfill";
 
 import {
   DEFAULT_SUBTITLE_CONFIG,
+  type BilingualSubtitleCue,
   type SubtitleConfig,
   type SubtitleCue,
 } from "../../../shared/subtitle-types";
@@ -11,20 +12,30 @@ import {
   SubtitleCaptureHub,
   type SubtitleCueTrack,
 } from "./adapters";
-import { installCaptureBridge } from "./capture-bridge";
-import { initVideoAsrOverlay } from "./asr-overlay";
+import {
+  disposeEarlySubtitleCapture,
+  installCaptureBridge,
+} from "./capture-bridge";
+import { initVideoAsrOverlay, showSubtitleNotice } from "./asr-overlay";
 import { SubtitleEngine } from "./engine";
 import { subtitleText } from "./i18n";
+import { serializeSrt } from "./parsers";
 import { SubtitleRenderer } from "./renderer";
 
 export const TOGGLE_SUBTITLE_PRETRANSLATION_MESSAGE =
   "toggleVideoSubtitlePreTranslation";
 
-interface SubtitleSession {
+export interface SubtitleSession {
   engine: SubtitleEngine;
   renderer: SubtitleRenderer;
   fingerprint: string;
-  latestCues: readonly (SubtitleCue & { translation?: string })[];
+  adapterId: string;
+  baseCues: readonly BilingualSubtitleCue[];
+  latestCues: readonly BilingualSubtitleCue[];
+  offsetSec: number;
+  visible: boolean;
+  setTimeOffset(offsetSec: number): void;
+  setVisible(visible: boolean): void;
   dispose(): void;
 }
 
@@ -40,10 +51,50 @@ function cueFingerprint(cues: readonly SubtitleCue[]): string {
     .join("\u0000");
 }
 
+function shiftBilingualCues(
+  cues: readonly BilingualSubtitleCue[],
+  offsetSec: number,
+): BilingualSubtitleCue[] {
+  if (!offsetSec) return cues.map((cue) => ({ ...cue }));
+  return cues.map((cue) => {
+    const start = Math.max(0, cue.start + offsetSec);
+    const end = Math.max(start + 0.1, cue.end + offsetSec);
+    return { ...cue, start, end };
+  });
+}
+
+function isEditableEventTarget(event: KeyboardEvent): boolean {
+  const candidates: unknown[] = [event.target];
+  if (typeof event.composedPath === "function") {
+    const first = event.composedPath()[0];
+    if (first && first !== event.target) candidates.unshift(first);
+  }
+  return candidates.some((node) => {
+    if (!(node instanceof Element)) return false;
+    const tag = node.tagName;
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (node instanceof HTMLElement && node.isContentEditable) return true;
+    const attr = node.getAttribute("contenteditable");
+    return attr !== null && attr.toLowerCase() !== "false";
+  });
+}
+
+/** Build a UTF-8 BOM-prefixed bilingual SRT string from live subtitle cues. */
+export function buildBilingualSrtWithBom(
+  cues: readonly BilingualSubtitleCue[],
+): string {
+  if (!cues.length) return "";
+  return `\uFEFF${serializeSrt(cues, "bilingual")}`;
+}
+
 function persistConfig(config: SubtitleConfig): void {
-  void browser.runtime
-    .sendMessage({ type: "setConfig", patch: { subtitle: config } })
-    .catch(() => undefined);
+  try {
+    void browser.runtime
+      .sendMessage({ type: "setConfig", patch: { subtitle: config } })
+      .catch(() => undefined);
+  } catch {
+    // Ignore invalidated extension context.
+  }
 }
 
 /** Initialize network and TextTrack subtitle adapters for the current page. */
@@ -53,6 +104,7 @@ export function initSubtitles(ctx: FeatureContext): () => void {
     window.location.hostname,
   );
   if (!config.enabled || (isYouTube && !config.youtube)) {
+    disposeEarlySubtitleCapture();
     return () => undefined;
   }
 
@@ -60,6 +112,19 @@ export function initSubtitles(ctx: FeatureContext): () => void {
   const captureHub = new SubtitleCaptureHub();
   const sessions = new Map<HTMLMediaElement, SubtitleSession>();
   const unsubscribers: Array<() => void> = [];
+  let activeMedia: HTMLMediaElement | null = null;
+
+  const getActiveSession = (): SubtitleSession | undefined => {
+    if (activeMedia && sessions.has(activeMedia)) {
+      return sessions.get(activeMedia);
+    }
+    for (const [media, session] of sessions) {
+      if (!media.paused && !media.ended) return session;
+    }
+    let last: SubtitleSession | undefined;
+    for (const session of sessions.values()) last = session;
+    return last;
+  };
 
   const acceptTrack = (track: SubtitleCueTrack): void => {
     const media =
@@ -67,9 +132,13 @@ export function initSubtitles(ctx: FeatureContext): () => void {
       document.querySelector<HTMLMediaElement>("video, audio") ??
       undefined;
     if (!media || !track.cues.length) return;
+    activeMedia = media;
     const fingerprint = cueFingerprint(track.cues);
     const existing = sessions.get(media);
-    if (existing?.fingerprint === fingerprint) return;
+    if (existing?.fingerprint === fingerprint) {
+      if (!existing.visible) existing.setVisible(true);
+      return;
+    }
     existing?.dispose();
 
     const engine = new SubtitleEngine(ctx, {
@@ -87,11 +156,37 @@ export function initSubtitles(ctx: FeatureContext): () => void {
         persistConfig(config);
       },
     });
+    const updateRollingWindow = (): void => {
+      void engine
+        .updateCurrentTime(Math.max(0, media.currentTime - session.offsetSec))
+        .catch(() => undefined);
+    };
+    const syncRenderer = (): void => {
+      session.latestCues = shiftBilingualCues(
+        session.baseCues,
+        session.offsetSec,
+      );
+      renderer.host.style.display = session.visible ? "" : "none";
+      renderer.setCues(session.visible ? session.latestCues : []);
+    };
     const session: SubtitleSession = {
       engine,
       renderer,
       fingerprint,
+      adapterId: track.adapterId,
+      baseCues: track.cues,
       latestCues: track.cues,
+      offsetSec: 0,
+      visible: true,
+      setTimeOffset: (nextOffsetSec: number) => {
+        session.offsetSec = Math.round(nextOffsetSec * 10) / 10;
+        syncRenderer();
+        updateRollingWindow();
+      },
+      setVisible: (visible: boolean) => {
+        session.visible = visible;
+        syncRenderer();
+      },
       dispose: () => {
         unsubscribe();
         media.removeEventListener("timeupdate", updateRollingWindow);
@@ -100,12 +195,9 @@ export function initSubtitles(ctx: FeatureContext): () => void {
       },
     };
     const unsubscribe = engine.subscribe((cues) => {
-      session.latestCues = cues;
-      renderer.setCues(cues);
+      session.baseCues = cues;
+      syncRenderer();
     });
-    const updateRollingWindow = (): void => {
-      void engine.updateCurrentTime(media.currentTime).catch(() => undefined);
-    };
     media.addEventListener("timeupdate", updateRollingWindow);
     media.addEventListener("seeking", updateRollingWindow);
     sessions.set(media, session);
@@ -134,8 +226,62 @@ export function initSubtitles(ctx: FeatureContext): () => void {
         cues,
         experimental: false,
       }),
+    onToggleVisibility: (media, visible) => {
+      const session = sessions.get(media);
+      if (!session) return false;
+      activeMedia = media;
+      session.setVisible(visible);
+      return true;
+    },
     getCurrentCues: (media) => sessions.get(media)?.latestCues ?? [],
   });
+
+  // Keyboard shortcuts for BOTH native captured subtitles and ASR tracks:
+  // Alt+[ (-0.5s), Alt+] (+0.5s), Alt+\ (reset 0s), Alt+Shift+D (export bilingual SRT with UTF-8 BOM)
+  const onKeyDown = (e: KeyboardEvent): void => {
+    if (!e.altKey || e.ctrlKey || e.metaKey) return;
+    if (isEditableEventTarget(e)) return;
+
+    const session = getActiveSession();
+    if (!session || !session.latestCues.length) return;
+
+    if (e.shiftKey && e.code === "KeyD") {
+      e.preventDefault();
+      const content = buildBilingualSrtWithBom(session.latestCues);
+      if (!content) return;
+      const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${(document.title || "subtitles").replace(/[\\/:*?"<>|]+/g, "_").slice(0, 60)}.srt`;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showSubtitleNotice(`已导出 ${session.latestCues.length} 条双语 SRT 字幕`);
+      return;
+    }
+
+    if (e.shiftKey) return;
+    if (
+      e.code === "BracketLeft" ||
+      e.code === "BracketRight" ||
+      e.code === "Backslash"
+    ) {
+      e.preventDefault();
+      const nextOffset =
+        e.code === "BracketLeft"
+          ? session.offsetSec - 0.5
+          : e.code === "BracketRight"
+            ? session.offsetSec + 0.5
+            : 0;
+      session.setTimeOffset(nextOffset);
+      showSubtitleNotice(
+        session.offsetSec === 0
+          ? "字幕时间轴偏移已重置 (0.0s)"
+          : `字幕时间轴偏移：${session.offsetSec > 0 ? "+" : ""}${session.offsetSec.toFixed(1)}s`,
+      );
+    }
+  };
+  document.addEventListener("keydown", onKeyDown, true);
 
   const onMessage = (message: unknown): undefined => {
     if (
@@ -171,6 +317,7 @@ export function initSubtitles(ctx: FeatureContext): () => void {
   );
 
   return () => {
+    document.removeEventListener("keydown", onKeyDown, true);
     browser.runtime.onMessage.removeListener(onMessage);
     document.removeEventListener(
       "imt:video-subtitle-pretranslation",

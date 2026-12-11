@@ -323,6 +323,18 @@ export function init(ctx: FeatureContext): () => void {
       });
   };
 
+  const triggerSetting = config.input.trigger;
+  const triggerMode = config.input.triggerMode as string;
+  const allowStarting =
+    triggerSetting !== "space3" && triggerMode !== "trailing";
+  const allowTrailing =
+    triggerSetting === "space3" ||
+    (triggerMode !== "prefix" && triggerMode !== "starting");
+  const startingPrefix =
+    triggerSetting === "//" && config.input.startingTriggerKey === "/"
+      ? "//"
+      : config.input.startingTriggerKey;
+
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === "Escape" && pending) {
       event.preventDefault();
@@ -337,8 +349,8 @@ export function init(ctx: FeatureContext): () => void {
 
     if (
       event.key === "Enter" &&
-      config.input.triggerMode !== "trailing" &&
-      value.startsWith(config.input.startingTriggerKey)
+      allowStarting &&
+      value.startsWith(startingPrefix)
     ) {
       event.preventDefault();
       keyTimes.delete(field);
@@ -352,7 +364,7 @@ export function init(ctx: FeatureContext): () => void {
       return;
     }
 
-    if (config.input.triggerMode === "prefix") return;
+    if (!allowTrailing) return;
     showTargetBar(field);
 
     const now = Date.now();
@@ -386,8 +398,8 @@ export function init(ctx: FeatureContext): () => void {
 
   const onInput = (event: Event): void => {
     const field = findEditable(event.target);
-    if (!field || config.input.triggerMode === "trailing") return;
-    if (fieldValue(field).startsWith(config.input.startingTriggerKey)) {
+    if (!field || !allowStarting) return;
+    if (fieldValue(field).startsWith(startingPrefix)) {
       showTargetBar(field);
     }
   };
