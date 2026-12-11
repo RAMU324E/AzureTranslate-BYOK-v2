@@ -289,7 +289,13 @@ export interface Rule {
   injectedCss?: string[];
   additionalInjectedCss?: string[];
   excludeTags?: string[];
+  excludeTagsRemove?: string[];
   stayOriginalTags?: string[];
+  stayOriginalTagsRemove?: string[];
+  excludeSelectorsRemove?: string[];
+  excludeSelectorsRegexes?: Record<string, string[]>;
+  globalAttributes?: Record<string, Record<string, string>>;
+  urlChangeDelay?: number;
   inlineTags?: string[];
   allBlockTags?: string[];
   isTranslateTitle?: boolean;

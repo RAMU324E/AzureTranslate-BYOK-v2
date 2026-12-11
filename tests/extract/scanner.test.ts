@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 
+import { decode } from "../../src/content/extract/placeholder";
 import {
   extractParagraphs,
   extractTitle,
   scanParagraphs,
 } from "../../src/content/extract/scanner";
 import { generalRule } from "../../src/background/rules/defaults";
+import { mergeRules } from "../../src/background/rules/match";
 import type { Rule } from "../../src/shared/types";
 
 function rule(overrides: Partial<Rule> = {}): Rule {
@@ -349,5 +351,93 @@ describe("paragraph scanner rules", () => {
     });
 
     expect(result).toEqual(["OK"]);
+  });
+
+  it("skips matching elements via excludeSelectorsRegexes without dropping surrounding prose", () => {
+    const tweetRule: Partial<Rule> = {
+      selectors: ["[data-testid='tweetText']"],
+      atomicBlockSelectors: ["[data-testid='tweetText']"],
+      excludeSelectorsRegexes: {
+        "[data-testid='tweetText'] span": ["^[0-9a-zA-Z]{30,}$"],
+      },
+    };
+
+    const mixed = texts(
+      `<div data-testid="tweetText"><span>Check out this contract: </span><span>0x71C7656EC7ab88b098defB751B7401B5f6d8976F</span><span> for details.</span></div>`,
+      tweetRule,
+    );
+    expect(mixed).toEqual(["{1}Check out this contract: {/1}{2} for details.{/2}"]);
+
+    const hashOnly = texts(
+      `<div data-testid="tweetText"><span>0x71C7656EC7ab88b098defB751B7401B5f6d8976F</span></div>`,
+      tweetRule,
+    );
+    expect(hashOnly).toEqual([]);
+  });
+
+  it("ignores invalid regex patterns and selectors in excludeSelectorsRegexes safely", () => {
+    const result = texts(
+      `<p><span class="tok">VALID_CODE_123</span> Keep normal text.</p>`,
+      {
+        excludeSelectorsRegexes: {
+          "[invalid((selector": ["^.*$"],
+          ".tok": ["[unclosed-regex", "/^[A-Z0-9_]+$/i"],
+        },
+      },
+    );
+
+    expect(result).toEqual(["Keep normal text."]);
+  });
+
+  it("unlocks .notranslate and translate='no' elements via excludeSelectorsRemove", () => {
+    const html = `
+      <div class="notranslate"><p>Unlocked by class removal.</p></div>
+      <div translate="no"><p>Unlocked by lowercase translate attr.</p></div>
+      <div translate="NO"><p>Unlocked by uppercase translate attr.</p></div>
+      <p>Always visible paragraph.</p>
+    `;
+
+    // Baseline generalRule still skips all three.
+    expect(texts(html)).toEqual(["Always visible paragraph."]);
+
+    // Removing .notranslate and [translate='no'] via mergeRules unlocks all three.
+    const unlockedRule = mergeRules(rule(), {
+      excludeSelectorsRemove: [".notranslate", "[translate='no']"],
+    });
+    const doc = load(html);
+    expect(
+      extractParagraphs(doc.body, unlockedRule).map((p) => p.text),
+    ).toEqual([
+      "Unlocked by class removal.",
+      "Unlocked by lowercase translate attr.",
+      "Unlocked by uppercase translate attr.",
+      "Always visible paragraph.",
+    ]);
+  });
+
+  it("allows inline <code> text to be translated when stayOriginalTagsRemove includes CODE", () => {
+    const html = `<p>Press <code>Enter key</code> to continue.</p>`;
+
+    // Baseline generalRule encodes inline <code> as an opaque standalone placeholder.
+    expect(texts(html)).toEqual(["Press {1} to continue."]);
+
+    // Removing CODE via stayOriginalTagsRemove encodes inline <code> as paired tags.
+    const unlockedRule = mergeRules(rule(), {
+      stayOriginalTagsRemove: ["CODE"],
+    });
+    const doc = load(html);
+    const extracted = extractParagraphs(doc.body, unlockedRule);
+    expect(extracted.map((p) => p.text)).toEqual([
+      "Press {1}Enter key{/1} to continue.",
+    ]);
+
+    const decoded = decode(
+      "按 {1}回车键{/1} 继续。",
+      extracted[0]!.placeholders,
+      { open: "{", close: "}" },
+    );
+    const wrapper = doc.createElement("div");
+    wrapper.append(decoded);
+    expect(wrapper.innerHTML).toBe("按 <code>回车键</code> 继续。");
   });
 });

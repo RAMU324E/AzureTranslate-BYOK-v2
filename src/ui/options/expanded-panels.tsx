@@ -388,6 +388,10 @@ export function ExpandedFeatureCards({
       label: languageName(code),
     })),
   ];
+  const inputTargetLanguageOptions = [
+    { value: "auto", label: "自动（按回复上下文语言）" },
+    ...targetLanguageOptions,
+  ];
 
   return (
     <>
@@ -551,7 +555,7 @@ export function ExpandedFeatureCards({
                 id="input-target-language"
                 value={config.input.targetLanguage ?? ""}
                 disabled={!config.input.enabled}
-                options={targetLanguageOptions}
+                options={inputTargetLanguageOptions}
                 onChange={(targetLanguage) =>
                   void onPatch((current) => ({
                     input: {

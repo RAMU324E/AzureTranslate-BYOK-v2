@@ -16,6 +16,35 @@ const ADDITIONAL_FIELDS = {
   additionalGlossaries: "glossaries",
 } as const satisfies Partial<Record<keyof Rule, keyof Rule>>;
 
+const REMOVE_FIELDS = {
+  excludeTagsRemove: { target: "excludeTags", caseInsensitive: true },
+  stayOriginalTagsRemove: { target: "stayOriginalTags", caseInsensitive: true },
+  excludeSelectorsRemove: {
+    target: "excludeSelectors",
+    caseInsensitive: false,
+  },
+} as const satisfies Partial<
+  Record<keyof Rule, { target: keyof Rule; caseInsensitive: boolean }>
+>;
+
+export { isBlockedSiteUrl } from "../../shared/blocked-sites";
+
+const SAFE_GLOBAL_ATTRIBUTES = new Set([
+  "class",
+  "translate",
+  "style",
+  "label",
+  "dir",
+  "lang",
+]);
+
+const safeGlobalAttributeNameSchema = z
+  .string()
+  .refine(
+    (name) => SAFE_GLOBAL_ATTRIBUTES.has(name.toLowerCase()),
+    "Unsupported globalAttributes attribute name",
+  );
+
 const stringArray = z.array(z.string());
 const glossarySchema = z.object({
   k: z.string(),
@@ -48,7 +77,15 @@ const ruleValidationSchema: z.ZodType<Rule> = z.strictObject({
   injectedCss: stringArray.optional(),
   additionalInjectedCss: stringArray.optional(),
   excludeTags: stringArray.optional(),
+  excludeTagsRemove: stringArray.optional(),
   stayOriginalTags: stringArray.optional(),
+  stayOriginalTagsRemove: stringArray.optional(),
+  excludeSelectorsRemove: stringArray.optional(),
+  excludeSelectorsRegexes: z.record(z.string(), stringArray).optional(),
+  globalAttributes: z
+    .record(z.string(), z.record(safeGlobalAttributeNameSchema, z.string()))
+    .optional(),
+  urlChangeDelay: z.number().int().nonnegative().optional(),
   inlineTags: stringArray.optional(),
   allBlockTags: stringArray.optional(),
   isTranslateTitle: z.boolean().optional(),
@@ -171,24 +208,101 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function cloneValue(value: unknown): unknown {
   if (Array.isArray(value)) return [...value];
-  if (isPlainObject(value)) return { ...value };
+  if (isPlainObject(value)) {
+    const cloned: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      cloned[key] = cloneValue(entry);
+    }
+    return cloned;
+  }
   return value;
+}
+
+function mergeRegexMap(
+  existing: Record<string, unknown>,
+  incoming: Record<string, unknown>,
+): Record<string, string[]> {
+  const merged: Record<string, string[]> = {};
+  for (const [selector, patterns] of Object.entries(existing)) {
+    if (Array.isArray(patterns)) merged[selector] = [...(patterns as string[])];
+  }
+  for (const [selector, patterns] of Object.entries(incoming)) {
+    if (!Array.isArray(patterns)) continue;
+    const current = merged[selector] ?? [];
+    const seen = new Set(current);
+    for (const pattern of patterns as string[]) {
+      if (!seen.has(pattern)) {
+        current.push(pattern);
+        seen.add(pattern);
+      }
+    }
+    merged[selector] = current;
+  }
+  return merged;
+}
+
+function normalizeExcludeSelector(selector: string): string {
+  return selector
+    .trim()
+    .replace(
+      /\[\s*translate\s*=\s*(['"])no\1(?:\s+i)?\s*\]/gi,
+      "[translate='no']",
+    );
+}
+
+function mergeGlobalAttributes(
+  existing: Record<string, unknown>,
+  incoming: Record<string, unknown>,
+): Record<string, Record<string, string>> {
+  const merged: Record<string, Record<string, string>> = {};
+  for (const [selector, attrs] of Object.entries(existing)) {
+    if (isPlainObject(attrs)) {
+      merged[selector] = { ...(attrs as Record<string, string>) };
+    }
+  }
+  for (const [selector, attrs] of Object.entries(incoming)) {
+    if (!isPlainObject(attrs)) continue;
+    merged[selector] = {
+      ...(merged[selector] ?? {}),
+      ...(attrs as Record<string, string>),
+    };
+  }
+  return merged;
 }
 
 /**
  * Merge rules from lowest to highest priority.
- * `additional*` arrays append to their target field, ordinary arrays replace,
- * and object-valued fields shallow-merge.
+ * `additional*` arrays append to their target field, `*Remove` arrays filter
+ * matching entries out of their target field, ordinary arrays replace, and
+ * object-valued fields merge cleanly.
  */
 export function mergeRules(base: Rule, ...overrides: Partial<Rule>[]): Rule {
   const result: Record<string, unknown> = {};
 
   for (const rule of [base, ...overrides]) {
     for (const [rawKey, value] of Object.entries(rule)) {
-      if (value === undefined || rawKey in ADDITIONAL_FIELDS) continue;
+      if (
+        value === undefined ||
+        rawKey in ADDITIONAL_FIELDS ||
+        rawKey in REMOVE_FIELDS
+      ) {
+        continue;
+      }
 
       const existing = result[rawKey];
-      if (isPlainObject(existing) && isPlainObject(value)) {
+      if (
+        rawKey === "excludeSelectorsRegexes" &&
+        isPlainObject(existing) &&
+        isPlainObject(value)
+      ) {
+        result[rawKey] = mergeRegexMap(existing, value);
+      } else if (
+        rawKey === "globalAttributes" &&
+        isPlainObject(existing) &&
+        isPlainObject(value)
+      ) {
+        result[rawKey] = mergeGlobalAttributes(existing, value);
+      } else if (isPlainObject(existing) && isPlainObject(value)) {
         result[rawKey] = Object.assign({}, existing, value);
       } else {
         result[rawKey] = cloneValue(value);
@@ -204,6 +318,35 @@ export function mergeRules(base: Rule, ...overrides: Partial<Rule>[]): Rule {
       result[target] = Array.isArray(existing)
         ? [...existing, ...value]
         : [...value];
+    }
+
+    for (const [rawKey, value] of Object.entries(rule)) {
+      const spec = REMOVE_FIELDS[rawKey as keyof typeof REMOVE_FIELDS];
+      if (!spec || !Array.isArray(value) || value.length === 0) continue;
+
+      const existing = result[spec.target];
+      if (!Array.isArray(existing)) continue;
+
+      if (spec.caseInsensitive) {
+        const toRemove = new Set(
+          (value as string[]).map((item) => item.toUpperCase()),
+        );
+        result[spec.target] = (existing as string[]).filter(
+          (item) => !toRemove.has(item.toUpperCase()),
+        );
+      } else if (rawKey === "excludeSelectorsRemove") {
+        const toRemove = new Set(
+          (value as string[]).map((item) => normalizeExcludeSelector(item)),
+        );
+        result[spec.target] = (existing as string[]).filter(
+          (item) => !toRemove.has(normalizeExcludeSelector(item)),
+        );
+      } else {
+        const toRemove = new Set(value as string[]);
+        result[spec.target] = (existing as string[]).filter(
+          (item) => !toRemove.has(item),
+        );
+      }
     }
   }
 

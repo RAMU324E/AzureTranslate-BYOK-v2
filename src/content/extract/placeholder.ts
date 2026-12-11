@@ -86,10 +86,14 @@ export function encode(
       const id = String(nextId++);
       placeholders.set(id, element);
       const opening = placeholderToken(id, style);
-      if (isDefaultStandalone(element) || isStayOriginal(element)) {
+      if (
+        VOID_TAGS.has(element.tagName.toUpperCase()) ||
+        isStayOriginal(element)
+      ) {
         encodedStandaloneElements.add(element);
         return opening;
       }
+      encodedStandaloneElements.delete(element);
 
       const content = Array.from(element.childNodes, encodeNode).join("");
       return `${opening}${content}${placeholderToken(`/${id}`, style)}`;
@@ -199,7 +203,10 @@ export function decode(
     }
 
     used.add(reference);
-    if (isDefaultStandalone(source) || encodedStandaloneElements.has(source)) {
+    if (
+      VOID_TAGS.has(source.tagName.toUpperCase()) ||
+      encodedStandaloneElements.has(source)
+    ) {
       currentParent().appendChild(source.cloneNode(true));
       continue;
     }

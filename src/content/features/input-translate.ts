@@ -2,8 +2,10 @@ import {
   DEFAULT_INPUT_LANGUAGE_ALIASES,
   withKDefaults,
 } from "../../shared/k-types";
-import type { LangCode } from "../../shared/types";
+import { isSameLang, normalizeLang } from "../../shared/lang";
+import type { Config, LangCode } from "../../shared/types";
 import { languageName, setUiLocaleOverride, t } from "../../ui/shared/i18n";
+import { detectTextLanguage } from "../extract/language";
 import type { FeatureContext } from "./context";
 
 export const INPUT_TRIGGER_WINDOW_MS = 1_500;
@@ -62,13 +64,272 @@ export function isRepeatedKeyTrigger(
   return recent[recent.length - 1]! - recent[0]! <= timeoutMs;
 }
 
+function matchesHost(hostname: string, domain: string): boolean {
+  const normalized = hostname.trim().toLowerCase();
+  return normalized === domain || normalized.endsWith(`.${domain}`);
+}
+
+function extractCleanElementText(element: Element): string {
+  const parts: string[] = [];
+  const walk = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (node.nodeValue) parts.push(node.nodeValue);
+      return;
+    }
+    if (node.nodeType === Node.ELEMENT_NODE) {
+      const el = node as Element;
+      if (el.hasAttribute("data-imt") || el.hasAttribute("data-byok")) {
+        return;
+      }
+      for (let i = 0; i < el.childNodes.length; i += 1) {
+        walk(el.childNodes[i]!);
+      }
+    }
+  };
+  for (let i = 0; i < element.childNodes.length; i += 1) {
+    walk(element.childNodes[i]!);
+  }
+  return parts.join("").replace(/\s+/g, " ").trim();
+}
+
+function extractElementLanguage(
+  element: Element | null,
+  input: HTMLElement,
+): LangCode | undefined {
+  if (
+    !element ||
+    element === input ||
+    input.contains(element) ||
+    element.contains(input) ||
+    element.hasAttribute("data-imt") ||
+    element.hasAttribute("data-byok")
+  ) {
+    return undefined;
+  }
+  const text = extractCleanElementText(element);
+  if (text) {
+    const detected = detectTextLanguage(text);
+    if (detected !== "auto") return detected;
+  }
+  const declared = normalizeLang(element.getAttribute("lang"));
+  return declared !== "auto" ? declared : undefined;
+}
+
+function detectFromElements(
+  elements: Iterable<Element>,
+  input: HTMLElement,
+  preferLast = false,
+): LangCode | undefined {
+  const list = Array.from(elements);
+  if (preferLast) list.reverse();
+  for (const element of list) {
+    const detected = extractElementLanguage(element, input);
+    if (detected) return detected;
+  }
+  return undefined;
+}
+
+function detectFromClosest(
+  input: HTMLElement,
+  ancestorSelector: string,
+  targetSelector: string,
+  preferLast = true,
+): LangCode | undefined {
+  const container = input.closest(ancestorSelector);
+  if (!container) return undefined;
+  return detectFromElements(
+    container.querySelectorAll(targetSelector),
+    input,
+    preferLast,
+  );
+}
+
+function detectNearestPreceding(
+  input: HTMLElement,
+  selector: string,
+): LangCode | undefined {
+  const doc = input.ownerDocument;
+  const candidates = Array.from(doc.querySelectorAll(selector)).filter(
+    (element) =>
+      element !== input && !input.contains(element) && !element.contains(input),
+  );
+  const preceding: Element[] = [];
+  const fallback: Element[] = [];
+  for (const candidate of candidates) {
+    if (
+      (candidate.compareDocumentPosition(input) &
+        Node.DOCUMENT_POSITION_FOLLOWING) !==
+      0
+    ) {
+      preceding.push(candidate);
+    } else {
+      fallback.push(candidate);
+    }
+  }
+  return (
+    detectFromElements(preceding, input, true) ??
+    detectFromElements(fallback, input, false)
+  );
+}
+
+/** Detect the language of the post/comment/message being replied to near `input`. */
+export function detectReplyContextLanguage(
+  input: HTMLElement,
+  hostname: string,
+): LangCode | undefined {
+  const doc = input.ownerDocument;
+
+  if (matchesHost(hostname, "x.com") || matchesHost(hostname, "twitter.com")) {
+    const detected =
+      detectFromClosest(input, "[role='dialog']", "[data-testid='tweetText']") ??
+      detectFromClosest(
+        input,
+        "[data-testid='cellInnerDiv']",
+        "[data-testid='tweetText']",
+      ) ??
+      detectFromElements(
+        doc.querySelectorAll("main [data-testid='tweetText']"),
+        input,
+        false,
+      ) ??
+      detectFromElements(
+        doc.querySelectorAll("[data-testid='tweetText']"),
+        input,
+        false,
+      );
+    if (detected) return detected;
+  } else if (matchesHost(hostname, "reddit.com")) {
+    const detected =
+      detectFromClosest(input, "shreddit-comment", "[slot='comment']") ??
+      detectFromElements(
+        doc.querySelectorAll(
+          "shreddit-post [slot='text-body'], shreddit-post-text-body .text-neutral-content, shreddit-post h1",
+        ),
+        input,
+        false,
+      );
+    if (detected) return detected;
+  } else if (matchesHost(hostname, "github.com")) {
+    const detected =
+      detectFromClosest(
+        input,
+        ".js-inline-comments-container, .timeline-comment-group",
+        ".js-comment-body, .comment-body, .markdown-body",
+      ) ??
+      detectNearestPreceding(
+        input,
+        ".js-comment-body, [data-testid='issue-body'], .markdown-body",
+      );
+    if (detected) return detected;
+  } else if (matchesHost(hostname, "mail.google.com")) {
+    const detected =
+      detectFromClosest(input, ".adn, .gs", ".a3s") ??
+      detectFromElements(doc.querySelectorAll(".a3s"), input, true);
+    if (detected) return detected;
+  } else if (matchesHost(hostname, "discord.com")) {
+    const detected = detectFromElements(
+      doc.querySelectorAll("[id^='message-content-'], [id^='message-content']"),
+      input,
+      true,
+    );
+    if (detected) return detected;
+  } else if (matchesHost(hostname, "youtube.com")) {
+    const detected =
+      detectFromClosest(
+        input,
+        "#comment",
+        "yt-attributed-string#content-text",
+      ) ??
+      detectFromElements(
+        doc.querySelectorAll("#description-inline-expander"),
+        input,
+        false,
+      );
+    if (detected) return detected;
+  } else if (matchesHost(hostname, "web.telegram.org")) {
+    const detected = detectFromElements(
+      doc.querySelectorAll(
+        ".message-date-group .Message .text-content, .bubble-content .message .translatable-message",
+      ),
+      input,
+      true,
+    );
+    if (detected) return detected;
+  } else if (matchesHost(hostname, "web.whatsapp.com")) {
+    const detected = detectFromElements(
+      doc.querySelectorAll(
+        "[data-testid='msg-container'] [data-testid='selectable-text'], .message-in.focusable-list-item [data-testid='selectable-text']",
+      ),
+      input,
+      true,
+    );
+    if (detected) return detected;
+  }
+
+  return detectNearestPreceding(input, "blockquote, [role='article'], article p");
+}
+
 export function resolveAutoTargetLanguage(
   text: string,
   fallback: LangCode = "zh-CN",
+  contextLanguage?: LangCode,
 ): LangCode {
-  if (/\p{Script=Han}/u.test(text)) return "en";
-  if (/\p{Letter}/u.test(text)) return "zh-CN";
-  return fallback;
+  const normalizedFallback = normalizeLang(fallback);
+  const safeFallback: LangCode =
+    normalizedFallback === "auto" ? "zh-CN" : normalizedFallback;
+  const normalizedContext = contextLanguage
+    ? normalizeLang(contextLanguage)
+    : "auto";
+  const inputLang = detectTextLanguage(text);
+
+  if (
+    normalizedContext !== "auto" &&
+    (inputLang === "auto" || !isSameLang(normalizedContext, inputLang))
+  ) {
+    return normalizedContext;
+  }
+
+  if (
+    inputLang === "zh-CN" ||
+    inputLang === "zh-TW" ||
+    inputLang === "ja" ||
+    inputLang === "ko" ||
+    /\p{Script=Han}/u.test(text)
+  ) {
+    return "en";
+  }
+  if (/\p{Letter}/u.test(text)) return safeFallback;
+  return safeFallback;
+}
+
+/** Resolve the effective target language for an input translation request. */
+export function resolveInputTargetLanguage(
+  input: HTMLElement,
+  sourceText: string,
+  config: Pick<Config, "input" | "targetLanguage">,
+  hostname = typeof window !== "undefined" ? window.location.hostname : "",
+): LangCode {
+  const rawExplicit = config.input?.targetLanguage;
+  const normalizedExplicit = rawExplicit ? normalizeLang(rawExplicit) : undefined;
+  if (normalizedExplicit && normalizedExplicit !== "auto") {
+    return normalizedExplicit;
+  }
+
+  const useAutoTarget =
+    rawExplicit === "auto" || Boolean(config.input?.autoTargetLanguage);
+  if (!useAutoTarget) {
+    return "en";
+  }
+
+  const normalizedPageTarget = normalizeLang(config.targetLanguage);
+  const pageFallbackTarget: LangCode =
+    normalizedPageTarget !== "auto" ? normalizedPageTarget : "zh-CN";
+  const contextLanguage = detectReplyContextLanguage(input, hostname);
+  return resolveAutoTargetLanguage(
+    sourceText,
+    pageFallbackTarget,
+    contextLanguage,
+  );
 }
 
 function readLanguagePrefix(
@@ -214,6 +475,7 @@ export function init(ctx: FeatureContext): () => void {
   let pending: PendingTranslation | null = null;
   let disposed = false;
   let targetBar: HTMLElement | null = null;
+  let focusOutTimer: ReturnType<typeof setTimeout> | undefined;
 
   const hideTargetBar = (): void => {
     targetBar?.remove();
@@ -245,11 +507,18 @@ export function init(ctx: FeatureContext): () => void {
       option.textContent = languageName(language);
       select.append(option);
     }
+    const explicitInputTarget =
+      config.input.targetLanguage && config.input.targetLanguage !== "auto"
+        ? normalizeLang(config.input.targetLanguage)
+        : undefined;
     select.value =
       selectedTargets.get(field) ??
-      (config.input.autoTargetLanguage
-        ? "auto-target"
-        : (config.input.targetLanguage ?? "en"));
+      (explicitInputTarget && explicitInputTarget !== "auto"
+        ? explicitInputTarget
+        : config.input.autoTargetLanguage ||
+            config.input.targetLanguage === "auto"
+          ? "auto-target"
+          : "en");
     select.addEventListener("change", () => {
       selectedTargets.set(field, select.value as LangCode | "auto-target");
     });
@@ -271,15 +540,36 @@ export function init(ctx: FeatureContext): () => void {
   const translate = (field: EditableField, rawValue: string): void => {
     if (pending) return;
     const chosenTarget = selectedTargets.get(field);
-    const automaticTarget = resolveAutoTargetLanguage(
-      rawValue,
-      config.input.targetLanguage ?? "en",
+    const cleanedForDetection = rawValue
+      .replace(/\s{3,}$/, "")
+      .replace(/^\/\//, "")
+      .trim();
+    const effectiveConfig: Pick<Config, "input" | "targetLanguage"> =
+      chosenTarget === "auto-target" || chosenTarget === "auto"
+        ? {
+            targetLanguage: config.targetLanguage,
+            input: {
+              ...config.input,
+              targetLanguage: "auto",
+              autoTargetLanguage: true,
+            },
+          }
+        : chosenTarget
+          ? {
+              targetLanguage: config.targetLanguage,
+              input: {
+                ...config.input,
+                targetLanguage: chosenTarget,
+                autoTargetLanguage: false,
+              },
+            }
+          : config;
+    const fallbackTarget = resolveInputTargetLanguage(
+      field,
+      cleanedForDetection,
+      effectiveConfig,
+      window.location.hostname,
     );
-    const fallbackTarget =
-      chosenTarget === "auto-target" ||
-      (!chosenTarget && config.input.autoTargetLanguage)
-        ? automaticTarget
-        : (chosenTarget ?? config.input.targetLanguage ?? "en");
     const parsed = parseTranslationInput(
       rawValue,
       fallbackTarget,
@@ -407,7 +697,9 @@ export function init(ctx: FeatureContext): () => void {
   const onFocusOut = (event: FocusEvent): void => {
     const field = findEditable(event.target);
     if (!field) return;
-    setTimeout(() => {
+    if (focusOutTimer !== undefined) clearTimeout(focusOutTimer);
+    focusOutTimer = setTimeout(() => {
+      focusOutTimer = undefined;
       if (!targetBar?.matches(":hover")) hideTargetBar();
     }, 0);
   };
@@ -418,7 +710,12 @@ export function init(ctx: FeatureContext): () => void {
 
   return () => {
     disposed = true;
+    if (focusOutTimer !== undefined) {
+      clearTimeout(focusOutTimer);
+      focusOutTimer = undefined;
+    }
     cancelPending();
+    hideTargetBar();
     document.removeEventListener("keydown", onKeyDown, true);
     document.removeEventListener("input", onInput, true);
     document.removeEventListener("focusout", onFocusOut, true);

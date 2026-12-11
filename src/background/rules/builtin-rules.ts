@@ -170,6 +170,9 @@ const twitter: Rule = {
     ".imt-caption-container *",
     "[data-testid=videoComponent]",
   ],
+  excludeSelectorsRegexes: {
+    "[data-testid='tweetText'] span": ["^[0-9a-zA-Z]{30,}$"],
+  },
   stayOriginalSelectors: [".DocsMarkdown--link-external-icon"],
   extraInlineSelectors: [
     "[data-testid='tweetText'] div.r-xoduu5",
@@ -384,6 +387,7 @@ const youtube: Rule = {
   wrapperPrefix: "<br/>",
   wrapperSuffix: "",
   isTransformPreTagNewLine: true,
+  urlChangeDelay: 1500,
 };
 
 /** Hacker News: titles, Ask/Show bodies, and comments are prose-bearing elements; code and metadata stay original. */
@@ -600,6 +604,7 @@ const medium: Rule = {
     "h2, h3 { -webkit-line-clamp: unset; max-height: unset; }",
     "article p { -webkit-line-clamp: unset; max-height: unset; }",
   ],
+  urlChangeDelay: 20,
 };
 
 /** Google Search: translate organic result titles and snippets, excluding ads, questions, and inputs. */

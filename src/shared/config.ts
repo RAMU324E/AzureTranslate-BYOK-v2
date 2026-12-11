@@ -15,6 +15,23 @@ export const CONFIG_VERSION = 3;
 /** Storage key containing the complete configuration object. */
 export const CONFIG_STORAGE_KEY = "config";
 
+/** Strict allowlist of DOM attributes that rules may set via `globalAttributes`. */
+export const SAFE_GLOBAL_ATTRIBUTES = new Set([
+  "class",
+  "translate",
+  "style",
+  "label",
+  "dir",
+  "lang",
+]);
+
+const safeGlobalAttributeNameSchema = z
+  .string()
+  .refine(
+    (name) => SAFE_GLOBAL_ATTRIBUTES.has(name.toLowerCase()),
+    "Unsupported globalAttributes attribute name",
+  );
+
 const langCodeSchema = z.enum(LANGUAGE_CODES);
 const glossarySchema = z.object({
   k: z.string(),
@@ -141,7 +158,15 @@ export const ruleSchema: z.ZodType<Rule> = z.object({
   injectedCss: z.array(z.string()).optional(),
   additionalInjectedCss: z.array(z.string()).optional(),
   excludeTags: z.array(z.string()).optional(),
+  excludeTagsRemove: z.array(z.string()).optional(),
   stayOriginalTags: z.array(z.string()).optional(),
+  stayOriginalTagsRemove: z.array(z.string()).optional(),
+  excludeSelectorsRemove: z.array(z.string()).optional(),
+  excludeSelectorsRegexes: z.record(z.string(), z.array(z.string())).optional(),
+  globalAttributes: z
+    .record(z.string(), z.record(safeGlobalAttributeNameSchema, z.string()))
+    .optional(),
+  urlChangeDelay: z.number().int().nonnegative().optional(),
   inlineTags: z.array(z.string()).optional(),
   allBlockTags: z.array(z.string()).optional(),
   isTranslateTitle: z.boolean().optional(),

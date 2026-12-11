@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
+import { generalRule } from "../../src/background/rules/defaults";
 import {
   globToRegExp,
+  isBlockedSiteUrl,
   matchRule,
   matchRuleInPage,
   mergeRules,
@@ -115,6 +117,88 @@ describe("mergeRules", () => {
       added: "yes",
     });
     expect(merged.metadata).not.toBe(base.metadata);
+  });
+
+  it("removes tags case-insensitively and exact selectors via *Remove fields", () => {
+    const base: Rule = {
+      matches: ["<all_urls>"],
+      excludeTags: ["PRE", "SCRIPT", "STYLE"],
+      stayOriginalTags: ["CODE", "KBD", "math"],
+      excludeSelectors: [".notranslate", "[translate='no']", "nav"],
+    };
+
+    const merged = mergeRules(base, {
+      excludeTagsRemove: ["pre"],
+      stayOriginalTagsRemove: ["code", "MATH"],
+      excludeSelectorsRemove: [".notranslate", "[translate='no']"],
+    });
+
+    expect(merged.excludeTags).toEqual(["SCRIPT", "STYLE"]);
+    expect(merged.stayOriginalTags).toEqual(["KBD"]);
+    expect(merged.excludeSelectors).toEqual(["nav"]);
+    expect(merged.excludeTagsRemove).toBeUndefined();
+    expect(merged.stayOriginalTagsRemove).toBeUndefined();
+    expect(merged.excludeSelectorsRemove).toBeUndefined();
+    // Ensure base arrays are not mutated
+    expect(base.excludeTags).toEqual(["PRE", "SCRIPT", "STYLE"]);
+    expect(base.stayOriginalTags).toEqual(["CODE", "KBD", "math"]);
+    expect(base.excludeSelectors).toEqual([
+      ".notranslate",
+      "[translate='no']",
+      "nav",
+    ]);
+  });
+
+  it("removes [translate='no' i] when excludeSelectorsRemove specifies [translate='no']", () => {
+    const merged = mergeRules(generalRule, {
+      excludeSelectorsRemove: [".notranslate", "[translate='no']"],
+    });
+
+    expect(merged.excludeSelectors).not.toContain(".notranslate");
+    expect(merged.excludeSelectors).not.toContain("[translate='no' i]");
+    expect(merged.excludeSelectors).not.toContain("[translate='no']");
+    expect(generalRule.excludeSelectors).toContain("[translate='no' i]");
+  });
+
+  it("merges excludeSelectorsRegexes and globalAttributes cleanly without mutating base", () => {
+    const base: Rule = {
+      matches: ["<all_urls>"],
+      excludeSelectorsRegexes: {
+        "[data-testid='tweetText'] span": ["^[0-9a-zA-Z]{30,}$"],
+      },
+      globalAttributes: {
+        "[class='notranslate app-holder']": { class: "app-holder" },
+      },
+    };
+
+    const merged = mergeRules(base, {
+      excludeSelectorsRegexes: {
+        "[data-testid='tweetText'] span": ["^[0-9a-zA-Z]{30,}$", "^0x[a-f0-9]+$"],
+        ".badge": ["^\\d+$"],
+      },
+      globalAttributes: {
+        "[class='notranslate app-holder']": { translate: "yes" },
+        header: { translate: "yes" },
+      },
+    });
+
+    expect(merged.excludeSelectorsRegexes).toEqual({
+      "[data-testid='tweetText'] span": ["^[0-9a-zA-Z]{30,}$", "^0x[a-f0-9]+$"],
+      ".badge": ["^\\d+$"],
+    });
+    expect(merged.globalAttributes).toEqual({
+      "[class='notranslate app-holder']": {
+        class: "app-holder",
+        translate: "yes",
+      },
+      header: { translate: "yes" },
+    });
+    expect(base.excludeSelectorsRegexes?.["[data-testid='tweetText'] span"]).toEqual([
+      "^[0-9a-zA-Z]{30,}$",
+    ]);
+    expect(base.globalAttributes?.["[class='notranslate app-holder']"]).toEqual({
+      class: "app-holder",
+    });
   });
 });
 
@@ -274,5 +358,109 @@ describe("validateRule", () => {
     expect(
       validateRule({ matches: ["*://example.com/*"], typo: true }).ok,
     ).toBe(false);
+  });
+
+  it("validates new rule-engine fields", () => {
+    expect(
+      validateRule({
+        id: "extended",
+        matches: ["*://example.com/*"],
+        excludeTagsRemove: ["PRE"],
+        stayOriginalTagsRemove: ["CODE"],
+        excludeSelectorsRemove: [".notranslate"],
+        excludeSelectorsRegexes: { "p span": ["^[A-Z0-9]{20,}$"] },
+        globalAttributes: { ".notranslate": { class: "" } },
+        urlChangeDelay: 1500,
+      }),
+    ).toEqual({ ok: true, errors: [] });
+
+    expect(
+      validateRule({
+        matches: ["*://example.com/*"],
+        urlChangeDelay: -10,
+      }).ok,
+    ).toBe(false);
+  });
+
+  it("enforces the safe allowlist on globalAttributes keys", () => {
+    expect(
+      validateRule({
+        matches: ["*://example.com/*"],
+        globalAttributes: {
+          ".target": {
+            class: "visible",
+            translate: "yes",
+            style: "display:block;",
+            label: "",
+            dir: "ltr",
+            lang: "en",
+          },
+        },
+      }),
+    ).toEqual({ ok: true, errors: [] });
+
+    for (const dangerousAttr of [
+      "onclick",
+      "onerror",
+      "ONERROR",
+      "href",
+      "src",
+      "srcdoc",
+    ]) {
+      const result = validateRule({
+        matches: ["*://example.com/*"],
+        globalAttributes: {
+          body: { [dangerousAttr]: "alert(1)" },
+        },
+      });
+      expect(result.ok, `should reject ${dangerousAttr}`).toBe(false);
+    }
+  });
+});
+
+describe("isBlockedSiteUrl", () => {
+  it("blocks known translator web UIs", () => {
+    expect(isBlockedSiteUrl("https://translate.google.com/?sl=en&tl=zh-CN")).toBe(
+      true,
+    );
+    expect(isBlockedSiteUrl("https://translate.google.co.jp/")).toBe(true);
+    expect(isBlockedSiteUrl("https://translate.google.cn/")).toBe(true);
+    expect(isBlockedSiteUrl("https://translate.google.com.hk/")).toBe(true);
+    expect(isBlockedSiteUrl("https://www.deepl.com/translator")).toBe(true);
+    expect(isBlockedSiteUrl("https://www.deepl.com/en/translator#en/zh/hi")).toBe(
+      true,
+    );
+    expect(
+      isBlockedSiteUrl("https://www.deepl.com/zh-hans/translator#en/zh/hi"),
+    ).toBe(true);
+    expect(isBlockedSiteUrl("https://fanyi.baidu.com/")).toBe(true);
+    expect(isBlockedSiteUrl("https://fanyi.youdao.com/index.html")).toBe(true);
+  });
+
+  it("blocks sensitive banking and payment checkout portals", () => {
+    expect(isBlockedSiteUrl("https://www.chase.com/personal/banking")).toBe(true);
+    expect(isBlockedSiteUrl("https://secure.bankofamerica.com/login")).toBe(true);
+    expect(isBlockedSiteUrl("https://www.wellsfargo.com/")).toBe(true);
+    expect(isBlockedSiteUrl("https://www.citi.com/credit-cards")).toBe(true);
+    expect(isBlockedSiteUrl("https://www.hsbc.co.uk/security/")).toBe(true);
+    expect(isBlockedSiteUrl("https://mybank.icbc.com.cn/icbc/newperbank/")).toBe(
+      true,
+    );
+    expect(isBlockedSiteUrl("https://www.cmbchina.com/")).toBe(true);
+    expect(isBlockedSiteUrl("https://www.paypal.com/checkoutnow?token=abc")).toBe(
+      true,
+    );
+  });
+
+  it("does not block normal sites, localhost, non-checkout pages, or lookalikes", () => {
+    expect(isBlockedSiteUrl("https://example.com/article")).toBe(false);
+    expect(isBlockedSiteUrl("http://localhost:3000/")).toBe(false);
+    expect(isBlockedSiteUrl("https://www.deepl.com/docs-api")).toBe(false);
+    expect(isBlockedSiteUrl("https://www.paypal.com/us/home")).toBe(false);
+    expect(isBlockedSiteUrl("https://notchase.com/")).toBe(false);
+    expect(isBlockedSiteUrl("https://translate.google.com.example.com/")).toBe(
+      false,
+    );
+    expect(isBlockedSiteUrl("not-a-valid-url")).toBe(false);
   });
 });

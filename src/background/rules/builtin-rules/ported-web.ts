@@ -61,39 +61,13 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       ".WBVL_7, .ellipsis-content {-webkit-line-clamp:unset!important;}"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "isTransformPreTagNewLine": true,
+    "excludeTagsRemove": [
+      "PRE"
     ],
-    "stayOriginalTags": [
-      "KBD",
-      "TT",
-      "IMG",
-      "SUP",
-      "SUB",
-      "SAMP",
-      "math",
-      "semantics",
-      "mrow",
-      "mo",
-      "mfrac",
-      "msup",
-      "mi",
-      "mn",
-      "msqrt"
-    ],
-    "isTransformPreTagNewLine": true
+    "stayOriginalTagsRemove": [
+      "CODE"
+    ]
   },
   {
     "id": "v1-shopee-webchat",
@@ -289,7 +263,12 @@ export const portedWebRules = [
     "blockMinTextCount": 0,
     "enableRichTranslate": true,
     "isTransformPreTagNewLine": true,
-    "advanceTransformPreTagNewLine": true
+    "advanceTransformPreTagNewLine": true,
+    "excludeSelectorsRegexes": {
+      "[data-testid='tweetText'] span": [
+        "^[0-9a-zA-Z]{30,}$"
+      ]
+    }
   },
   {
     "id": "v1-zoom-asu",
@@ -405,20 +384,8 @@ export const portedWebRules = [
       ".reply-card__content__detail p:first-child",
       ".reply-card-inner-reply__content > p:first-child"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ]
   },
   {
@@ -903,6 +870,10 @@ export const portedWebRules = [
     ],
     "injectedCss": [
       "font {word-break: break-all !important;}"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -1037,7 +1008,10 @@ export const portedWebRules = [
       "truncated-text-content {max-height: unset !important;}"
     ],
     "wrapperPrefix": "",
-    "wrapperSuffix": ""
+    "wrapperSuffix": "",
+    "excludeTagsRemove": [
+      "BUTTON"
+    ]
   },
   {
     "id": "v1-twitch",
@@ -1152,7 +1126,11 @@ export const portedWebRules = [
     "mainFrameMinTextCount": 0,
     "wrapperPrefix": "<br/>",
     "wrapperSuffix": "",
-    "isTransformPreTagNewLine": true
+    "isTransformPreTagNewLine": true,
+    "excludeSelectorsRemove": [
+      "ytd-live-chat-frame"
+    ],
+    "urlChangeDelay": 2000
   },
   {
     "id": "v1-youtubekids",
@@ -1225,7 +1203,10 @@ export const portedWebRules = [
     ],
     "paragraphMinTextCount": 2,
     "blockMinTextCount": 1,
-    "wrapperPrefix": "<br/>"
+    "wrapperPrefix": "<br/>",
+    "excludeSelectorsRemove": [
+      "h1 br"
+    ]
   },
   {
     "id": "v1-otherinstagram",
@@ -1510,20 +1491,8 @@ export const portedWebRules = [
       "h5 + p { height:unset; }",
       ".noOfLines-1, .noOfLines-2, .noOfLines-3, .styles_noOfLines-2__k_Ta_, [data-test=\"post-name-481116\"] { -webkit-line-clamp:unset; }"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ]
   },
   {
@@ -1597,7 +1566,11 @@ export const portedWebRules = [
       ".message.spoilers-container em",
       ".message.spoilers-container strong"
     ],
-    "isTranslateTitle": false
+    "isTranslateTitle": false,
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
+    ]
   },
   {
     "id": "v1-githubgist",
@@ -1834,6 +1807,10 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       ".meetups__meetup-name, .partnerships__title { -webkit-line-clamp: unset!important;max-height: unset!important; }"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -1889,7 +1866,8 @@ export const portedWebRules = [
     "excludeSelectors": [
       "[data-testid=PersistentTop]",
       "[data-testid=StackedNavigationHeader]"
-    ]
+    ],
+    "urlChangeDelay": 2000
   },
   {
     "id": "v1-typora",
@@ -1974,7 +1952,12 @@ export const portedWebRules = [
       ".form-container",
       ".account__header__extra"
     ],
-    "isTranslateTitle": false
+    "isTranslateTitle": false,
+    "globalAttributes": {
+      "[class='notranslate app-holder']": {
+        "class": "app-holder"
+      }
+    }
   },
   {
     "id": "v1-cnbc",
@@ -1991,7 +1974,8 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       ".Card-titleContainer > div:has(.imt-target) {-webkit-line-clamp: unset!important;max-height: unset!important;}",
       "[style*='-webkit-line-clamp'] { -webkit-line-clamp: unset!important;max-height: unset!important; }"
-    ]
+    ],
+    "urlChangeDelay": 1000
   },
   {
     "id": "v1-dailydev",
@@ -2134,7 +2118,12 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       ".short-story { height:unset; }",
       ".short-title { height:unset; }"
-    ]
+    ],
+    "globalAttributes": {
+      "header": {
+        "translate": "unset;"
+      }
+    }
   },
   {
     "id": "v1-weibo",
@@ -2220,21 +2209,16 @@ export const portedWebRules = [
       "h2, h3 { -webkit-line-clamp: unset;max-height:unset; }",
       "article p { -webkit-line-clamp: unset;max-height:unset; }"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
-    ]
+    "excludeTagsRemove": [
+      "PRE"
+    ],
+    "excludeSelectorsRemove": [
+      "i.fa",
+      "i[class^='fa-']",
+      ".navmenu-container",
+      ".google-symbols"
+    ],
+    "urlChangeDelay": 20
   },
   {
     "id": "v1-nitter",
@@ -2388,7 +2372,11 @@ export const portedWebRules = [
       "footer.bb-global-footer",
       ".vjs-text-track-display"
     ],
-    "mainFrameMinTextCount": 0
+    "mainFrameMinTextCount": 0,
+    "excludeSelectorsRemove": [
+      "nav"
+    ],
+    "urlChangeDelay": 2000
   },
   {
     "id": "v1-baiduxueshu",
@@ -2426,7 +2414,13 @@ export const portedWebRules = [
       ".u-clamp-2-lines {-webkit-line-clamp:unset!important;}",
       ".imt-target {content-visibility:auto;}"
     ],
-    "enableRichTranslate": true
+    "enableRichTranslate": true,
+    "globalAttributes": {
+      "#abspara0010 br": {
+        "style": "display:none;"
+      }
+    },
+    "urlChangeDelay": 2000
   },
   {
     "id": "v1-thehighestofthemountains",
@@ -2617,6 +2611,13 @@ export const portedWebRules = [
       "SUP",
       "CODE",
       "TT"
+    ],
+    "excludeTagsRemove": [
+      "LINK",
+      "G",
+      "MATH",
+      "TTS-SENTENCE",
+      "AIO-CODE"
     ]
   },
   {
@@ -2699,7 +2700,8 @@ export const portedWebRules = [
       ".imt-target {display: unset!important;}",
       "#mw-content-text > div > div:nth-child(1) { height:100%; }"
     ],
-    "isTransformPreTagNewLine": true
+    "isTransformPreTagNewLine": true,
+    "urlChangeDelay": 800
   },
   {
     "id": "v1-huggingface",
@@ -2771,7 +2773,10 @@ export const portedWebRules = [
     ],
     "isTranslateTitle": false,
     "wrapperPrefix": "",
-    "enableRichTranslate": true
+    "enableRichTranslate": true,
+    "excludeTagsRemove": [
+      "BUTTON"
+    ]
   },
   {
     "id": "v1-poe",
@@ -2796,37 +2801,12 @@ export const portedWebRules = [
     "excludeSelectors": [
       "[data-testid=virtuoso-scroller] .css-104fsj *"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE",
+      "CODE"
     ],
-    "stayOriginalTags": [
-      "KBD",
-      "TT",
-      "IMG",
-      "SUP",
-      "SUB",
-      "SAMP",
-      "math",
-      "semantics",
-      "mrow",
-      "mo",
-      "mfrac",
-      "msup",
-      "mi",
-      "mn",
-      "msqrt"
+    "stayOriginalTagsRemove": [
+      "CODE"
     ]
   },
   {
@@ -2843,20 +2823,8 @@ export const portedWebRules = [
     "matches": [
       "*://nyassembly.gov/*"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ]
   },
   {
@@ -2934,6 +2902,10 @@ export const portedWebRules = [
     ],
     "additionalMutationExcludeSelectors": [
       "[class*='DivInfoPosition'] *"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -2962,7 +2934,14 @@ export const portedWebRules = [
       "ASIDE",
       "FOOTER"
     ],
-    "isTransformPreTagNewLine": true
+    "isTransformPreTagNewLine": true,
+    "excludeTagsRemove": [
+      "LINK",
+      "G",
+      "PRE",
+      "TTS-SENTENCE",
+      "AIO-CODE"
+    ]
   },
   {
     "id": "v1-steamcommunity",
@@ -3097,7 +3076,8 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       ".abstract { height:auto !important; }",
       ".show-more-lines { height:unset !important; }"
-    ]
+    ],
+    "urlChangeDelay": 600
   },
   {
     "id": "v1-science",
@@ -3372,6 +3352,9 @@ export const portedWebRules = [
       "TT",
       "ASIDE",
       "FOOTER"
+    ],
+    "excludeTagsRemove": [
+      "LINK"
     ]
   },
   {
@@ -3401,22 +3384,10 @@ export const portedWebRules = [
     "additionalExtraBlockSelectors": [
       "[href^='#page']"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
-    ],
-    "isTransformPreTagNewLine": true
+    "isTransformPreTagNewLine": true,
+    "excludeTagsRemove": [
+      "PRE"
+    ]
   },
   {
     "id": "v1-newsminimalist",
@@ -3425,6 +3396,9 @@ export const portedWebRules = [
     ],
     "additionalExtraBlockSelectors": [
       ".inline-flex"
+    ],
+    "excludeTagsRemove": [
+      "BUTTON"
     ]
   },
   {
@@ -3579,20 +3553,8 @@ export const portedWebRules = [
       ".tutorial-desc {overflow: scroll !important;}",
       ".question-title {display:inline-flex !important;}"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ]
   },
   {
@@ -3660,22 +3622,8 @@ export const portedWebRules = [
     "matches": [
       "https://openai.com/blog/*"
     ],
-    "stayOriginalTags": [
-      "KBD",
-      "TT",
-      "IMG",
-      "SUP",
-      "SUB",
-      "SAMP",
-      "math",
-      "semantics",
-      "mrow",
-      "mo",
-      "mfrac",
-      "msup",
-      "mi",
-      "mn",
-      "msqrt"
+    "stayOriginalTagsRemove": [
+      "CODE"
     ]
   },
   {
@@ -3807,7 +3755,8 @@ export const portedWebRules = [
       "[class*='_ys_24482e'] {-webkit-line-clamp:unset;}",
       "#Aside > :first-child {overflow:scroll;}"
     ],
-    "isTransformPreTagNewLine": true
+    "isTransformPreTagNewLine": true,
+    "urlChangeDelay": 400
   },
   {
     "id": "v1-wsj",
@@ -3892,20 +3841,9 @@ export const portedWebRules = [
       ".bz_comment_head",
       ".related_actions"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "svg",
+      "PRE"
     ]
   },
   {
@@ -3925,7 +3863,12 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       "a > div { display:block; }",
       "[style*='358px;'] { width: 33.3333%; height: auto; padding: 0px; position: relative; margin: 0px; }"
-    ]
+    ],
+    "globalAttributes": {
+      "#app": {
+        "class": ""
+      }
+    }
   },
   {
     "id": "v1-piai",
@@ -3952,20 +3895,8 @@ export const portedWebRules = [
       "[data-testid='chat-menu-trigger'] br {display:none;}",
       "[data-test-render-count] {overflow: scroll;}"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ]
   },
   {
@@ -3977,6 +3908,10 @@ export const portedWebRules = [
     ],
     "additionalExcludeSelectors": [
       ".catalogue__list"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -3989,6 +3924,10 @@ export const portedWebRules = [
     ],
     "additionalExcludeSelectors": [
       "[spellcheck='false']"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -4146,7 +4085,15 @@ export const portedWebRules = [
       ".imt-target br {display:none;}",
       ".imt-target {content-visibility:auto;}"
     ],
-    "enableRichTranslate": true
+    "enableRichTranslate": true,
+    "globalAttributes": {
+      "#Scholarscope_HighlightContent": {
+        "class": ""
+      },
+      "#Scholarscope_HighlightOrigin": {
+        "class": "Scholarscope_HighlightContents"
+      }
+    }
   },
   {
     "id": "v1-chosun",
@@ -4168,6 +4115,10 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       "a, strong { max-height:unset;-webkit-line-clamp:unset;height:unset;white-space:unset; }",
       "div, p, li, .item-box01, .news-con { height:unset;max-height:unset;-webkit-line-clamp:unset; }"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -4183,6 +4134,10 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       "a, .title, .abstract, .display-5, .top { max-height:unset;-webkit-line-clamp:unset;height:unset;white-space:unset; }"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -4228,20 +4183,8 @@ export const portedWebRules = [
     "matches": [
       "*://*.mercari.com/*"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ]
   },
   {
@@ -4275,6 +4218,9 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       "span, .css-19rjr9w.e1wnkr790 { max-height:unset;-webkit-line-clamp:unset;height:unset;white-space:unset; }"
+    ],
+    "excludeTagsRemove": [
+      "BUTTON"
     ]
   },
   {
@@ -4289,6 +4235,10 @@ export const portedWebRules = [
       "h1 > a",
       "h3 > a",
       "h2 >a"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -4336,20 +4286,8 @@ export const portedWebRules = [
       ".vrow.column { height:unset !important; }",
       ".body .board-article .article-list .list-table .vrow.column .vcol { width:unset !important; }"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ]
   },
   {
@@ -4360,6 +4298,9 @@ export const portedWebRules = [
     "excludeSelectors": [
       ".chat-message-row.ai *",
       ".pdf-viewer"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate"
     ]
   },
   {
@@ -4371,6 +4312,9 @@ export const portedWebRules = [
       ".mx_DisambiguatedProfile",
       ".mx_ReplyChain_wrapper",
       ".mx_ThreadSummary_replies_amount"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate"
     ]
   },
   {
@@ -4423,6 +4367,9 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       "[class*='ContentAnchorLinkList'] { word-break:unset; }"
+    ],
+    "excludeTagsRemove": [
+      "BUTTON"
     ]
   },
   {
@@ -4464,21 +4411,14 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       ".story-info .item-description { overflow: scroll; }"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
-    ]
+    "excludeTagsRemove": [
+      "PRE"
+    ],
+    "globalAttributes": {
+      "header": {
+        "translate": "unset;"
+      }
+    }
   },
   {
     "id": "v1-netflix",
@@ -4694,20 +4634,8 @@ export const portedWebRules = [
     "matches": [
       "*://news.talos-web.com/*"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ]
   },
   {
@@ -4717,20 +4645,8 @@ export const portedWebRules = [
       "*://kemono.cr/*",
       "*://pawchive.pw/*"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ]
   },
   {
@@ -4817,20 +4733,8 @@ export const portedWebRules = [
     "matches": [
       "*://writing.com/*"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ]
   },
   {
@@ -5344,22 +5248,8 @@ export const portedWebRules = [
     "matches": [
       "*://backrooms-wiki.wikidot.com/*"
     ],
-    "stayOriginalTags": [
-      "CODE",
-      "KBD",
-      "IMG",
-      "SUP",
-      "SUB",
-      "SAMP",
-      "math",
-      "semantics",
-      "mrow",
-      "mo",
-      "mfrac",
-      "msup",
-      "mi",
-      "mn",
-      "msqrt"
+    "stayOriginalTagsRemove": [
+      "TT"
     ]
   },
   {
@@ -5540,7 +5430,11 @@ export const portedWebRules = [
       ".vp-captions *",
       ".vp-captions-line *"
     ],
-    "mainFrameMinTextCount": 0
+    "mainFrameMinTextCount": 0,
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
+    ]
   },
   {
     "id": "v1-laracasts.com",
@@ -5935,6 +5829,9 @@ export const portedWebRules = [
     ],
     "additionalExcludeSelectors": [
       "#clock"
+    ],
+    "excludeSelectorsRemove": [
+      "[default-translate]"
     ]
   },
   {
@@ -6012,22 +5909,14 @@ export const portedWebRules = [
     "matches": [
       "*://updraft.cyfrin.io/*"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "mainFrameMinTextCount": 0,
+    "excludeTagsRemove": [
+      "PRE"
     ],
-    "mainFrameMinTextCount": 0
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
+    ]
   },
   {
     "id": "v1-learningsap",
@@ -6081,6 +5970,9 @@ export const portedWebRules = [
     ],
     "additionalStayOriginalSelectors": [
       ".entity-node-view-container"
+    ],
+    "excludeSelectorsRemove": [
+      "[translate='no']"
     ]
   },
   {
@@ -6113,7 +6005,10 @@ export const portedWebRules = [
       "META",
       "mat-tooltip-component"
     ],
-    "isTranslateTitle": false
+    "isTranslateTitle": false,
+    "excludeTagsRemove": [
+      "BUTTON"
+    ]
   },
   {
     "id": "v1-chatgoogle",
@@ -6344,22 +6239,8 @@ export const portedWebRules = [
     "matches": [
       "*://chub.ai/*"
     ],
-    "stayOriginalTags": [
-      "KBD",
-      "TT",
-      "IMG",
-      "SUP",
-      "SUB",
-      "SAMP",
-      "math",
-      "semantics",
-      "mrow",
-      "mo",
-      "mfrac",
-      "msup",
-      "mi",
-      "mn",
-      "msqrt"
+    "stayOriginalTagsRemove": [
+      "CODE"
     ]
   },
   {
@@ -6414,6 +6295,9 @@ export const portedWebRules = [
       "table",
       ".tabs .md.svelte-8tpqd2.prose > p:nth-child(1)",
       ".tabs h4"
+    ],
+    "excludeTagsRemove": [
+      "BUTTON"
     ]
   },
   {
@@ -6461,21 +6345,9 @@ export const portedWebRules = [
       ".articleHeaderDropzone2",
       "header"
     ],
-    "stayOriginalTags": [
-      "CODE",
-      "KBD",
-      "TT",
-      "IMG",
-      "SAMP",
-      "math",
-      "semantics",
-      "mrow",
-      "mo",
-      "mfrac",
-      "msup",
-      "mi",
-      "mn",
-      "msqrt"
+    "stayOriginalTagsRemove": [
+      "SUB",
+      "SUP"
     ]
   },
   {
@@ -6512,22 +6384,12 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       "sub {line-height: unset !important;}"
     ],
-    "stayOriginalTags": [
-      "CODE",
-      "KBD",
-      "TT",
-      "IMG",
-      "SUP",
-      "SAMP",
-      "math",
-      "semantics",
-      "mrow",
-      "mo",
-      "mfrac",
-      "msup",
-      "mi",
-      "mn",
-      "msqrt"
+    "stayOriginalTagsRemove": [
+      "SUB"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -6597,37 +6459,11 @@ export const portedWebRules = [
       "[imt-state=dual] .prose p {margin:0;}",
       ".swiper, .rah-static, [class*=max-h], .line-clamp-1 { overflow:scroll;-webkit-line-clamp:unset; }"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ],
-    "stayOriginalTags": [
-      "KBD",
-      "TT",
-      "IMG",
-      "SUP",
-      "SUB",
-      "SAMP",
-      "math",
-      "semantics",
-      "mrow",
-      "mo",
-      "mfrac",
-      "msup",
-      "mi",
-      "mn",
-      "msqrt"
+    "stayOriginalTagsRemove": [
+      "CODE"
     ]
   },
   {
@@ -6653,20 +6489,8 @@ export const portedWebRules = [
       ".language-list",
       ".question-oi"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ]
   },
   {
@@ -6899,20 +6723,8 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       "[class*='line-clamp'] {-webkit-line-clamp:unset !important;}"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ]
   },
   {
@@ -6934,6 +6746,10 @@ export const portedWebRules = [
       ".mx_DisambiguatedProfile",
       ".mx_MessageTimestamp",
       ".mx_EventTile_avatar"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -7168,6 +6984,10 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       "[class*='multi--title'], .G7dOC {-webkit-line-clamp:unset;}"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -7239,20 +7059,8 @@ export const portedWebRules = [
       "div#collector > div > div[style^='padding-left'] > a",
       "div#info a"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ]
   },
   {
@@ -7266,20 +7074,8 @@ export const portedWebRules = [
       ".good-entershop",
       ".site-nav-bd-l"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ]
   },
   {
@@ -7463,6 +7259,10 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       "@media screen and (min-width: 768px) { .pub-header-theme-light {top:-80% !important;} }"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -7591,20 +7391,12 @@ export const portedWebRules = [
       "[data-tid=m4b_overflow_text_multiply] {height:unset!important;-webkit-line-clamp:unset!important;}",
       "[class^=replyText], [class^=productItemInfo], [class^=reviewText] {height:unset!important;-webkit-line-clamp:unset!important;}"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -7825,20 +7617,12 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       ".erGJuk {max-height:unset!important;}"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -7869,22 +7653,8 @@ export const portedWebRules = [
       "p.marginRight10",
       "p.marginLeft10"
     ],
-    "stayOriginalTags": [
-      "KBD",
-      "TT",
-      "IMG",
-      "SUP",
-      "SUB",
-      "SAMP",
-      "math",
-      "semantics",
-      "mrow",
-      "mo",
-      "mfrac",
-      "msup",
-      "mi",
-      "mn",
-      "msqrt"
+    "stayOriginalTagsRemove": [
+      "CODE"
     ]
   },
   {
@@ -7904,6 +7674,11 @@ export const portedWebRules = [
     "additionalExcludeSelectors": [
       ".monaco-mouse-cursor-text",
       ".challenge-preview"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']",
+      "[role='code']"
     ]
   },
   {
@@ -7911,20 +7686,8 @@ export const portedWebRules = [
     "matches": [
       "*://kemono.cr/*"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "excludeTagsRemove": [
+      "PRE"
     ]
   },
   {
@@ -8152,7 +7915,11 @@ export const portedWebRules = [
       "*://www.ixl.com/*",
       "*://play.gumlet.io/*"
     ],
-    "mainFrameMinTextCount": 0
+    "mainFrameMinTextCount": 0,
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
+    ]
   },
   {
     "id": "v1-megaplay",
@@ -8298,6 +8065,10 @@ export const portedWebRules = [
       "[style*='max-height'] {max-height:unset!important;}",
       "[data-hero-proof] .hero-proof-stage, [data-hero-proof] .hero-proof-panel:not([hidden]) {height:auto!important;display:grid!important;}[data-hero-proof] .hero-proof-panel,[data-hero-proof] .hero-proof-layer,[data-hero-proof] .hero-proof-canvas{position:relative!important;grid-area:1/1!important;}[data-hero-proof] .hero-proof-canvas>article{height:auto!important;min-height:var(--proof-card-h);}[data-hero-proof] .proof-polish footer{flex-wrap:wrap!important;}",
       ".why-pm-lines > li > .imt-target {grid-column:2;}"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -8367,22 +8138,10 @@ export const portedWebRules = [
     "matches": [
       "*://man7.org/*"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
-    ],
-    "isTransformPreTagNewLine": true
+    "isTransformPreTagNewLine": true,
+    "excludeTagsRemove": [
+      "PRE"
+    ]
   },
   {
     "id": "v1-formatpresites",
@@ -8400,7 +8159,11 @@ export const portedWebRules = [
       "#article-content .whitespace-pre-wrap",
       "[class^='jobPostingContent-'] [class^='typography-']"
     ],
-    "isTransformPreTagNewLine": true
+    "isTransformPreTagNewLine": true,
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
+    ]
   },
   {
     "id": "v1-txt",
@@ -8419,22 +8182,10 @@ export const portedWebRules = [
     "additionalMutationExcludeSelectors": [
       "body"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
-    ],
-    "isTransformPreTagNewLine": true
+    "isTransformPreTagNewLine": true,
+    "excludeTagsRemove": [
+      "PRE"
+    ]
   },
   {
     "id": "v1-overflow-sites",
@@ -8519,22 +8270,10 @@ export const portedWebRules = [
     "selectorMatches": [
       "pre.changelog"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
-    ],
-    "isTransformPreTagNewLine": true
+    "isTransformPreTagNewLine": true,
+    "excludeTagsRemove": [
+      "PRE"
+    ]
   },
   {
     "id": "v1-precodesites",
@@ -8548,39 +8287,13 @@ export const portedWebRules = [
     "likePreSelectors": [
       "CODE"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "isTransformPreTagNewLine": true,
+    "excludeTagsRemove": [
+      "PRE"
     ],
-    "stayOriginalTags": [
-      "KBD",
-      "TT",
-      "IMG",
-      "SUP",
-      "SUB",
-      "SAMP",
-      "math",
-      "semantics",
-      "mrow",
-      "mo",
-      "mfrac",
-      "msup",
-      "mi",
-      "mn",
-      "msqrt"
-    ],
-    "isTransformPreTagNewLine": true
+    "stayOriginalTagsRemove": [
+      "CODE"
+    ]
   },
   {
     "id": "v1-othermathsites",
@@ -8596,7 +8309,11 @@ export const portedWebRules = [
     "additionalExcludeSelectors": [
       ".dcg-mathitem"
     ],
-    "enableRichTranslate": false
+    "enableRichTranslate": false,
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
+    ]
   },
   {
     "id": "v1-fix-header",
@@ -8626,6 +8343,10 @@ export const portedWebRules = [
       "[class*='line-clamp-'] {-webkit-line-clamp: unset!important; max-height: unset!important;}",
       ".top-bar {overflow:hidden;}",
       ".PageContainer * {height:unset!important;}"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
     ]
   },
   {
@@ -8704,21 +8425,173 @@ export const portedWebRules = [
       "#mainWrapper[translate=no]",
       "body.notranslate"
     ],
-    "excludeTags": [
-      "TITLE",
-      "LINK",
-      "SCRIPT",
-      "STYLE",
-      "TEXTAREA",
-      "SVG",
-      "G",
-      "NOSCRIPT",
-      "BASE",
-      "WBR",
-      "RT",
-      "RP",
-      "META"
+    "isTransformPreTagNewLine": true,
+    "excludeTagsRemove": [
+      "PRE"
     ],
-    "isTransformPreTagNewLine": true
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
+    ]
+  },
+  {
+    "id": "v1-apnews",
+    "matches": [
+      "*://apnews.com/*"
+    ],
+    "urlChangeDelay": 2000
+  },
+  {
+    "id": "v1-deepseek",
+    "matches": [
+      "*://chat.deepseek.com/*"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
+    ]
+  },
+  {
+    "id": "v1-openaiaccount",
+    "matches": [
+      "https://platform.openai.com/account/api-keys*"
+    ],
+    "urlChangeDelay": 1500
+  },
+  {
+    "id": "v1-lawhub",
+    "matches": [
+      "https://lawhub.lsac.org/question/*"
+    ],
+    "globalAttributes": {
+      "#stimulus": {
+        "translate": "off",
+        "class": "stimulus"
+      },
+      "#stem": {
+        "translate": "off",
+        "class": "stem"
+      }
+    }
+  },
+  {
+    "id": "v1-elektrotechnik",
+    "matches": [
+      "https://www.elektrotechnik.rwth-aachen.de/*"
+    ],
+    "globalAttributes": {
+      "[class='notranslate']": {
+        "class": ""
+      }
+    }
+  },
+  {
+    "id": "v1-inciteful",
+    "matches": [
+      "*://inciteful.xyz/*"
+    ],
+    "excludeTagsRemove": [
+      "BUTTON"
+    ]
+  },
+  {
+    "id": "v1-chat.zalo",
+    "matches": [
+      "*://chat.zalo.me/*"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate"
+    ]
+  },
+  {
+    "id": "v1-etymonline",
+    "matches": [
+      "*://www.etymonline.com/*"
+    ],
+    "globalAttributes": {
+      ".crossreference.notranslate": {
+        "class": "crossreference"
+      },
+      ".foreign.notranslate": {
+        "class": "foreign"
+      }
+    }
+  },
+  {
+    "id": "v1-boringreport",
+    "matches": [
+      "*://www.boringreport.org/*"
+    ],
+    "excludeTagsRemove": [
+      "BUTTON"
+    ]
+  },
+  {
+    "id": "v1-typeset.io",
+    "matches": [
+      "*://typeset.io/*"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
+    ]
+  },
+  {
+    "id": "v1-mocharymethod.com",
+    "matches": [
+      "*://beta.mocharymethod.com/*"
+    ],
+    "excludeSelectorsRemove": [
+      "h4 br"
+    ]
+  },
+  {
+    "id": "v1-readthedocs",
+    "matches": [
+      "*://*.readthedocs.*/*"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate"
+    ]
+  },
+  {
+    "id": "v1-surveymyopinion.researchnow",
+    "matches": [
+      "*://surveymyopinion.researchnow.com/*"
+    ],
+    "globalAttributes": {
+      "option": {
+        "label": ""
+      }
+    }
+  },
+  {
+    "id": "v1-new.rayyan.ai",
+    "matches": [
+      "*://new.rayyan.ai/*"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
+    ]
+  },
+  {
+    "id": "v1-turboscribe",
+    "matches": [
+      "*://turboscribe.ai/*"
+    ],
+    "excludeSelectorsRemove": [
+      ".notranslate",
+      "[translate='no']"
+    ]
+  },
+  {
+    "id": "v1-migflash",
+    "matches": [
+      "*://migflash.com/*"
+    ],
+    "excludeSelectorsRemove": [
+      "h1 br"
+    ]
   }
 ] as const satisfies readonly Rule[];

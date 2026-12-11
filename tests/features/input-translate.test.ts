@@ -2,11 +2,25 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { FeatureContext } from "../../src/content/features/context";
 import {
+  detectReplyContextLanguage,
   init,
   isTripleSpaceTrigger,
   parseTranslationInput,
   resolveAutoTargetLanguage,
+  resolveInputTargetLanguage,
 } from "../../src/content/features/input-translate";
+
+const originalLocationDescriptor = Object.getOwnPropertyDescriptor(
+  window,
+  "location",
+);
+
+function setLocation(url: string): void {
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: new URL(url),
+  });
+}
 
 function context(
   translateText = vi.fn().mockResolvedValue("translated"),
@@ -27,6 +41,9 @@ function context(
 afterEach(() => {
   vi.useRealTimers();
   document.body.replaceChildren();
+  if (originalLocationDescriptor) {
+    Object.defineProperty(window, "location", originalLocationDescriptor);
+  }
   vi.restoreAllMocks();
 });
 
@@ -205,5 +222,284 @@ describe("input translation", () => {
     );
     expect(translateText).not.toHaveBeenCalled();
     disposeSpace();
+  });
+
+  it("detects reply context language across X, Reddit, GitHub, Gmail, Discord, and generic blockquotes", () => {
+    document.body.innerHTML = `
+      <main>
+        <div data-testid="tweetText">This is an English timeline post on the background feed.</div>
+      </main>
+      <div role="dialog">
+        <div data-testid="tweetText">これは新しい機能の発表です。とても楽しみです！</div>
+        <textarea id="x-reply"></textarea>
+      </div>
+    `;
+    const xReply = document.getElementById("x-reply") as HTMLTextAreaElement;
+    expect(detectReplyContextLanguage(xReply, "x.com")).toBe("ja");
+
+    document.body.innerHTML = `
+      <shreddit-comment>
+        <div slot="comment">This is a really thoughtful explanation of the architecture and trade-offs.</div>
+        <textarea id="reddit-reply"></textarea>
+      </shreddit-comment>
+    `;
+    const redditReply = document.getElementById(
+      "reddit-reply",
+    ) as HTMLTextAreaElement;
+    expect(detectReplyContextLanguage(redditReply, "www.reddit.com")).toBe(
+      "en",
+    );
+
+    document.body.innerHTML = `
+      <div class="timeline-comment-group">
+        <div class="js-comment-body">このプルリクエストの変更を確認しました。問題ありません。</div>
+        <textarea id="gh-reply"></textarea>
+      </div>
+    `;
+    const ghReply = document.getElementById("gh-reply") as HTMLTextAreaElement;
+    expect(detectReplyContextLanguage(ghReply, "github.com")).toBe("ja");
+
+    document.body.innerHTML = `
+      <div class="adn">
+        <div class="a3s">Bonjour, voici les détails pour la réunion dans le bureau avec une équipe.</div>
+        <div id="gmail-reply" contenteditable="true"></div>
+      </div>
+    `;
+    const gmailReply = document.getElementById("gmail-reply") as HTMLElement;
+    expect(detectReplyContextLanguage(gmailReply, "mail.google.com")).toBe(
+      "fr",
+    );
+
+    document.body.innerHTML = `
+      <div id="message-content-1">This is an older English message in the channel.</div>
+      <div id="message-content-2">오늘은 정말 좋은 날씨입니다. 같이 게임할까요?</div>
+      <div id="discord-input" contenteditable="true"></div>
+    `;
+    const discordInput = document.getElementById("discord-input") as HTMLElement;
+    expect(detectReplyContextLanguage(discordInput, "discord.com")).toBe("ko");
+
+    document.body.innerHTML = `
+      <blockquote>Das ist eine sehr gute Zusammenfassung für das Team und alle Mitglieder.</blockquote>
+      <textarea id="generic-reply"></textarea>
+    `;
+    const genericReply = document.getElementById(
+      "generic-reply",
+    ) as HTMLTextAreaElement;
+    expect(detectReplyContextLanguage(genericReply, "forum.example.org")).toBe(
+      "de",
+    );
+  });
+
+  it("auto-targets Japanese or English reply language in X dialogs when input.targetLanguage is auto", async () => {
+    setLocation("https://x.com/user/status/12345");
+    document.body.innerHTML = `
+      <div role="dialog">
+        <div data-testid="tweetText">この論文のアイデアは本当に素晴らしいですね！</div>
+        <textarea id="reply-ja"></textarea>
+      </div>
+    `;
+    const replyJa = document.getElementById("reply-ja") as HTMLTextAreaElement;
+    replyJa.value = "//我觉得这个想法非常有意思";
+    const translateText = vi
+      .fn()
+      .mockResolvedValue("このアイデアはとても面白いと思います");
+    const disposeJa = init({
+      ...context(translateText),
+      config: {
+        sourceLanguage: "auto",
+        targetLanguage: "zh-CN",
+        input: { enabled: true, targetLanguage: "auto" },
+      } as unknown as FeatureContext["config"],
+    });
+
+    replyJa.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+    );
+    await vi.waitFor(() =>
+      expect(replyJa.value).toBe("このアイデアはとても面白いと思います"),
+    );
+    expect(translateText).toHaveBeenCalledWith(
+      "我觉得这个想法非常有意思",
+      "auto",
+      "ja",
+    );
+    disposeJa();
+
+    document.body.innerHTML = `
+      <div role="dialog">
+        <div data-testid="tweetText">This is a great breakdown of the benchmark results and methodology.</div>
+        <textarea id="reply-en"></textarea>
+      </div>
+    `;
+    const replyEn = document.getElementById("reply-en") as HTMLTextAreaElement;
+    replyEn.value = "//我也完全同意这个结论";
+    const translateEn = vi
+      .fn()
+      .mockResolvedValue("I completely agree with this conclusion");
+    const disposeEn = init({
+      ...context(translateEn),
+      config: {
+        sourceLanguage: "auto",
+        targetLanguage: "zh-CN",
+        input: { enabled: true, targetLanguage: "auto" },
+      } as unknown as FeatureContext["config"],
+    });
+
+    replyEn.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+    );
+    await vi.waitFor(() =>
+      expect(replyEn.value).toBe("I completely agree with this conclusion"),
+    );
+    expect(translateEn).toHaveBeenCalledWith(
+      "我也完全同意这个结论",
+      "auto",
+      "en",
+    );
+    disposeEn();
+  });
+
+  it("falls back cleanly when no reply context exists or when input matches reply context language", async () => {
+    setLocation("https://example.com/chat");
+    const input = document.createElement("textarea");
+    input.value = "//你好世界";
+    document.body.append(input);
+    const translateText = vi.fn().mockResolvedValue("Hello world");
+    const dispose = init({
+      ...context(translateText),
+      config: {
+        sourceLanguage: "auto",
+        targetLanguage: "zh-CN",
+        input: { enabled: true, targetLanguage: "auto" },
+      } as unknown as FeatureContext["config"],
+    });
+
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+    );
+    await vi.waitFor(() => expect(input.value).toBe("Hello world"));
+    expect(translateText).toHaveBeenCalledWith("你好世界", "auto", "en");
+
+    // English input with no context (or same-language English context) falls back to config.targetLanguage
+    const quote = document.createElement("blockquote");
+    quote.textContent =
+      "This is an English quote with enough words to detect English.";
+    document.body.prepend(quote);
+    translateText.mockResolvedValueOnce("这是一个测试句子");
+    input.value = "//This is a test sentence for translation with context";
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+    );
+    await vi.waitFor(() => expect(input.value).toBe("这是一个测试句子"));
+    expect(translateText).toHaveBeenLastCalledWith(
+      "This is a test sentence for translation with context",
+      "auto",
+      "zh-CN",
+    );
+    dispose();
+  });
+
+  it("ignores injected data-imt and data-byok bilingual translations when detecting reply context language", () => {
+    document.body.innerHTML = `
+      <div role="dialog">
+        <div data-testid="tweetText">
+          <span>これは素晴らしい発表ですね！</span>
+          <font data-imt="target">这是一次非常棒的发布，涵盖了极其详尽的技术细节与架构演进说明，用来测试中文译文占比远超日文原文时是否会被误判成中文。</font>
+          <span data-byok="target">补充的中文双语对照译文内容</span>
+        </div>
+        <textarea id="x-bilingual-reply"></textarea>
+      </div>
+    `;
+    const reply = document.getElementById(
+      "x-bilingual-reply",
+    ) as HTMLTextAreaElement;
+    expect(detectReplyContextLanguage(reply, "x.com")).toBe("ja");
+  });
+
+  it("respects explicit input.targetLanguage even when autoTargetLanguage is true", async () => {
+    setLocation("https://x.com/user/status/999");
+    document.body.innerHTML = `
+      <div role="dialog">
+        <div data-testid="tweetText">この論文のアイデアは本当に素晴らしいですね！</div>
+        <textarea id="explicit-target-reply"></textarea>
+      </div>
+    `;
+    const reply = document.getElementById(
+      "explicit-target-reply",
+    ) as HTMLTextAreaElement;
+    const explicitConfig = {
+      targetLanguage: "zh-CN",
+      input: {
+        enabled: true,
+        targetLanguage: "en",
+        autoTargetLanguage: true,
+      },
+    } as unknown as FeatureContext["config"];
+
+    expect(
+      resolveInputTargetLanguage(reply, "我觉得很棒", explicitConfig, "x.com"),
+    ).toBe("en");
+
+    reply.value = "//我觉得很棒";
+    const translateText = vi.fn().mockResolvedValue("I think it is great");
+    const dispose = init({
+      ...context(translateText),
+      config: {
+        ...explicitConfig,
+        sourceLanguage: "auto",
+      },
+    });
+
+    reply.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+    );
+    await vi.waitFor(() => expect(reply.value).toBe("I think it is great"));
+    expect(translateText).toHaveBeenCalledWith("我觉得很棒", "auto", "en");
+    dispose();
+  });
+
+  it("removes visible targetBar on dispose even when no translation is pending", () => {
+    const input = document.createElement("textarea");
+    input.value = "//hello";
+    document.body.append(input);
+    const dispose = init({
+      ...context(),
+      config: {
+        sourceLanguage: "auto",
+        targetLanguage: "zh-CN",
+        input: { enabled: true, showTargetBar: true },
+      } as unknown as FeatureContext["config"],
+    });
+
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    expect(document.querySelector('[data-imt="input-target"]')).not.toBeNull();
+
+    // Dispose without starting any pending translation.
+    dispose();
+    expect(document.querySelector('[data-imt="input-target"]')).toBeNull();
+  });
+
+  it("never returns auto from resolveInputTargetLanguage", () => {
+    const input = document.createElement("textarea");
+    document.body.append(input);
+
+    const autoPageAndInput = {
+      targetLanguage: "auto",
+      input: {
+        enabled: true,
+        targetLanguage: "auto",
+        autoTargetLanguage: true,
+      },
+    } as unknown as FeatureContext["config"];
+
+    expect(
+      resolveInputTargetLanguage(input, "hello world", autoPageAndInput, "example.com"),
+    ).toBe("zh-CN");
+    expect(
+      resolveInputTargetLanguage(input, "你好世界", autoPageAndInput, "example.com"),
+    ).toBe("en");
+    expect(
+      resolveInputTargetLanguage(input, "12345", autoPageAndInput, "example.com"),
+    ).toBe("zh-CN");
   });
 });

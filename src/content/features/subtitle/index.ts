@@ -19,6 +19,7 @@ import {
 import { initVideoAsrOverlay, showSubtitleNotice } from "./asr-overlay";
 import { SubtitleEngine } from "./engine";
 import { subtitleText } from "./i18n";
+import { initLiveDomSubtitles } from "./live-dom";
 import { serializeSrt } from "./parsers";
 import { SubtitleRenderer } from "./renderer";
 
@@ -238,6 +239,8 @@ export function initSubtitles(ctx: FeatureContext): () => void {
     getCurrentCues: (media) => sessions.get(media)?.latestCues ?? [],
   });
 
+  const disposeLiveDom = initLiveDomSubtitles(ctx);
+
   // Keyboard shortcuts for BOTH native captured subtitles and ASR tracks:
   // Alt+[ (-0.5s), Alt+] (+0.5s), Alt+\ (reset 0s), Alt+Shift+D (export bilingual SRT with UTF-8 BOM)
   const onKeyDown = (e: KeyboardEvent): void => {
@@ -326,6 +329,7 @@ export function initSubtitles(ctx: FeatureContext): () => void {
       "imt:video-subtitle-pretranslation",
       onControllerToggle,
     );
+    disposeLiveDom();
     disposeAsr();
     disposeBridge();
     for (const unsubscribe of unsubscribers) unsubscribe();

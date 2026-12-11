@@ -1,5 +1,6 @@
 import browser from "webextension-polyfill";
 
+import { isBlockedSiteUrl } from "../../shared/blocked-sites";
 import type {
   ControllerCommandMessage,
   PageCommandId,
@@ -23,6 +24,7 @@ import { init as initHoverTranslation } from "../features/hover-translate";
 import { init as initInputTranslation } from "../features/input-translate";
 import { init as initSelectionTranslation } from "../features/selection-translate";
 import { init as initAiWriting } from "../features/ai-writing";
+import { init as initArxivHelper } from "../features/arxiv-helper";
 import { init as initSearchEnhancement } from "../features/search-enhancement";
 import { initManga } from "../features/manga";
 import { initSubtitles } from "../features/subtitle";
@@ -320,8 +322,14 @@ function createLiteTranslator(config: Config, rule: Rule): LiteTranslator {
   };
 }
 
+const MAX_URL_CHANGE_DELAY_MS = 3000;
+
 /** Register the phase-3 page controller. The content entry calls this once. */
 export async function init(): Promise<() => void> {
+  if (isBlockedSiteUrl(window.location.href)) {
+    return () => undefined;
+  }
+
   const debugState: ImtPhase3DebugState = {
     version: "phase3",
     ready: false,
@@ -332,6 +340,14 @@ export async function init(): Promise<() => void> {
   let controller: TranslationController | undefined;
   let featureDisposers: Array<() => void> = [];
   let refreshQueue = Promise.resolve();
+  let urlChangeTimer: ReturnType<typeof setTimeout> | undefined;
+  let disposed = false;
+  const clearUrlChangeTimer = (): void => {
+    if (urlChangeTimer !== undefined) {
+      clearTimeout(urlChangeTimer);
+      urlChangeTimer = undefined;
+    }
+  };
   let ownState: PageTranslationState = {
     status: "idle",
     total: 0,
@@ -397,6 +413,7 @@ export async function init(): Promise<() => void> {
       initSelectionTranslation(context),
       initInputTranslation(context),
       initAiWriting(context),
+      initArxivHelper(context),
       initSearchEnhancement(context),
       initManga(context),
       initSubtitles(context),
@@ -423,10 +440,28 @@ export async function init(): Promise<() => void> {
   };
 
   const refresh = async (incomingConfig?: Config): Promise<void> => {
+    if (disposed) return;
+    if (isBlockedSiteUrl(window.location.href)) {
+      controller?.destroy();
+      controller = undefined;
+      disposeFeatures();
+      ownState = {
+        status: "idle",
+        total: 0,
+        pending: 0,
+        translated: 0,
+        errors: 0,
+      };
+      sendState();
+      debugState.ready = true;
+      debugState.active = false;
+      return;
+    }
     const [config, rule] = await Promise.all([
       incomingConfig ?? sendToBackground({ type: "getConfig" }),
       sendToBackground({ type: "getRule", url: window.location.href }),
     ]);
+    if (disposed) return;
     const minimum =
       (rule as { mainFrameMinTextCount?: number }).mainFrameMinTextCount ??
       (config as { mainFrameMinTextCount?: number }).mainFrameMinTextCount ??
@@ -466,6 +501,13 @@ export async function init(): Promise<() => void> {
     debugState.error = undefined;
     debugState.config = config;
     debugState.active = controller.isTranslated();
+  };
+
+  const enqueueRefresh = (incomingConfig?: Config): void => {
+    refreshQueue = refreshQueue
+      .catch(() => undefined)
+      .then(() => refresh(incomingConfig))
+      .catch(() => undefined);
   };
 
   let initialRefreshDone = false;
@@ -541,13 +583,24 @@ export async function init(): Promise<() => void> {
         if (controller) showSelectionTranslation(controller, incoming.text);
       });
     } else if (incoming.type === "configChanged") {
-      refreshQueue = refreshQueue.then(() => refresh(incoming.config));
+      enqueueRefresh(incoming.config);
     }
     return undefined;
   };
   browser.runtime.onMessage.addListener(runtimeListener);
   const stopUrl = onUrlChange(() => {
-    refreshQueue = refreshQueue.then(() => refresh());
+    clearUrlChangeTimer();
+    const rawDelay = controller?.rule.urlChangeDelay ?? 0;
+    const delay = Math.min(MAX_URL_CHANGE_DELAY_MS, Math.max(0, rawDelay));
+    if (delay > 0) {
+      urlChangeTimer = setTimeout(() => {
+        urlChangeTimer = undefined;
+        if (disposed) return;
+        enqueueRefresh();
+      }, delay);
+    } else {
+      enqueueRefresh();
+    }
   });
 
   initialRefreshPromise = (async () => {
@@ -563,6 +616,8 @@ export async function init(): Promise<() => void> {
   await initialRefreshPromise;
 
   return () => {
+    disposed = true;
+    clearUrlChangeTimer();
     browser.runtime.onMessage.removeListener(runtimeListener);
     stopUrl();
     frameSync.dispose();

@@ -8,6 +8,7 @@ export const generalRule: Rule = {
   excludeSelectors: [
     ".notranslate",
     "[translate='no']",
+    "[translate='no' i]",
     "[contenteditable]",
     "nav",
     "[role='navigation']",

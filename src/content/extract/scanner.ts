@@ -59,6 +59,61 @@ function matchesAny(element: Element, selectors: readonly string[]): boolean {
   });
 }
 
+const MAX_EXCLUDE_REGEX_CACHE_SIZE = 128;
+const excludeRegexCache = new Map<string, RegExp | null>();
+
+function parseExcludeRegex(pattern: string): RegExp | null {
+  if (excludeRegexCache.has(pattern)) {
+    return excludeRegexCache.get(pattern) ?? null;
+  }
+  let compiled: RegExp | null;
+  try {
+    const slashMatch = /^\/(.+)\/([dgimsuvy]*)$/.exec(pattern);
+    if (slashMatch) {
+      const flags = (slashMatch[2] ?? "").replace(/[gy]/g, "");
+      compiled = new RegExp(slashMatch[1]!, flags);
+    } else {
+      compiled = new RegExp(pattern);
+    }
+  } catch {
+    compiled = null;
+  }
+  if (excludeRegexCache.size >= MAX_EXCLUDE_REGEX_CACHE_SIZE) {
+    const oldestKey = excludeRegexCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      excludeRegexCache.delete(oldestKey);
+    }
+  }
+  excludeRegexCache.set(pattern, compiled);
+  return compiled;
+}
+
+function matchesExcludeSelectorRegex(
+  element: Element,
+  regexMap?: Record<string, string[]>,
+): boolean {
+  if (!regexMap) return false;
+  let text: string | undefined;
+  for (const [selector, patterns] of Object.entries(regexMap)) {
+    if (!patterns?.length) continue;
+    let matched = false;
+    try {
+      matched = element.matches(selector);
+    } catch {
+      continue;
+    }
+    if (!matched) continue;
+    if (text === undefined) {
+      text = (element.textContent ?? "").trim();
+    }
+    for (const pattern of patterns) {
+      const regex = parseExcludeRegex(pattern);
+      if (regex?.test(text)) return true;
+    }
+  }
+  return false;
+}
+
 function hasTag(element: Element, tags: readonly string[]): boolean {
   const tagName = element.tagName.toUpperCase();
   return tags.some((tag) => tag.toUpperCase() === tagName);
@@ -138,13 +193,11 @@ function shouldSkipPreLikeElement(element: Element, rule: Rule): boolean {
 
   let current: Element | null = element;
   while (current) {
-    const translate = current.getAttribute("translate")?.toLowerCase();
     if (
       current.tagName.toUpperCase() === "IFRAME" ||
       matchesAny(current, rule.excludeSelectors ?? []) ||
+      matchesExcludeSelectorRegex(current, rule.excludeSelectorsRegexes) ||
       current.hasAttribute("contenteditable") ||
-      translate === "no" ||
-      current.classList.contains("notranslate") ||
       current.hasAttribute("data-imt")
     ) {
       return true;
@@ -160,14 +213,12 @@ function shouldSkipElement(element: Element, rule: Rule): boolean {
 
   let current: Element | null = element;
   while (current) {
-    const translate = current.getAttribute("translate")?.toLowerCase();
     if (
       current.tagName.toUpperCase() === "IFRAME" ||
       hasTag(current, rule.excludeTags ?? []) ||
       matchesAny(current, rule.excludeSelectors ?? []) ||
+      matchesExcludeSelectorRegex(current, rule.excludeSelectorsRegexes) ||
       current.hasAttribute("contenteditable") ||
-      translate === "no" ||
-      current.classList.contains("notranslate") ||
       current.hasAttribute("data-imt")
     ) {
       return true;

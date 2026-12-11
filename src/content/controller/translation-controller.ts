@@ -25,9 +25,10 @@ import {
   detectTextLanguage,
   isParagraphTargetLanguage,
 } from "../extract/language";
-import { findMainContent } from "../extract/main-area";
+import { findMainContent, findMainHeadline } from "../extract/main-area";
 import { joinPreLikeTranslation, splitPreLikeText } from "../extract/pre-like";
 import { extractParagraphs, extractTitle } from "../extract/scanner";
+import { resolveInputTargetLanguage } from "../features/input-translate";
 import { observeMutations } from "../observe/mutation";
 import { translateImmediately } from "../observe/immediate";
 import { observeViewport, type ViewportObserver } from "../observe/viewport";
@@ -64,6 +65,18 @@ import {
 
 const PLACEHOLDER_STYLE = { open: "{", close: "}" } as const;
 const RECONNECT_DELAY_MS = 250;
+const SAFE_GLOBAL_ATTRIBUTES = new Set([
+  "class",
+  "translate",
+  "style",
+  "label",
+  "dir",
+  "lang",
+]);
+
+type SavedGlobalAttribute =
+  | { kind: "attr"; previous: string | null }
+  | { kind: "class"; removed: string[]; added: string[] };
 
 interface PendingRequest {
   message: TranslatePortMessage;
@@ -109,6 +122,10 @@ export class TranslationController implements PageControllerActions {
   private readonly errorIds = new Set<string>();
   private readonly requests = new Map<string, PendingRequest>();
   private readonly textWaiters = new Map<string, TextWaiter>();
+  private readonly appliedGlobalAttributes = new Map<
+    Element,
+    Map<string, SavedGlobalAttribute>
+  >();
   private overrideStore = new TranslationOverrideStore(
     window.location.hostname,
   );
@@ -295,11 +312,13 @@ export class TranslationController implements PageControllerActions {
         ? field.value
         : (field.textContent ?? "");
     if (!text.trim()) return;
-    void this.translateText(
+    const targetLanguage = resolveInputTargetLanguage(
+      field,
       text,
-      this.config.sourceLanguage,
-      this.config.input.targetLanguage ?? this.config.targetLanguage,
-    )
+      this.config,
+      window.location.hostname,
+    );
+    void this.translateText(text, this.config.sourceLanguage, targetLanguage)
       .then((translation) => {
         if (
           field instanceof HTMLInputElement ||
@@ -333,6 +352,7 @@ export class TranslationController implements PageControllerActions {
     this.errorIds.clear();
     this.paragraphs.clear();
     removeRenderedTranslations(document);
+    this.restoreGlobalAttributes();
     this.injectPageStyles();
     setRenderedMask(document, this.mask);
     this.emitState();
@@ -427,19 +447,133 @@ export class TranslationController implements PageControllerActions {
     );
   }
 
-  private scanRoot(): Node {
-    if (this.scope === "whole" || this.rule.selectors?.length)
-      return document.body;
-    return findMainContent(document) ?? document.body;
+  private applyGlobalAttributes(): void {
+    for (const element of this.appliedGlobalAttributes.keys()) {
+      if (!element.isConnected) {
+        this.appliedGlobalAttributes.delete(element);
+      }
+    }
+    const attrsMap = this.rule.globalAttributes;
+    if (!attrsMap) return;
+    for (const [selector, attrs] of Object.entries(attrsMap)) {
+      let elements: NodeListOf<Element>;
+      try {
+        elements = document.querySelectorAll(selector);
+      } catch {
+        continue;
+      }
+      for (const element of elements) {
+        for (const [rawName, value] of Object.entries(attrs)) {
+          const name = rawName.toLowerCase();
+          if (!SAFE_GLOBAL_ATTRIBUTES.has(name)) continue;
+
+          let saved = this.appliedGlobalAttributes.get(element);
+          if (!saved) {
+            saved = new Map<string, SavedGlobalAttribute>();
+            this.appliedGlobalAttributes.set(element, saved);
+          }
+
+          if (name === "class") {
+            const targetTokens = value.split(/\s+/).filter(Boolean);
+            const targetSet = new Set(targetTokens);
+            let record = saved.get("class");
+            if (!record || record.kind !== "class") {
+              record = { kind: "class", removed: [], added: [] };
+              saved.set("class", record);
+            }
+            try {
+              if (
+                !targetSet.has("notranslate") &&
+                element.classList.contains("notranslate")
+              ) {
+                element.classList.remove("notranslate");
+                const addedIdx = record.added.indexOf("notranslate");
+                if (addedIdx >= 0) {
+                  record.added.splice(addedIdx, 1);
+                } else if (!record.removed.includes("notranslate")) {
+                  record.removed.push("notranslate");
+                }
+              }
+              for (const token of targetTokens) {
+                if (!element.classList.contains(token)) {
+                  element.classList.add(token);
+                  const removedIdx = record.removed.indexOf(token);
+                  if (removedIdx >= 0) {
+                    record.removed.splice(removedIdx, 1);
+                  } else if (!record.added.includes(token)) {
+                    record.added.push(token);
+                  }
+                }
+              }
+            } catch {
+              // Ignore invalid class tokens.
+            }
+            continue;
+          }
+
+          if (!saved.has(name)) {
+            saved.set(name, {
+              kind: "attr",
+              previous: element.getAttribute(name),
+            });
+          }
+          try {
+            element.setAttribute(name, value);
+          } catch {
+            // Ignore invalid attribute names.
+          }
+        }
+      }
+    }
+  }
+
+  private restoreGlobalAttributes(): void {
+    for (const [element, saved] of this.appliedGlobalAttributes) {
+      for (const [name, entry] of saved) {
+        try {
+          if (entry.kind === "class") {
+            for (const token of entry.added) element.classList.remove(token);
+            for (const token of entry.removed) element.classList.add(token);
+          } else if (entry.previous === null) {
+            element.removeAttribute(name);
+          } else {
+            element.setAttribute(name, entry.previous);
+          }
+        } catch {
+          // Ignore detached or invalid elements.
+        }
+      }
+    }
+    this.appliedGlobalAttributes.clear();
   }
 
   private async rescan(): Promise<void> {
     if (!this.active || !document.body) return;
-    const found = extractParagraphs(
-      this.scanRoot(),
-      this.extractionRule(),
-    ) as AdvancedParagraph[];
-    const title = extractTitle(document, this.extractionRule());
+    this.applyGlobalAttributes();
+    const rule = this.extractionRule();
+    const mainTarget =
+      this.scope === "main" && !this.rule.selectors?.length
+        ? findMainContent(document)
+        : null;
+    const scanRoot = mainTarget ?? document.body;
+    const found = extractParagraphs(scanRoot, rule) as AdvancedParagraph[];
+    if (mainTarget) {
+      const headline = findMainHeadline(
+        document,
+        mainTarget,
+        rule.excludeSelectors ?? [],
+      );
+      if (headline) {
+        const headlineParagraphs = extractParagraphs(
+          headline,
+          rule,
+        ) as AdvancedParagraph[];
+        if (headlineParagraphs.length) {
+          found.unshift(...headlineParagraphs);
+        }
+      }
+    }
+    const title = extractTitle(document, rule);
     if (title) found.unshift(title as AdvancedParagraph);
     const queued: string[] = [];
     for (const paragraph of found) {
