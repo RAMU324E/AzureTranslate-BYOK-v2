@@ -9,6 +9,39 @@ import { isPreLikeElement } from "./pre-like";
 
 const DEFAULT_PLACEHOLDER_STYLE = { open: "{", close: "}" } as const;
 
+const CURRENCY_PREFIX =
+  "(?:[$€£¥￥₽₩₹₱₫฿₺₪₴₦₸¢]|(?:US|CA|C|AU|A|NZ|HK|SG|S|R|NT|MX)\\$|USD|EUR|GBP|JPY|CNY|RUB|KRW|INR|CAD|AUD|NZD|CHF|HKD|TWD|SGD|SEK|NOK|DKK|PLN|CZK|HUF|RON|UAH|TRY|ILS|AED|SAR|QAR|KWD|EGP|ZAR|NGN|BRL|MXN|ARS|CLP|COP|THB|VND|IDR|MYR|PHP|PKR|BDT|KZT)";
+const CURRENCY_NUMBER =
+  "(?:\\d+(?:[.,]\\d+)?|\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d{1,3}(?:\\.\\d{3})+(?:,\\d+)?|\\d{1,3}(?:[ '’\\u00A0\\u202F]\\d{3})+(?:[.,]\\d+)?)";
+
+const NO_TRANSLATE_PATTERNS: readonly RegExp[] = [
+  // Pure currency amounts (e.g. "$19.99", "€100", "USD 29.99", "￥1,200", "1,250.00 EUR")
+  new RegExp(
+    `^[+-]?(?:${CURRENCY_PREFIX}[ \\u00A0\\u202F]*${CURRENCY_NUMBER}|${CURRENCY_NUMBER}[ \\u00A0\\u202F]*${CURRENCY_PREFIX})$`,
+  ),
+  // Pure email addresses (e.g. "user@example.com")
+  /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/,
+  // Pure relative age chips (e.g. "5 hrs ago", "2 days ago", "3m ago")
+  /^\d+\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days|w|wk|wks|week|weeks|mo|mos|month|months|y|yr|yrs|year|years)\s+ago$/i,
+  // Pure read-time chips (e.g. "3 MIN READ", "5 min read")
+  /^\d+\s+mins?\s+read$/i,
+  // Single ASCII letter
+  /^[a-zA-Z]$/,
+  // Zero-width or whitespace-only text
+  /^[\s\u200B\u200C\u200D\u2060\uFEFF]+$/,
+  // Single UTF-16 surrogate-pair emoji
+  /^[\uD800-\uDBFF][\uDC00-\uDFFF]$/,
+  // Bullet or separator-only text (e.g. "•••", "·", "•")
+  /^[\uE821•·↓\s]+$/,
+  // Pure HTML tag strings (e.g. "<div>", "</div>", "<canvas id=0>", "&lt;div&gt;")
+  /^<\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^<>]*)?\/?>$/,
+  /^&lt;\/?[a-zA-Z][a-zA-Z0-9-]*(?:\s+[^&<>]*)?\/?&gt;$/,
+];
+
+function isNonTranslatableText(text: string): boolean {
+  return NO_TRANSLATE_PATTERNS.some((pattern) => pattern.test(text));
+}
+
 type CheckVisibilityElement = Element & {
   checkVisibility?: (options?: {
     checkOpacity?: boolean;
@@ -284,6 +317,7 @@ export function extractParagraphs(root: Node, rule: Rule): Paragraph[] {
   const addParagraph = (container: Element, nodes: readonly Node[]): void => {
     const sourceText = plainText(nodes, rule).trim();
     if (sourceText.length < minimumLength) return;
+    if (isNonTranslatableText(sourceText)) return;
 
     const encoded = encode(
       nodes,

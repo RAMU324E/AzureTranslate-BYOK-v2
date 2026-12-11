@@ -5,6 +5,7 @@ import type {
   SubtitleNetworkFormat,
 } from "../../../shared/subtitle-types";
 import { parseCapturedSubtitle } from "./parsers";
+import { buildPortedSubtitleAdapters } from "./ported-adapters";
 
 export interface SubtitleCueTrack {
   adapterId: string;
@@ -526,6 +527,7 @@ export const SUBTITLE_ADAPTERS: readonly SubtitleAdapter[] = [
       insertBeforeSelector: ".videoplayer_btn_subtitles",
     },
   }),
+  ...buildPortedSubtitleAdapters(networkAdapter),
   {
     id: "generic-track",
     capturePatterns: [],

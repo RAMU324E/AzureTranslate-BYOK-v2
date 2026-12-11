@@ -7,9 +7,11 @@ import webVttFixture from "./fixtures/captured-captions.vtt?raw";
 
 import {
   matchingSubtitleAdapters,
+  SUBTITLE_ADAPTERS,
   SubtitleCaptureHub,
   textTrackCues,
 } from "../../src/content/features/subtitle/adapters";
+import { PORTED_SUBTITLE_SPECS } from "../../src/content/features/subtitle/ported-adapters";
 
 describe("subtitle adapters", () => {
   it.each([
@@ -154,6 +156,90 @@ describe("subtitle adapters", () => {
       "bilibili-json",
       bilibiliFixture,
     );
+  });
+
+  describe("ported video subtitle adapters", () => {
+    it("wires 160+ ported adapters with unique IDs before generic-track", () => {
+      expect(PORTED_SUBTITLE_SPECS.length).toBeGreaterThanOrEqual(160);
+      expect(SUBTITLE_ADAPTERS.length).toBe(38 + PORTED_SUBTITLE_SPECS.length);
+      expect(SUBTITLE_ADAPTERS[SUBTITLE_ADAPTERS.length - 1]?.id).toBe(
+        "generic-track",
+      );
+
+      const ids = new Set<string>();
+      for (const adapter of SUBTITLE_ADAPTERS) {
+        expect(ids.has(adapter.id), `duplicate adapter id: ${adapter.id}`).toBe(
+          false,
+        );
+        ids.add(adapter.id);
+      }
+    });
+
+    it("compiles every capture pattern regex and validates every mount CSS selector", () => {
+      for (const adapter of SUBTITLE_ADAPTERS) {
+        for (const pattern of adapter.capturePatterns) {
+          expect(
+            () => new RegExp(pattern.urlPattern, "i"),
+            `invalid urlPattern on ${adapter.id}: ${pattern.urlPattern}`,
+          ).not.toThrow();
+        }
+        const mount = adapter.mountConfig;
+        if (!mount) continue;
+        for (const [key, sel] of [
+          ["videoSelector", mount.videoSelector],
+          ["containerSelector", mount.containerSelector],
+          ["controlBarSelector", mount.controlBarSelector],
+          ["insertBeforeSelector", mount.insertBeforeSelector],
+        ] as const) {
+          if (!sel) continue;
+          expect(sel, `${adapter.id}.${key}`).not.toMatch(/->|<-|immersive/i);
+          expect(
+            () => document.querySelector(sel),
+            `invalid CSS selector on ${adapter.id}.${key}: ${sel}`,
+          ).not.toThrow();
+        }
+      }
+    });
+
+    it.each([
+      ["https://us02web.zoom.us/rec/play/abc", "zoom-asu"],
+      ["https://tv.apple.com/us/episode/test/1", "tv.apple"],
+      ["https://www.bbc.co.uk/iplayer/episode/m001", "bbc-iplayer"],
+      ["https://www.ardmediathek.de/video/test/1", "ardmediathek"],
+      ["https://www.iqiyi.com/v_12345.html", "iqiyi-mainland-vod"],
+      ["https://www.youtube-nocookie.com/embed/abc", "youtube-subtitle"],
+      ["https://courses.learn.mit.edu/courses/test", "ported-edx"],
+      ["https://www.peacocktv.com/watch/playback/1", "common-vtt"],
+      ["https://www.paramountplus.com/shows/video/1", "paramountplus"],
+      ["https://frontendmasters.com/courses/test/", "frontendmasters"],
+      ["https://www.tiktok.com/@user/video/12345", "tiktok"],
+      ["https://laracasts.com/series/test/episodes/1", "laracasts.com"],
+    ])("matches ported video site %s with %s", (url, expectedId) => {
+      const matched = matchingSubtitleAdapters(url).map((a) => a.id);
+      expect(matched).toContain(expectedId);
+    });
+
+    it("enforces path filters on path-scoped ported adapters", () => {
+      expect(
+        matchingSubtitleAdapters("https://us02web.zoom.us/j/12345").map(
+          (a) => a.id,
+        ),
+      ).not.toContain("zoom-asu");
+      expect(
+        matchingSubtitleAdapters("https://www.iqiyi.com/manhua/detail_1.html").map(
+          (a) => a.id,
+        ),
+      ).not.toContain("iqiyi-mainland-vod");
+    });
+
+    it("captures and parses WebVTT subtitles through a ported adapter", () => {
+      expectCapturedFixture(
+        "frontendmasters",
+        "https://frontendmasters.com/courses/test/",
+        "auto",
+        webVttFixture,
+      );
+    });
   });
 });
 

@@ -1,8 +1,30 @@
-// Ported effective webpage DOM/CSS translation rules extracted from v1 default_config.json.
+// Ported effective webpage DOM/CSS translation rules compiled from latest 2026 public ruleset.
 // Every rule strictly conforms to Rule / validateRule() with zero empty-shell entries.
 import type { Rule } from "../../../shared/types";
 
 export const portedWebRules = [
+  {
+    "id": "v1-spacebattles-library",
+    "matches": [
+      "https://forums.spacebattles.com/library/*"
+    ],
+    "additionalExtraBlockSelectors": [
+      ".structItem-tagBlock > a.tagItem"
+    ]
+  },
+  {
+    "id": "v1-windhawk",
+    "matches": [
+      "*://windhawk.net/mods*"
+    ],
+    "additionalAtomicBlockSelectors": [
+      "[data-testid=\"mod-card-title\"]",
+      "[data-testid=\"mod-card-title\"] > span"
+    ],
+    "additionalInjectedCss": [
+      "[data-testid=\"mod-card-title\"] + .imt-target > br { display: none !important; }"
+    ]
+  },
   {
     "id": "v1-babelr-render",
     "matches": [
@@ -17,6 +39,17 @@ export const portedWebRules = [
     ]
   },
   {
+    "id": "v1-picscheme",
+    "matches": [
+      "*://picscheme.org/*",
+      "*://www.picscheme.org/*"
+    ],
+    "additionalExcludeSelectors": [
+      "header nav",
+      "#mobile_menu"
+    ]
+  },
+  {
     "id": "v1-shopee",
     "matches": [
       "*://seller.shopee.*/*",
@@ -26,9 +59,51 @@ export const portedWebRules = [
       "CODE"
     ],
     "additionalInjectedCss": [
-      ".WBVL_7,.ellipsis-content {-webkit-line-clamp:unset!important;}"
+      ".WBVL_7, .ellipsis-content {-webkit-line-clamp:unset!important;}"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
+    ],
+    "stayOriginalTags": [
+      "KBD",
+      "TT",
+      "IMG",
+      "SUP",
+      "SUB",
+      "SAMP",
+      "math",
+      "semantics",
+      "mrow",
+      "mo",
+      "mfrac",
+      "msup",
+      "mi",
+      "mn",
+      "msqrt"
     ],
     "isTransformPreTagNewLine": true
+  },
+  {
+    "id": "v1-shopee-webchat",
+    "matches": [
+      "*://seller.shopee.*/webchat/*"
+    ],
+    "additionalInjectedCss": [
+      ".ReactVirtualized__Grid__innerScrollContainer:has(> div pre) { height: auto !important; max-height: none !important; overflow: visible !important; }",
+      ".ReactVirtualized__Grid__innerScrollContainer:has(> div pre) > div { position: relative !important; top: auto !important; height: auto !important; }"
+    ]
   },
   {
     "id": "v1-fanbox",
@@ -82,9 +157,9 @@ export const portedWebRules = [
       ".nowrap"
     ],
     "additionalInjectedCss": [
-      ".immersive-translate-target-translation-block-wrapper { display: block !important; }",
+      ".imt-target { display: block !important; }",
       ".mwe-popups-extract {max-height:unset!important;height:unset!important;}",
-      ".immersive-translate-target-wrapper {content-visibility:auto;}",
+      ".imt-target {content-visibility:auto;}",
       ".no-article-text-sister-projects li { height:unset; }"
     ],
     "paragraphMinTextCount": 4
@@ -130,6 +205,7 @@ export const portedWebRules = [
       "[data-testid='HoverCard'] div[dir=auto]",
       "[data-testid='HoverCard'] span[dir=auto]",
       "[data-testid='HoverCard'] [role='dialog'] div[dir=ltr]",
+      "[data-base-ui-portal] > [data-open][data-side][role='presentation'] > [data-open][data-base-ui-focusable] .line-clamp-3[dir=auto]",
       "[data-testid='birdwatch-pivot'] div[dir=ltr]",
       "[data-testid='twitterArticleReadView']",
       "[data-testid='UserCell'] [class='css-1jxf684 r-bcqeeo r-1ttztb7 r-qvutc0 r-poiln3']",
@@ -148,7 +224,9 @@ export const portedWebRules = [
       "[class='css-g5y9jx r-16y2uox r-1wbh5a2 r-1habvwh'] .css-g5y9jx [data-testid=primaryColumn] [aria-label*='Grok'] [class='css-146c3p1 r-bcqeeo r-1ttztb7 r-qvutc0 r-37j5jr r-16dba41 r-imh66m r-1kt6imw r-dnmrzs']",
       "span[class='css-1jxf684 r-bcqeeo r-1ttztb7 r-qvutc0 r-poiln3 r-n6v787 r-1cwl3u0']",
       ".font-chirp.text-body.font-normal",
-      "article h1,article .x-article-body"
+      "article h1,article .x-article-body",
+      "[data-navigation-stop] > article > div > div > div[dir='auto'].text-lead.text-primary.whitespace-pre-wrap",
+      "[data-navigation-stop] > article > div > div > div > div[dir='auto'].text-body.text-primary.whitespace-pre-wrap"
     ],
     "additionalExcludeSelectors": [
       "[aria-describedby][role=button]",
@@ -174,6 +252,8 @@ export const portedWebRules = [
     ],
     "additionalStayOriginalSelectors": [
       "[data-testid=\"tweetText\"] a",
+      "[data-navigation-stop] > article > div > div > div[dir='auto'].text-lead.text-primary.whitespace-pre-wrap a[href]",
+      "[data-navigation-stop] > article > div > div > div > div[dir='auto'].text-body.text-primary.whitespace-pre-wrap a[href]",
       "[data-testid='UserDescription'] a",
       "[data-testid='HoverCard'] a",
       "[data-testid='UserCell'] a",
@@ -191,15 +271,16 @@ export const portedWebRules = [
       "[data-testid=\"tweetText\"] div.r-6koalj"
     ],
     "likePreSelectors": [
-      "[data-testid=longformRichTextComponent] .longform-unstyled span[data-text]"
+      "[data-testid=longformRichTextComponent] .longform-unstyled span[data-text]",
+      "[data-navigation-stop] > article > div > div > div[dir='auto'].text-lead.text-primary.whitespace-pre-wrap",
+      "[data-navigation-stop] > article > div > div > div > div[dir='auto'].text-body.text-primary.whitespace-pre-wrap"
     ],
     "additionalInjectedCss": [
-      "[data-testid='tweetText'] .imt-target { white-space: pre-wrap; }",
       "[data-testid='card.layoutLarge.detail'] > div:nth-child(2) {-webkit-line-clamp: unset!important;}",
       "[data-testid='card.layoutSmall.detail'] > div:nth-child(2) {-webkit-line-clamp: unset!important;}",
-      "[data-testid='tweetText'],[style*='-webkit-line-clamp'] {-webkit-line-clamp: unset!important;}",
+      "[data-testid='tweetText'], [style*='-webkit-line-clamp'] {-webkit-line-clamp: unset!important;}",
       "[role=dialog] [style*='webkit-line-clamp'] {-webkit-line-clamp: unset!important;}",
-      ".r-h9hxbl{width:unset;}",
+      ".r-h9hxbl {width:unset;}",
       "[aria-label=Grok] [data-testid=ScrollSnap-SwipeableList] [role=presentation] > div > div { max-height: unset !important; }",
       ".css-9pa8cd.imt-img {top: 50%!important;left: 50%!important;transform: translate(-50%, -50%)!important;position:absolute!important;height:unset!important;object-fit: cover !important;}"
     ],
@@ -207,7 +288,7 @@ export const portedWebRules = [
     "paragraphMinTextCount": 2,
     "blockMinTextCount": 0,
     "enableRichTranslate": true,
-    "isTransformPreTagNewLine": false,
+    "isTransformPreTagNewLine": true,
     "advanceTransformPreTagNewLine": true
   },
   {
@@ -241,7 +322,8 @@ export const portedWebRules = [
     "id": "v1-team",
     "matches": [
       "*://teams.live.com/*",
-      "*://teams.microsoft.com/*"
+      "*://teams.microsoft.com/*",
+      "*://teams.cloud.microsoft/*"
     ],
     "additionalExcludeSelectors": [
       ".ui-box .ui-box[class='ui-box']",
@@ -322,7 +404,29 @@ export const portedWebRules = [
     "additionalExtraBlockSelectors": [
       ".reply-card__content__detail p:first-child",
       ".reply-card-inner-reply__content > p:first-child"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
+  },
+  {
+    "id": "v1-cbc-gem-text-track",
+    "matches": [
+      "*://gem.cbc.ca/*"
+    ],
+    "mainFrameMinTextCount": 0
   },
   {
     "id": "v1-chatter.hume.ai",
@@ -352,7 +456,7 @@ export const portedWebRules = [
       ".xat24cr.xdj266r a"
     ],
     "additionalInjectedCss": [
-      "span,.x569fbc { max-height:unset;-webkit-line-clamp:unset;height:unset;white-space:unset; }"
+      "span, .x569fbc { max-height:unset;-webkit-line-clamp:unset;height:unset;white-space:unset; }"
     ]
   },
   {
@@ -412,7 +516,7 @@ export const portedWebRules = [
       "*://news.ycombinator.com/*"
     ],
     "excludeMatches": [
-      "https://news.ycombinator.com/submit*",
+      "https://news.ycombinator.com/submit",
       "https://news.ycombinator.com/newsfaq.html",
       "https://news.ycombinator.com/newsguidelines.html",
       "https://news.ycombinator.com/security.html"
@@ -431,7 +535,7 @@ export const portedWebRules = [
       ".subtext"
     ],
     "additionalInjectedCss": [
-      ".immersive-translate-target-wrapper {content-visibility:auto;}"
+      ".imt-target {content-visibility:auto;}"
     ]
   },
   {
@@ -530,9 +634,9 @@ export const portedWebRules = [
       "faceplate-hovercard"
     ],
     "additionalInjectedCss": [
-      "div.XPromoBottomBar { display:none; }",
-      "[class*='line-clamp'] { -webkit-line-clamp: unset; }",
-      "a.pointer-events-none { pointer-events: unset; }",
+      "div.XPromoBottomBar { display:none }",
+      "[class*='line-clamp'] { -webkit-line-clamp: unset }",
+      "a.pointer-events-none { pointer-events: unset }",
       "a.absolute.inset-0 { inset: unset !important; }"
     ]
   },
@@ -585,8 +689,8 @@ export const portedWebRules = [
       ".text-neutral-content-weak"
     ],
     "additionalInjectedCss": [
-      "div.XPromoBottomBar { display:none; }",
-      "[class*='line-clamp'] { -webkit-line-clamp: unset; }"
+      "div.XPromoBottomBar { display:none }",
+      "[class*='line-clamp'] { -webkit-line-clamp: unset }"
     ],
     "paragraphMinTextCount": 5
   },
@@ -631,18 +735,18 @@ export const portedWebRules = [
       "*://github.com/*"
     ],
     "excludeMatches": [
-      "https://github.com/*/*/settings*",
+      "https://github.com/*/*/settings",
       "https://github.com/*/*/settings/*",
       "https://github.com/settings/*",
       "https://github.com/sponsors/*",
       "https://github.com/readme/*",
       "https://github.com/readme/",
       "https://github.com/features/*",
-      "https://github.com/codespaces*",
+      "https://github.com/codespaces",
       "https://github.com/customer-stories/*",
-      "https://github.com/signup*",
-      "https://github.com/login*",
-      "https://github.com/marketplace*",
+      "https://github.com/signup",
+      "https://github.com/login",
+      "https://github.com/marketplace",
       "https://github.com/github-copilot*",
       "https://github.com/collections*",
       "https://github.com/resources/events*",
@@ -667,6 +771,7 @@ export const portedWebRules = [
       ".new-feed-onboarding-notice",
       "article section[aria-label='card content'] > div > div > div  > div:nth-child(2)",
       ".js-notice h2, .js-notice p",
+      "html:has(> head > meta[name='route-pattern'][content='/']) body.logged-in #dashboard .news react-partial h2[class^='title___']",
       ".TimelineItem-body a span, .TimelineItem-body a div, .TimelineItem-body form span, .TimelineItem-body form div",
       "[role=\"navigation\"] p",
       "[data-testid=\"commit-row-item\"] h4",
@@ -676,9 +781,12 @@ export const portedWebRules = [
       "#repo-content-turbo-frame .markdown-title",
       "[app-name='blackbird-search'] [data-hpc='true']",
       ".topic-box > a > p:nth-of-type(2)",
+      "main a[href^='/topics/'] > p",
       "[data-testid=\"listitem-title-link\"]",
       "#repo-content-turbo-frame p",
       "#repo-content-turbo-frame h4",
+      "main div[class^='QuickSetupBox-module_'][class$='_QuickSetup'] > div[class^='QuickSetupBox-module_'][class*='_Header'] > :is(h3, p)",
+      "main div[class^='QuickSetupBox-module_'][class$='_QuickSetup'] div[class^='GitCommandsBlock-module_'][class$='_CommandRow'] > h3",
       "[aria-label=\"card content\"] .flex-column > div:nth-child(2)",
       "[class*=TitleHeader]",
       ".bpDald",
@@ -688,6 +796,7 @@ export const portedWebRules = [
       ".js-feed-item-component h3 a[data-hovercard-type=pull_request]",
       "[aria-labelledby=outline-id] nav",
       "[data-testid='issue-pr-title-link']",
+      "[data-testid='issue-listitem-title-link']",
       "div.user-profile-bio",
       "div.news > div.js-notice",
       "#memex-project-view-root a [class^='prc-Text-Text']",
@@ -707,6 +816,8 @@ export const portedWebRules = [
       ".dfd-trial__container-form",
       "dialog-helper",
       ".blankslate-heading",
+      "main .blankslate.blankslate-narrow > h3",
+      "main .blankslate.blankslate-narrow > p",
       ".activity-overview-box",
       "#spaces-list",
       "[class*='ContentView-module__serviceDescription']",
@@ -721,7 +832,6 @@ export const portedWebRules = [
       "article [class='f6 color-fg-muted mt-1']"
     ],
     "additionalExcludeSelectors": [
-      "a[data-hovercard-type]",
       "[data-test-selector='commit-tease-commit-message']",
       "[data-test-selector='create-branch.developmentForm']",
       "div.Box-header.position-relative",
@@ -746,13 +856,14 @@ export const portedWebRules = [
       ".review-thread-reply",
       ".codeRepository",
       "[title='Label: Private']",
-      "[aria-label*='language']",
+      "[aria-label*='language']:not(li:has([data-testid='issue-listitem-title-link']))",
       ".js-suggested-changes-blob.diff-view",
       "h1[data-component=PH_Title] span[class*='issueNumberText']",
       "[data-testid=list-row-repo-name-and-number]"
     ],
     "additionalStayOriginalSelectors": [
-      ".issue-link"
+      ".issue-link",
+      ".markdown-body a[data-hovercard-type]"
     ],
     "atomicBlockSelectors": [
       "[itemprop=description]"
@@ -768,9 +879,9 @@ export const portedWebRules = [
       ".react-blob-sticky-header *"
     ],
     "additionalInjectedCss": [
-      ".bpDald,.discussion-title {-webkit-line-clamp:unset!important;}",
-      "li>div[class*='Box-sc'],div[class*='Box-sc']>button[class*='prc-Token-TokenBase'],li[class*='card-label-module']>button[class*='prc-Token-TokenBase'] {height:unset!important;}",
-      "#memex-project-view-root [class*=table-row__StyledTableRow-sc],#memex-project-view-root [class*=base-cell-module__Box] {height:unset!important;}",
+      ".bpDald, .discussion-title {-webkit-line-clamp:unset!important;}",
+      "li>div[class*='Box-sc'], div[class*='Box-sc']>button[class*='prc-Token-TokenBase'], li[class*='card-label-module']>button[class*='prc-Token-TokenBase'] {height:unset!important;}",
+      "#memex-project-view-root [class*=table-row__StyledTableRow-sc], #memex-project-view-root [class*=base-cell-module__Box] {height:unset!important;}",
       "[class*='GridCard-module__description'] {-webkit-line-clamp: unset;}",
       ".TimelineItem-body .Link--primary { -webkit-line-clamp: unset; }"
     ],
@@ -782,7 +893,7 @@ export const portedWebRules = [
       "SUP",
       "SUB"
     ],
-    "enableRichTranslate": false,
+    "enableRichTranslate": true,
     "isTransformPreTagNewLine": true
   },
   {
@@ -809,7 +920,7 @@ export const portedWebRules = [
       "*://www.rmit.edu.au/*"
     ],
     "injectedCss": [
-      ".colfeature-content{height:unset!important;}"
+      ".colfeature-content {height:unset!important;}"
     ]
   },
   {
@@ -919,10 +1030,10 @@ export const portedWebRules = [
       ".imt-caption-container *"
     ],
     "injectedCss": [
-      ".immersive-translate-target-wrapper img { width: 16px; height: 16px }",
-      ".shortsLockupViewModelHostMetadataTitle,h4.compact-media-item-headline {max-height:unset !important;line-clamp:unset !important;overflow:unset !important;-webkit-line-clamp:unset !important;}",
+      ".imt-target img { width: 16px; height: 16px }",
+      ".shortsLockupViewModelHostMetadataTitle, h4.compact-media-item-headline {max-height:unset !important;line-clamp:unset !important;overflow:unset !important;-webkit-line-clamp:unset !important;}",
       ".comment-text {max-height:unset;}",
-      ".details,.subhead,.video-card-title,.media-item-headline {max-height:unset!important;-webkit-line-clamp:unset!important;}",
+      ".details, .subhead, .video-card-title, .media-item-headline {max-height:unset!important;-webkit-line-clamp:unset!important;}",
       "truncated-text-content {max-height: unset !important;}"
     ],
     "wrapperPrefix": "",
@@ -931,15 +1042,23 @@ export const portedWebRules = [
   {
     "id": "v1-twitch",
     "matches": [
-      "*://www.twitch.tv/*",
-      "*://m.twitch.tv/*",
-      "*://clips.twitch.tv/*"
+      "*://www.twitch.tv/*"
     ],
     "additionalExcludeSelectors": [
       ".persistent-player",
       ".chat-line__username-container",
       ".chat-line__no-background span[aria-hidden=true]",
       "[data-a-target=animated-channel-viewers-count],.live-time"
+    ]
+  },
+  {
+    "id": "v1-kick",
+    "matches": [
+      "*://kick.com/*",
+      "*://www.kick.com/*"
+    ],
+    "injectedCss": [
+      "html[imt-state=dual] #predictions-panel > div > .opacity-0, html[imt-state=translation] #predictions-panel > div > .opacity-0 { display: none !important; }"
     ]
   },
   {
@@ -960,6 +1079,9 @@ export const portedWebRules = [
     "id": "v1-youtube",
     "matches": [
       "*://www.youtube.com/*"
+    ],
+    "excludeMatches": [
+      "https://www.youtube.com/t/terms_paidservice"
     ],
     "selectors": [
       "yt-formatted-string[slot=content].ytd-comment-renderer",
@@ -984,7 +1106,9 @@ export const portedWebRules = [
       ".product-item-title",
       ".product-item-price",
       "#commentCanvas .cmt",
-      ".ytwTranscriptSegmentViewModelHost"
+      ".ytwTranscriptSegmentViewModelHost",
+      "ytd-shorts ytd-structured-description-content-renderer .ytVideoTitleHeaderViewModelTitle",
+      "ytd-shorts ytd-expandable-video-description-body-renderer #plain-snippet-text"
     ],
     "additionalExcludeSelectors": [
       ".ytp-caption-window-container",
@@ -992,7 +1116,6 @@ export const portedWebRules = [
       ".imt-caption-container",
       "ytd-button-renderer",
       ".ytp-sfn-content div :last-child",
-      "ytd-live-chat-frame",
       "yt-button-shape",
       "ytd-comments-header-renderer",
       "yt-content-metadata-view-model",
@@ -1011,24 +1134,24 @@ export const portedWebRules = [
       "#content-text span"
     ],
     "injectedCss": [
-      ".immersive-translate-target-wrapper img { width: 16px; height: 16px }",
+      ".imt-target img { width: 16px; height: 16px }",
       ".metadata-snippet-container {max-height: unset !important;}",
-      ".immersive-translate-target-wrapper {text-align: left;}",
-      ".immersive-translate-target-wrapper[dir=rtl] {text-align: right;}",
+      ".imt-target {text-align: left;}",
+      ".imt-target[dir=rtl] {text-align: right;}",
       "#commentCanvas .cmt {display:flex;flex-direction: column;}",
       "#commentCanvas .cmt font br {display: none;}",
-      "#video-title,h1.ytd-watch-metadata,.ytd-video-renderer,.yt-lockup-metadata-view-model-wiz__title {-webkit-line-clamp: unset !important;max-height: unset !important;}",
-      "yt-formatted-string#video-title,.ShortsLockupViewModelHostOutsideMetadataTitle {-webkit-line-clamp: unset !important;max-height: unset !important;}",
+      "#video-title, h1.ytd-watch-metadata, .ytd-video-renderer, .yt-lockup-metadata-view-model-wiz__title {-webkit-line-clamp: unset !important;max-height: unset !important;}",
+      "yt-formatted-string#video-title, .ShortsLockupViewModelHostOutsideMetadataTitle {-webkit-line-clamp: unset !important;max-height: unset !important;}",
       "ytd-expander.ytd-comment-renderer {--ytd-expander-max-lines: 1000;}",
       ".page-header-view-model-wiz__page-header-title--page-header-title-large {-webkit-line-clamp: unset !important;max-height: unset !important;}",
-      "#title,#video-title,.yt-lockup-metadata-view-model__title,.ytLockupMetadataViewModelTitle,.shortsLockupViewModelHostOutsideMetadataTitle,h1.ytd-watch-metadata,.ytwFeedAdMetadataViewModelHostTextsStyleStandardHeadline {-webkit-line-clamp: unset !important;max-height: unset !important;}"
+      "#title, #video-title, .yt-lockup-metadata-view-model__title, .ytLockupMetadataViewModelTitle, .shortsLockupViewModelHostOutsideMetadataTitle, h1.ytd-watch-metadata, .ytwFeedAdMetadataViewModelHostTextsStyleStandardHeadline {-webkit-line-clamp: unset !important;max-height: unset !important;}"
     ],
     "isTranslateTitle": false,
     "blockMinTextCount": 0,
     "lineBreakMaxTextCount": 0,
+    "mainFrameMinTextCount": 0,
     "wrapperPrefix": "<br/>",
     "wrapperSuffix": "",
-    "mainFrameMinTextCount": 0,
     "isTransformPreTagNewLine": true
   },
   {
@@ -1097,9 +1220,6 @@ export const portedWebRules = [
     "excludeSelectors": [
       "hr+div span[dir=auto][style] > span"
     ],
-    "injectedCss": [
-      "article ._aagw {position:unset !important;}"
-    ],
     "additionalInjectedCss": [
       "article ._aagw {position:unset !important;}"
     ],
@@ -1126,7 +1246,7 @@ export const portedWebRules = [
       ".x1fkh5qu.x1ddbhtg.x1dlrdel",
       "a[href*='explore/locations/']"
     ],
-    "injectedCss": [
+    "additionalInjectedCss": [
       "article ._aagw {position:unset !important;}"
     ],
     "paragraphMinTextCount": 2,
@@ -1182,6 +1302,11 @@ export const portedWebRules = [
       ".tweet-link-top",
       ".tweet-link-bottom",
       ".expanded-link"
+    ],
+    "injectedCss": [
+      "@media (min-width: 600px) { html[imt-state='dual'] [class^='feed-'] [class^='mosaic-'] > a[data-kind='note'][data-size='compact'] > [class^='body-']:has(> [class^='quote-'][data-kind='post']) > [class^='noteText-']:has(> .imt-target) { flex: 1 1 0px !important; -webkit-line-clamp: unset !important; clip-path: none !important; } }",
+      "@media (min-width: 600px) { html[imt-state='dual'] [class^='feed-'] [class^='mosaic-'] > a[data-kind='note'][data-size='compact'] > [class^='body-']:has(> [class^='noteText-'] > .imt-target) > [class^='quote-'][data-kind='post'] { flex: 0 1 auto !important; max-block-size: 70px; min-block-size: 0; padding-block: 6px; box-sizing: border-box; overflow: hidden; } }",
+      "@media (min-width: 600px) { html[imt-state='dual'] [class^='feed-'] [class^='mosaic-'] > a[data-kind='note'][data-size='compact'] > [class^='body-']:has(> [class^='noteText-'] > .imt-target) > [class^='quote-'][data-kind='post'] > [class^='quoteBody-'] > [class^='quoteText-'] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1 !important; overflow: hidden; } }"
     ],
     "additionalInjectedCss": [
       ".reader2-clamp-lines { max-height: unset; -webkit-line-clamp: unset; }",
@@ -1253,11 +1378,11 @@ export const portedWebRules = [
       ".blog-content"
     ],
     "additionalInjectedCss": [
-      ".article_title_link,.library_article_text h4,.gadget_overview_article_title,.article_magazine_title_link,.reader_pane_view_style_2 .column_view_title {-webkit-line-clamp: unset!important;max-height: unset!important;}",
-      ".article_tile_content_wraper,div.article_tile {overflow:auto}",
+      ".article_title_link, .library_article_text h4, .gadget_overview_article_title, .article_magazine_title_link, .reader_pane_view_style_2 .column_view_title {-webkit-line-clamp: unset!important;max-height: unset!important;}",
+      ".article_tile_content_wraper, div.article_tile {overflow:auto}",
       ".article_header_title {white-space:normal;max-height: unset!important;}",
       ".article_header_title span {display:flex !important;flex-direction: column;}",
-      ".ar.article_no_thumbnail,[data-type=article] {height:unset!important;}",
+      ".ar.article_no_thumbnail, [data-type=article] {height:unset!important;}",
       ".view_style_2 #reader_pane .ar .article_header_text .column_view_info {position:relative!important;}"
     ]
   },
@@ -1343,8 +1468,8 @@ export const portedWebRules = [
       ".bInasb"
     ],
     "additionalInjectedCss": [
-      ".oovtQ,.MCAGUe,.To2ZZb.DbQnIe {height: unset;}",
-      "h4,.IBr9hb,.gPFEn{-webkit-line-clamp: unset!important;}",
+      ".oovtQ, .MCAGUe, .To2ZZb.DbQnIe {height: unset;}",
+      "h4, .IBr9hb, .gPFEn {-webkit-line-clamp: unset!important;}",
       ".cp7Yvc > h2 {display: block;}"
     ],
     "blockMinTextCount": 26
@@ -1383,7 +1508,22 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       "h5 + p { height:unset; }",
-      ".noOfLines-1,.noOfLines-2,.noOfLines-3,.styles_noOfLines-2__k_Ta_,[data-test=\"post-name-481116\"] { -webkit-line-clamp:unset; }"
+      ".noOfLines-1, .noOfLines-2, .noOfLines-3, .styles_noOfLines-2__k_Ta_, [data-test=\"post-name-481116\"] { -webkit-line-clamp:unset; }"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -1391,7 +1531,7 @@ export const portedWebRules = [
     "matches": [
       "https://codeforces.com/*"
     ],
-    "stayOriginalTags": [
+    "additionalStayOriginalSelectors": [
       "[class^='MathJax']"
     ]
   },
@@ -1420,7 +1560,7 @@ export const portedWebRules = [
       "[data-list-item-id^='forum-channel-list'] div[class^='headerText']"
     ],
     "additionalInjectedCss": [
-      "main div[class^=headerText],main div[class^=message],main div[class^=text] {max-height: unset;}",
+      "main div[class^=headerText], main div[class^=message], main div[class^=text] {max-height: unset;}",
       "h3[data-text-variant='heading-lg/semibold'] {-webkit-line-clamp: unset;line-height: unset;}",
       "[class*='guildDetails'] > [class*='description'] {-webkit-line-clamp: unset;}"
     ],
@@ -1475,8 +1615,8 @@ export const portedWebRules = [
       "*://lobste.rs/*"
     ],
     "excludeMatches": [
-      "https://lobste.rs/about*",
-      "https://lobste.rs/chat*"
+      "https://lobste.rs/about",
+      "https://lobste.rs/chat"
     ],
     "selectors": [
       ".u-repost-of",
@@ -1530,18 +1670,16 @@ export const portedWebRules = [
     ],
     "excludeSelectors": [
       ".learning-card-meta",
-      ".vjs-text-track-display",
-      "#immersive-translate-caption-window"
+      ".vjs-text-track-display"
     ],
     "additionalMutationExcludeSelectors": [
-      ".vjs-text-track-display *",
-      "#immersive-translate-caption-window *"
+      ".vjs-text-track-display *"
     ]
   },
   {
     "id": "v1-artstationblog",
     "matches": [
-      "https://www.artstation.com/blogs*",
+      "https://www.artstation.com/blogs",
       "https://www.artstation.com/blogs/*"
     ],
     "selectors": [
@@ -1637,11 +1775,12 @@ export const portedWebRules = [
       "[role=heading]"
     ],
     "additionalInjectedCss": [
-      ".V82bz,.uAKcGb,.F0FGWb,.Hdw6tb,.M1Sizc,.XVPTd,.Yt787.JGD2rd,.ITZIwc {-webkit-line-clamp: unset!important;max-height: unset!important;}",
+      ".V82bz, .uAKcGb, .F0FGWb, .Hdw6tb, .M1Sizc, .XVPTd, .Yt787.JGD2rd, .ITZIwc {-webkit-line-clamp: unset!important;max-height: unset!important;}",
       ".pe7FNb {-webkit-line-clamp: unset!important;}",
       ".promotion-3PDMAb {display: none!important;}",
       "div[data-content-feature='1'] > div {-webkit-line-clamp: unset!important;max-height: unset!important;}",
       "div[style='-webkit-line-clamp:*'] {-webkit-line-clamp: unset!important;max-height: unset!important;}",
+      "div[role='heading'][id^='news_title_tsuid_'][data-imt-p='1'] {-webkit-line-clamp: unset!important;height: auto!important;overflow: visible!important;}",
       ".Pw4Ldf.RsCEN {height:unset!important;}",
       ".related-question-pair {overflow:auto!important;}"
     ],
@@ -1694,7 +1833,7 @@ export const portedWebRules = [
       ".comment__footer"
     ],
     "additionalInjectedCss": [
-      ".meetups__meetup-name,.partnerships__title { -webkit-line-clamp: unset!important;max-height: unset!important; }"
+      ".meetups__meetup-name, .partnerships__title { -webkit-line-clamp: unset!important;max-height: unset!important; }"
     ]
   },
   {
@@ -1821,11 +1960,15 @@ export const portedWebRules = [
       "*://mastodon.world/*",
       "*://infosec.exchange/*"
     ],
+    "excludeMatches": [
+      "*://www.r-project.org/*"
+    ],
     "selectorMatches": [
       "div#mastodon"
     ],
     "selectors": [
       "div.status__content__text",
+      "div._comp_status_content__text",
       ".about__section__body",
       ".content",
       ".form-container",
@@ -1846,6 +1989,7 @@ export const portedWebRules = [
       ".QuoteInBody-inlineButton"
     ],
     "additionalInjectedCss": [
+      ".Card-titleContainer > div:has(.imt-target) {-webkit-line-clamp: unset!important;max-height: unset!important;}",
       "[style*='-webkit-line-clamp'] { -webkit-line-clamp: unset!important;max-height: unset!important; }"
     ]
   },
@@ -1861,15 +2005,14 @@ export const portedWebRules = [
       "[class^=markdown_markdown]"
     ],
     "additionalInjectedCss": [
-      ".line-clamp-3 { -webkit-line-clamp: unset; }"
+      ".line-clamp-3 { -webkit-line-clamp: unset }"
     ]
   },
   {
     "id": "v1-pornhub",
     "matches": [
       "*://*.pornhub.com/*",
-      "*://pornhub.com/*",
-      "*://*.pornhubpremium.com/*"
+      "*://pornhub.com/*"
     ],
     "excludeMatches": [
       "*://*.pornhub.com/insights/*",
@@ -1922,9 +2065,7 @@ export const portedWebRules = [
   {
     "id": "v1-spankbang",
     "matches": [
-      "https://spankbang.com/*",
-      "*://spankbang.com/*",
-      "*://*.spankbang.com/*"
+      "https://spankbang.com/*"
     ],
     "excludeSelectors": [
       ".stats",
@@ -1957,10 +2098,7 @@ export const portedWebRules = [
   {
     "id": "v1-jable",
     "matches": [
-      "https://jable.tv/*",
-      "*://jable.tv/*",
-      "*://*.jable.tv/*",
-      "*://fs1.app/*"
+      "https://jable.tv/*"
     ],
     "additionalInjectedCss": [
       ".title { white-space:unset;max-height:unset; }",
@@ -2005,7 +2143,8 @@ export const portedWebRules = [
       "*://*.weibo.*/*"
     ],
     "excludeMatches": [
-      "*://passport.weibo.com/sso/signin*"
+      "*://passport.weibo.com/sso/signin*",
+      "*://kefu.weibo.com/*"
     ],
     "selectors": [
       "div[class^='detail_wbtext']",
@@ -2066,20 +2205,6 @@ export const portedWebRules = [
     "selectorMatches": [
       "meta[property='al:ios:url'][content^='medium://']"
     ],
-    "selectors": [
-      "h1,h2,h3",
-      "article section",
-      "[aria-hidden='false'] pre",
-      "article p",
-      ".postMetaInline",
-      "a .u-fontSize24",
-      "pre .ha",
-      "pre > div > div > div",
-      "div > p > span",
-      "section p,section span",
-      "a div span",
-      ".ppapp-form-info,.request-form"
-    ],
     "excludeSelectors": [
       "[aria-label='Post Preview Reading Time']",
       ".speechify-ignore",
@@ -2089,11 +2214,26 @@ export const portedWebRules = [
       "pre > span"
     ],
     "injectedCss": [
-      ".u-lineClamp4,.u-lineClamp3,.u-lineClamp2 {-webkit-line-clamp:unset!important;max-height:unset!important;}"
+      ".u-lineClamp4, .u-lineClamp3, .u-lineClamp2 {-webkit-line-clamp:unset!important;max-height:unset!important;}"
     ],
     "additionalInjectedCss": [
-      "h2,h3 { -webkit-line-clamp: unset;max-height:unset; }",
+      "h2, h3 { -webkit-line-clamp: unset;max-height:unset; }",
       "article p { -webkit-line-clamp: unset;max-height:unset; }"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -2147,7 +2287,7 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       ".iS4T .zgfQ .uHzw .Ep66 {-webkit-line-clamp: unset;max-height: unset;}",
-      "[itemprop=name],.merch-item-title {-webkit-line-clamp: unset;max-height: unset;}"
+      "[itemprop=name], .merch-item-title {-webkit-line-clamp: unset;max-height: unset;}"
     ],
     "paragraphMinTextCount": 4
   },
@@ -2202,10 +2342,10 @@ export const portedWebRules = [
       "[data-a-expander-name='review_text_read_more'] { max-height: unset;}",
       ".compact.primaryText.primaryTextOnly {max-height: unset;-webkit-line-clamp: unset;}",
       ".format {-webkit-line-clamp: unset;}",
-      ".dcl-truncate,[class*='textButton'],span[data-a-max-rows] {max-height:unset!important;-webkit-line-clamp: unset!important;}",
-      ".a-reactive-container-transition,.a-cardui-uninitialized {height:unset!important;max-height:unset!important;}"
+      ".dcl-truncate, [class*='textButton'], span[data-a-max-rows] {max-height:unset!important;-webkit-line-clamp: unset!important;}",
+      ".a-reactive-container-transition, .a-cardui-uninitialized {height:unset!important;max-height:unset!important;}"
     ],
-    "paragraphMinTextCount": 4
+    "paragraphMinTextCount": 1
   },
   {
     "id": "v1-visualstudiomarketplace",
@@ -2242,7 +2382,6 @@ export const portedWebRules = [
     ],
     "excludeSelectors": [
       ".ticker-bar",
-      "nav",
       "[aria-label=Banner]",
       "aside",
       "[data-component=ticker-bar]",
@@ -2285,7 +2424,7 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       "h2 {font-size:unset;}",
       ".u-clamp-2-lines {-webkit-line-clamp:unset!important;}",
-      ".immersive-translate-target-wrapper {content-visibility:auto;}"
+      ".imt-target {content-visibility:auto;}"
     ],
     "enableRichTranslate": true
   },
@@ -2299,6 +2438,50 @@ export const portedWebRules = [
     ]
   },
   {
+    "id": "v1-extra-block-sites",
+    "matches": [
+      "*://coinmarketcap.com/*",
+      "*://www.whoscored.com/*",
+      "*://www.qidian.com/*",
+      "*://docs.pytorch.org/*"
+    ],
+    "additionalExtraBlockSelectors": [
+      "div[class='sc-3502f6cd-0 JxHqg']",
+      ".stat-info .stat-label",
+      ".type-list a",
+      ".tutorial-filter"
+    ]
+  },
+  {
+    "id": "v1-ieee",
+    "matches": [
+      "*://spectrum.ieee.org/*"
+    ],
+    "additionalExtraBlockSelectors": [
+      "small"
+    ]
+  },
+  {
+    "id": "v1-bank",
+    "matches": [
+      "*://xfb.nbcb.com.cn/*"
+    ],
+    "additionalExtraBlockSelectors": [
+      ".ibm, .ibt",
+      ".cell-box",
+      "[role=tab]"
+    ]
+  },
+  {
+    "id": "v1-notateslaapp",
+    "matches": [
+      "*://www.notateslaapp.com/*"
+    ],
+    "additionalExtraBlockSelectors": [
+      ".nav > *"
+    ]
+  },
+  {
     "id": "v1-annasarchive",
     "matches": [
       "*://*.annas-archive.org/*",
@@ -2309,7 +2492,7 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       "div[id^='link-index-'] { height: unset; max-height: unset; }",
-      "main div[class*='h-[125]'] { height:auto; }"
+      "main div[class*='h-[125]'] { height:auto }"
     ]
   },
   {
@@ -2367,7 +2550,7 @@ export const portedWebRules = [
       "https://www.tinytask.net/*"
     ],
     "additionalInjectedCss": [
-      "table > tbody > tr > td > center > table > tbody > tr > td > ul > li { height: 100%; }"
+      "table > tbody > tr > td > center > table > tbody > tr > td > ul > li { height: 100% }"
     ]
   },
   {
@@ -2387,6 +2570,20 @@ export const portedWebRules = [
       "[data-spot-im-module-default-area='conversation'] > div"
     ],
     "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "PRE",
+      "WBR",
+      "RT",
+      "RP",
+      "META",
       "TEXT",
       "IMG",
       "SUB",
@@ -2402,6 +2599,18 @@ export const portedWebRules = [
       "*://opennet.ru/*"
     ],
     "excludeTags": [
+      "TITLE",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "NOSCRIPT",
+      "BASE",
+      "PRE",
+      "WBR",
+      "RT",
+      "RP",
+      "META",
       "LABEL",
       "IMG",
       "SUB",
@@ -2487,7 +2696,7 @@ export const portedWebRules = [
       ".mp-nav a"
     ],
     "additionalInjectedCss": [
-      ".immersive-translate-target-translation-block-wrapper {display: unset!important;}",
+      ".imt-target {display: unset!important;}",
       "#mw-content-text > div > div:nth-child(1) { height:100%; }"
     ],
     "isTransformPreTagNewLine": true
@@ -2506,7 +2715,7 @@ export const portedWebRules = [
       "div[class*='from-gray-100-to-white']"
     ],
     "additionalInjectedCss": [
-      ".line-clamp-2,h2 {-webkit-line-clamp:unset;max-height:unset;}"
+      ".line-clamp-2, h2 {-webkit-line-clamp:unset;max-height:unset;}"
     ]
   },
   {
@@ -2562,7 +2771,7 @@ export const portedWebRules = [
     ],
     "isTranslateTitle": false,
     "wrapperPrefix": "",
-    "enableRichTranslate": false
+    "enableRichTranslate": true
   },
   {
     "id": "v1-poe",
@@ -2586,6 +2795,38 @@ export const portedWebRules = [
     ],
     "excludeSelectors": [
       "[data-testid=virtuoso-scroller] .css-104fsj *"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
+    ],
+    "stayOriginalTags": [
+      "KBD",
+      "TT",
+      "IMG",
+      "SUP",
+      "SUB",
+      "SAMP",
+      "math",
+      "semantics",
+      "mrow",
+      "mo",
+      "mfrac",
+      "msup",
+      "mi",
+      "mn",
+      "msqrt"
     ]
   },
   {
@@ -2595,6 +2836,27 @@ export const portedWebRules = [
     ],
     "excludeSelectors": [
       ".home_overview_list_content_wrapper"
+    ]
+  },
+  {
+    "id": "v1-nyassembly",
+    "matches": [
+      "*://nyassembly.gov/*"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -2624,10 +2886,8 @@ export const portedWebRules = [
       "*://www.ft.com/*"
     ],
     "excludeSelectors": [
-      "header",
-      "[aria-labelledby=cookie-banner-aria-label]",
       "footer",
-      "[aria-label='Primary navigation']"
+      "[aria-labelledby=cookie-banner-aria-label]"
     ]
   },
   {
@@ -2683,6 +2943,17 @@ export const portedWebRules = [
       "*://docs.haproxy.org/*"
     ],
     "excludeTags": [
+      "TITLE",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META",
       "IMG",
       "SUB",
       "SUP",
@@ -2710,7 +2981,7 @@ export const portedWebRules = [
       ".apphub_sectionTab"
     ],
     "additionalInjectedCss": [
-      ".forum_topic,.rightbox_list_option,.appHubShortcut {height: unset;}",
+      ".forum_topic, .rightbox_list_option, .appHubShortcut {height: unset;}",
       ".forum_topic_name {white-space:normal;line-height: 1.25rem; padding: 6px 20px 0 0;}",
       ".forum_topic_op {clear: left; padding: 0 0 6px 2rem;}"
     ]
@@ -2763,8 +3034,8 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       ".game_description_snippet { max-height:unset; overflow: scroll; }",
       ".game_purchase_area_friends_want { height: auto; padding-bottom: 6px; }",
-      ".div.early_access_banner { height: 84px; }",
-      ".franchise_notice > * { height: 84px; }"
+      ".div.early_access_banner { height: 84px }",
+      ".franchise_notice > * { height: 84px }"
     ]
   },
   {
@@ -2789,7 +3060,7 @@ export const portedWebRules = [
       ".pdf-content"
     ],
     "additionalInjectedCss": [
-      ".immersive-translate-target-wrapper {content-visibility:auto;}"
+      ".imt-target {content-visibility:auto;}"
     ]
   },
   {
@@ -2867,7 +3138,7 @@ export const portedWebRules = [
       "[data-test=prompt]"
     ],
     "additionalInjectedCss": [
-      ".card p,.card h4 { -webkit-line-clamp:unset; }"
+      ".card p, .card h4 { -webkit-line-clamp:unset; }"
     ]
   },
   {
@@ -2907,7 +3178,7 @@ export const portedWebRules = [
   {
     "id": "v1-pkgstd",
     "matches": [
-      "https://pkg.go.dev/std*"
+      "https://pkg.go.dev/std"
     ],
     "selectors": [
       "td.UnitDirectories-desktopSynopsis"
@@ -2936,15 +3207,6 @@ export const portedWebRules = [
       ".text-sm"
     ],
     "isTranslateTitle": false
-  },
-  {
-    "id": "v1-coinmarketcap",
-    "matches": [
-      "*://coinmarketcap.com/*"
-    ],
-    "additionalExtraBlockSelectors": [
-      "div[class='sc-3502f6cd-0 JxHqg']"
-    ]
   },
   {
     "id": "v1-wandb",
@@ -3090,6 +3352,19 @@ export const portedWebRules = [
       "*://www.spiedigitallibrary.org/*"
     ],
     "excludeTags": [
+      "TITLE",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "PRE",
+      "WBR",
+      "RT",
+      "RP",
+      "META",
       "IMG",
       "SUB",
       "SUP",
@@ -3125,6 +3400,21 @@ export const portedWebRules = [
     ],
     "additionalExtraBlockSelectors": [
       "[href^='#page']"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ],
     "isTransformPreTagNewLine": true
   },
@@ -3202,9 +3492,9 @@ export const portedWebRules = [
     "excludeMatches": [
       "https://www.perplexity.ai/hub/*",
       "https://www.perplexity.ai/*/hub/*",
-      "https://www.perplexity.ai/onboarding*",
+      "https://www.perplexity.ai/onboarding",
       "https://www.perplexity.ai/enterprise*",
-      "https://www.perplexity.ai/2024recap*"
+      "https://www.perplexity.ai/2024recap"
     ],
     "additionalExcludeSelectors": [
       "[data-framer-name='Desktop']"
@@ -3264,7 +3554,7 @@ export const portedWebRules = [
       "a { height: unset !important; }",
       "li { height: unset !important; }",
       "div { height: unset !important; }",
-      ".immersive-translate-target-inner {color:black;}"
+      ".imt-target {color:black;}"
     ]
   },
   {
@@ -3288,6 +3578,21 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       ".tutorial-desc {overflow: scroll !important;}",
       ".question-title {display:inline-flex !important;}"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -3351,6 +3656,29 @@ export const portedWebRules = [
     ]
   },
   {
+    "id": "v1-openai-blog",
+    "matches": [
+      "https://openai.com/blog/*"
+    ],
+    "stayOriginalTags": [
+      "KBD",
+      "TT",
+      "IMG",
+      "SUP",
+      "SUB",
+      "SAMP",
+      "math",
+      "semantics",
+      "mrow",
+      "mo",
+      "mfrac",
+      "msup",
+      "mi",
+      "mn",
+      "msqrt"
+    ]
+  },
+  {
     "id": "v1-urlcomment",
     "matches": [
       "<all_urls>"
@@ -3385,8 +3713,8 @@ export const portedWebRules = [
       ".Leftnav"
     ],
     "additionalInjectedCss": [
-      ".TitleOnlyLayout,.SelectedEntryScroller > div { height:unset !important; }",
-      ".EntrySummary--u4,.EntrySummary--u5 { -webkit-line-clamp: unset;max-height:unset; }",
+      ".TitleOnlyLayout, .SelectedEntryScroller > div { height:unset !important; }",
+      ".EntrySummary--u4, .EntrySummary--u5 { -webkit-line-clamp: unset;max-height:unset; }",
       ".EntryTitleLink { -webkit-line-clamp: unset; }",
       ".SelectedEntryScroller > div :nth-child(2) :last-child { -webkit-line-clamp: unset !important; }"
     ]
@@ -3425,8 +3753,8 @@ export const portedWebRules = [
       "i"
     ],
     "additionalInjectedCss": [
-      "[class*='lineclamp'],.b_title { -webkit-line-clamp:unset; }",
-      ".b_gwaDl,.b_snipwithnsl { height:unset !important; }"
+      "[class*='lineclamp'], .b_title { -webkit-line-clamp:unset; }",
+      ".b_gwaDl, .b_snipwithnsl { height:unset !important; }"
     ]
   },
   {
@@ -3435,8 +3763,8 @@ export const portedWebRules = [
       "https://*.bing.com/news/search*"
     ],
     "additionalInjectedCss": [
-      ".newsitem .title { max-height: none; -webkit-line-clamp: 10; }",
-      ".newsitem .snippet { max-height: none; -webkit-line-clamp: 10; }"
+      ".newsitem .title { max-height: none; -webkit-line-clamp: 10 }",
+      ".newsitem .snippet { max-height: none; -webkit-line-clamp: 10 }"
     ]
   },
   {
@@ -3472,7 +3800,7 @@ export const portedWebRules = [
       "body"
     ],
     "additionalInjectedCss": [
-      "[class*='line-clamp'],h3.clamp {-webkit-line-clamp:unset!important;}",
+      "[class*='line-clamp'], h3.clamp {-webkit-line-clamp:unset!important;}",
       "#atomic .Mt\\(20px\\) {margin-top: 100px;}",
       "[class*='LineClamp'] {-webkit-line-clamp:unset;max-height:unset;}",
       "a[class*='js-content-viewer']> div[class*='Td\\(n\\)'] {overflow: scroll;}",
@@ -3497,8 +3825,8 @@ export const portedWebRules = [
       ".series-nav__link-thumbnail"
     ],
     "additionalInjectedCss": [
-      ".immersive-translate-target-wrapper br {display:none;}",
-      ".spcv_list-item .immersive-translate-target-translation-block-wrapper {display:inline-block;margin-top:8px;}"
+      ".imt-target br {display:none;}",
+      ".spcv_list-item .imt-target {display:inline-block;margin-top:8px;}"
     ]
   },
   {
@@ -3541,10 +3869,7 @@ export const portedWebRules = [
       "*://www.nytimes.com/*"
     ],
     "excludeSelectors": [
-      "#app > div > div > header",
-      "#app > div > div > div > div > header",
-      "#in-story-masthead",
-      "[data-testid=masthead-container]"
+      "#in-story-masthead"
     ],
     "additionalExcludeSelectors": [
       "[data-testid=user-header]",
@@ -3566,6 +3891,21 @@ export const portedWebRules = [
       ".bz_first_comment_head",
       ".bz_comment_head",
       ".related_actions"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -3574,7 +3914,7 @@ export const portedWebRules = [
       "*://plati.market/*"
     ],
     "additionalInjectedCss": [
-      ".card .custom-link{-webkit-line-clamp: unset !important;}"
+      ".card .custom-link {-webkit-line-clamp: unset !important;}"
     ]
   },
   {
@@ -3605,9 +3945,27 @@ export const portedWebRules = [
       ".contents *",
       ".code-block__code"
     ],
+    "additionalExcludeSelectors": [
+      "[data-cds='Icon']"
+    ],
     "injectedCss": [
       "[data-testid='chat-menu-trigger'] br {display:none;}",
       "[data-test-render-count] {overflow: scroll;}"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -3664,15 +4022,6 @@ export const portedWebRules = [
     "excludeTags": [
       "i",
       "button"
-    ]
-  },
-  {
-    "id": "v1-ieee",
-    "matches": [
-      "*://spectrum.ieee.org/*"
-    ],
-    "additionalExtraBlockSelectors": [
-      "small"
     ]
   },
   {
@@ -3763,8 +4112,8 @@ export const portedWebRules = [
       "*://*.ncbi.nlm.nih.gov/*"
     ],
     "excludeMatches": [
-      "*://*.ncbi.nlm.nih.gov/*.pdf",
-      "*://pubmed*.pubmed*/*.pdf"
+      "*://*.ncbi.nlm.nih.gov/*.pdf*",
+      "*://pubmed*.pubmed*/*.pdf*"
     ],
     "excludeSelectors": [
       ".docsum-journal-citation",
@@ -3791,11 +4140,11 @@ export const portedWebRules = [
       "#Scholarscope_HighlightContent span"
     ],
     "injectedCss": [
-      "#Scholarscope_HighlightOrigin > p font,#Scholarscope_HighlightContent > p font {display: inline!important;}",
-      "#Scholarscope_HighlightOrigin > p font br,#Scholarscope_HighlightContent > p font br {display: none!important;}",
+      "#Scholarscope_HighlightOrigin > p font, #Scholarscope_HighlightContent > p font {display: inline!important;}",
+      "#Scholarscope_HighlightOrigin > p font br, #Scholarscope_HighlightContent > p font br {display: none!important;}",
       ".title-translate {display:block;}",
-      ".immersive-translate-target-inner br{display:none;}",
-      ".immersive-translate-target-wrapper {content-visibility:auto;}"
+      ".imt-target br {display:none;}",
+      ".imt-target {content-visibility:auto;}"
     ],
     "enableRichTranslate": true
   },
@@ -3817,8 +4166,8 @@ export const portedWebRules = [
       "font > br {display:none}"
     ],
     "additionalInjectedCss": [
-      "a,strong { max-height:unset;-webkit-line-clamp:unset;height:unset;white-space:unset; }",
-      "div,p,li,.item-box01,.news-con { height:unset;max-height:unset;-webkit-line-clamp:unset; }"
+      "a, strong { max-height:unset;-webkit-line-clamp:unset;height:unset;white-space:unset; }",
+      "div, p, li, .item-box01, .news-con { height:unset;max-height:unset;-webkit-line-clamp:unset; }"
     ]
   },
   {
@@ -3833,7 +4182,7 @@ export const portedWebRules = [
       ".date"
     ],
     "additionalInjectedCss": [
-      "a,.title,.abstract,.display-5,.top { max-height:unset;-webkit-line-clamp:unset;height:unset;white-space:unset; }"
+      "a, .title, .abstract, .display-5, .top { max-height:unset;-webkit-line-clamp:unset;height:unset;white-space:unset; }"
     ]
   },
   {
@@ -3875,6 +4224,27 @@ export const portedWebRules = [
     ]
   },
   {
+    "id": "v1-mercari",
+    "matches": [
+      "*://*.mercari.com/*"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
+    ]
+  },
+  {
     "id": "v1-qqmail",
     "matches": [
       "*://*.mail.qq.com/*"
@@ -3904,7 +4274,7 @@ export const portedWebRules = [
       "*://*.indeed.com/*"
     ],
     "additionalInjectedCss": [
-      "span,.css-19rjr9w.e1wnkr790 { max-height:unset;-webkit-line-clamp:unset;height:unset;white-space:unset; }"
+      "span, .css-19rjr9w.e1wnkr790 { max-height:unset;-webkit-line-clamp:unset;height:unset;white-space:unset; }"
     ]
   },
   {
@@ -3965,6 +4335,21 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       ".vrow.column { height:unset !important; }",
       ".body .board-article .article-list .list-table .vrow.column .vcol { width:unset !important; }"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -4004,7 +4389,7 @@ export const portedWebRules = [
       ".dstack-termy-has-copy"
     ],
     "additionalInjectedCss": [
-      ".md-sidebar__inner .immersive-translate-target-wrapper {display: inline-flex;}"
+      ".md-sidebar__inner .imt-target {display: inline-flex;}"
     ]
   },
   {
@@ -4078,6 +4463,21 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       ".story-info .item-description { overflow: scroll; }"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -4273,7 +4673,8 @@ export const portedWebRules = [
   {
     "id": "v1-zebrack-shueisha",
     "matches": [
-      "*://zebrack-comic.shueisha.*/*"
+      "*://zebrack-comic.shueisha.*/*",
+      "*://mangamillion.shueisha.co.jp/*"
     ],
     "additionalExcludeSelectors": [
       ".eAvsta_root"
@@ -4286,6 +4687,50 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       ".result .searchItem {height: auto!important;}"
+    ]
+  },
+  {
+    "id": "v1-news.talos-web",
+    "matches": [
+      "*://news.talos-web.com/*"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
+    ]
+  },
+  {
+    "id": "v1-kemono",
+    "matches": [
+      "*://kemono.su/*",
+      "*://kemono.cr/*",
+      "*://pawchive.pw/*"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -4365,6 +4810,27 @@ export const portedWebRules = [
     ],
     "additionalMutationExcludeSelectors": [
       ".stream_comment"
+    ]
+  },
+  {
+    "id": "v1-writing.com",
+    "matches": [
+      "*://writing.com/*"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -4457,7 +4923,7 @@ export const portedWebRules = [
       "article p span"
     ],
     "additionalInjectedCss": [
-      "font.immersive-translate-target-wrapper > br {display:none;}"
+      "font.imt-target > br {display:none;}"
     ]
   },
   {
@@ -4474,7 +4940,8 @@ export const portedWebRules = [
     "id": "v1-hbomax",
     "matches": [
       "*://play.max.com/*",
-      "*://play.hbomax.com/*"
+      "*://play.hbomax.com/*",
+      "*://www.hbomax.com/*"
     ],
     "additionalExcludeSelectors": [
       "[data-testid='playerContainer']",
@@ -4547,6 +5014,21 @@ export const portedWebRules = [
     ]
   },
   {
+    "id": "v1-linkedin-learning",
+    "matches": [
+      "*://www.linkedin.com/learning/*"
+    ],
+    "additionalExcludeSelectors": [
+      ".vjs-text-track-display"
+    ],
+    "additionalMutationExcludeSelectors": [
+      ".vjs-text-track-display *"
+    ],
+    "additionalInjectedCss": [
+      ".linked-area *, .e2049567 {max-height: unset !important;-webkit-line-clamp:unset;}"
+    ]
+  },
+  {
     "id": "v1-linkin",
     "matches": [
       "*://*.linkedin.com/*"
@@ -4558,7 +5040,7 @@ export const portedWebRules = [
       ".vjs-text-track-display *"
     ],
     "additionalInjectedCss": [
-      ".linked-area *,.e2049567 {max-height: unset !important;-webkit-line-clamp:unset;}"
+      ".linked-area *, .e2049567 {max-height: unset !important;-webkit-line-clamp:unset;}"
     ]
   },
   {
@@ -4687,8 +5169,14 @@ export const portedWebRules = [
     "matches": [
       "*://anthropic.skilljar.com/*"
     ],
+    "additionalExcludeSelectors": [
+      ".section-container.tabs > section > .title"
+    ],
     "additionalInjectedCss": [
-      ".lesson-modular {height:unset;}"
+      ".lesson-modular {height:unset;}",
+      "#curriculum-list .lesson-modular {height:auto!important;}",
+      "#curriculum-list .lesson-modular .lesson-row {height:auto!important;width:100%;}",
+      "#curriculum-list .lesson-modular .title {position:static!important;height:auto!important;width:auto!important;white-space:normal!important;margin-left:44px;}"
     ]
   },
   {
@@ -4697,18 +5185,7 @@ export const portedWebRules = [
       "*://www.orchestraltools.com/*"
     ],
     "injectedCss": [
-      ".immersive-translate-target-wrapper *, .immersive-translate-target-wrapper {font-size: inherit !important;}"
-    ]
-  },
-  {
-    "id": "v1-bank",
-    "matches": [
-      "*://xfb.nbcb.com.cn/*"
-    ],
-    "additionalExtraBlockSelectors": [
-      ".ibm, .ibt",
-      ".cell-box",
-      "[role=tab]"
+      ".imt-target *, .imt-target {font-size: inherit !important;}"
     ]
   },
   {
@@ -4735,12 +5212,10 @@ export const portedWebRules = [
       "*://streameeeeee.site/*"
     ],
     "additionalExcludeSelectors": [
-      ".jw-wrapper",
-      "#immersive-translate-caption-window"
+      ".jw-wrapper"
     ],
     "additionalMutationExcludeSelectors": [
-      ".jw-wrapper *",
-      "#immersive-translate-caption-window *"
+      ".jw-wrapper *"
     ],
     "mainFrameMinTextCount": 0
   },
@@ -4763,12 +5238,10 @@ export const portedWebRules = [
       "*://*.crunchyroll.com/*"
     ],
     "additionalExcludeSelectors": [
-      "#vilos",
-      "#immersive-translate-caption-window"
+      "#vilos"
     ],
     "additionalMutationExcludeSelectors": [
-      "#vilos *",
-      "#immersive-translate-caption-window *"
+      "#vilos *"
     ],
     "mainFrameMinTextCount": 0
   },
@@ -4778,12 +5251,10 @@ export const portedWebRules = [
       "*://*.osmosis.org/*"
     ],
     "additionalExcludeSelectors": [
-      "#video-player-container",
-      "#immersive-translate-caption-window"
+      "#video-player-container"
     ],
     "additionalMutationExcludeSelectors": [
-      "#video-player-container *",
-      "#immersive-translate-caption-window *"
+      "#video-player-container *"
     ],
     "mainFrameMinTextCount": 0
   },
@@ -4793,12 +5264,10 @@ export const portedWebRules = [
       "*://*.pbs.org/*"
     ],
     "additionalExcludeSelectors": [
-      ".wrapper",
-      "#immersive-translate-caption-window"
+      ".wrapper"
     ],
     "additionalMutationExcludeSelectors": [
-      ".wrapper *",
-      "#immersive-translate-caption-window *"
+      ".wrapper *"
     ],
     "mainFrameMinTextCount": 0
   },
@@ -4808,24 +5277,16 @@ export const portedWebRules = [
       "*://internetfundamentals.com/*"
     ],
     "additionalExcludeSelectors": [
-      "#vjs_video_3",
-      "#immersive-translate-caption-window"
+      "#vjs_video_3"
     ],
     "additionalMutationExcludeSelectors": [
-      "#vjs_video_3 *",
-      "#immersive-translate-caption-window *"
+      "#vjs_video_3 *"
     ]
   },
   {
     "id": "v1-mgtv",
     "matches": [
       "*://w.mgtv.com/*"
-    ],
-    "additionalExcludeSelectors": [
-      "#immersive-translate-caption-window"
-    ],
-    "additionalMutationExcludeSelectors": [
-      "#immersive-translate-caption-window *"
     ],
     "mainFrameMinTextCount": 0
   },
@@ -4836,12 +5297,6 @@ export const portedWebRules = [
     ],
     "selectorMatches": [
       "iframe[src*='player.hotmart.com']"
-    ],
-    "additionalExcludeSelectors": [
-      "#immersive-translate-caption-window"
-    ],
-    "additionalMutationExcludeSelectors": [
-      "#immersive-translate-caption-window *"
     ],
     "mainFrameMinTextCount": 0
   },
@@ -4885,27 +5340,32 @@ export const portedWebRules = [
     ]
   },
   {
-    "id": "v1-docubay",
+    "id": "v1-backrooms-wiki",
     "matches": [
-      "*://www.docubay.com/*"
+      "*://backrooms-wiki.wikidot.com/*"
     ],
-    "additionalExcludeSelectors": [
-      "#immersive-translate-caption-window"
-    ],
-    "additionalMutationExcludeSelectors": [
-      "#immersive-translate-caption-window *"
+    "stayOriginalTags": [
+      "CODE",
+      "KBD",
+      "IMG",
+      "SUP",
+      "SUB",
+      "SAMP",
+      "math",
+      "semantics",
+      "mrow",
+      "mo",
+      "mfrac",
+      "msup",
+      "mi",
+      "mn",
+      "msqrt"
     ]
   },
   {
     "id": "v1-hubspotvideo",
     "matches": [
       "*://*.hubspotvideo.com/*"
-    ],
-    "additionalExcludeSelectors": [
-      "#immersive-translate-caption-window"
-    ],
-    "additionalMutationExcludeSelectors": [
-      "#immersive-translate-caption-window *"
     ],
     "mainFrameMinTextCount": 0
   },
@@ -5063,6 +5523,7 @@ export const portedWebRules = [
     "id": "v1-player.vimeo",
     "matches": [
       "https://player.vimeo.com/video/*",
+      "https://embed.vhx.tv/videos/*",
       "*://www.physeo.com/*"
     ],
     "selectorMatches": [
@@ -5113,18 +5574,6 @@ export const portedWebRules = [
     ]
   },
   {
-    "id": "v1-comsol",
-    "matches": [
-      "*://*.comsol.com/*"
-    ],
-    "additionalExcludeSelectors": [
-      "#immersive-translate-caption-window"
-    ],
-    "additionalMutationExcludeSelectors": [
-      "#immersive-translate-caption-window *"
-    ]
-  },
-  {
     "id": "v1-codewithchris",
     "matches": [
       "*://learn.codewithchris.com/*",
@@ -5158,7 +5607,8 @@ export const portedWebRules = [
     "matches": [
       "*://*.edx.org/*",
       "*://courses.mitxonline.mit.edu/*",
-      "*://courses.learn.mit.edu/*"
+      "*://courses.learn.mit.edu/*",
+      "*://learn.learn.nvidia.com/*"
     ],
     "additionalExcludeSelectors": [
       ".closed-captions",
@@ -5226,12 +5676,10 @@ export const portedWebRules = [
       "*://www.zdf.de/*"
     ],
     "additionalExcludeSelectors": [
-      ".zdfplayer-video-container",
-      "#immersive-translate-caption-window"
+      ".zdfplayer-video-container"
     ],
     "additionalMutationExcludeSelectors": [
-      ".zdfplayer-video-container *",
-      "#immersive-translate-caption-window *"
+      ".zdfplayer-video-container *"
     ]
   },
   {
@@ -5495,7 +5943,7 @@ export const portedWebRules = [
       "*://www.orvehogar.com/*"
     ],
     "injectedCss": [
-      "h3.vtex-product-summary-2-x-productNameContainer{height: unset!important;}"
+      "h3.vtex-product-summary-2-x-productNameContainer {height: unset!important;}"
     ]
   },
   {
@@ -5516,12 +5964,10 @@ export const portedWebRules = [
       "*://*.dr.dk/*"
     ],
     "additionalExcludeSelectors": [
-      ".vjs-text-track-display > div",
-      "#immersive-translate-caption-window"
+      ".vjs-text-track-display > div"
     ],
     "additionalMutationExcludeSelectors": [
-      ".vjs-text-track-display > div *",
-      "#immersive-translate-caption-window *"
+      ".vjs-text-track-display > div *"
     ]
   },
   {
@@ -5530,12 +5976,10 @@ export const portedWebRules = [
       "*://tv.nrk.no/*"
     ],
     "additionalExcludeSelectors": [
-      "tv-player[data-testid=\"tv-player\"]",
-      "#immersive-translate-caption-window"
+      "tv-player[data-testid=\"tv-player\"]"
     ],
     "additionalMutationExcludeSelectors": [
-      "tv-player[data-testid=\"tv-player\"] *",
-      "#immersive-translate-caption-window *"
+      "tv-player[data-testid=\"tv-player\"] *"
     ]
   },
   {
@@ -5544,12 +5988,10 @@ export const portedWebRules = [
       "*://iframe.mediadelivery.net/*"
     ],
     "additionalExcludeSelectors": [
-      ".plyr__captions",
-      "#immersive-translate-caption-window"
+      ".plyr__captions"
     ],
     "additionalMutationExcludeSelectors": [
-      ".plyr__captions *",
-      "#immersive-translate-caption-window *"
+      ".plyr__captions *"
     ],
     "mainFrameMinTextCount": 0
   },
@@ -5559,36 +6001,10 @@ export const portedWebRules = [
       "*://tver.jp/*"
     ],
     "additionalExcludeSelectors": [
-      "div[class*=\"player_container\"]",
-      "#immersive-translate-caption-window"
+      "div[class*=\"player_container\"]"
     ],
     "additionalMutationExcludeSelectors": [
-      "div[class*=\"player_container\"] *",
-      "#immersive-translate-caption-window *"
-    ]
-  },
-  {
-    "id": "v1-aljazeera",
-    "matches": [
-      "*://www.aljazeera.com/*"
-    ],
-    "additionalExcludeSelectors": [
-      "#immersive-translate-caption-window"
-    ],
-    "additionalMutationExcludeSelectors": [
-      "#immersive-translate-caption-window *"
-    ]
-  },
-  {
-    "id": "v1-arte",
-    "matches": [
-      "*://www.arte.tv/*"
-    ],
-    "additionalExcludeSelectors": [
-      "#immersive-translate-caption-window"
-    ],
-    "additionalMutationExcludeSelectors": [
-      "#immersive-translate-caption-window *"
+      "div[class*=\"player_container\"] *"
     ]
   },
   {
@@ -5596,11 +6012,20 @@ export const portedWebRules = [
     "matches": [
       "*://updraft.cyfrin.io/*"
     ],
-    "additionalExcludeSelectors": [
-      "#immersive-translate-caption-window"
-    ],
-    "additionalMutationExcludeSelectors": [
-      "#immersive-translate-caption-window *"
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ],
     "mainFrameMinTextCount": 0
   },
@@ -5610,12 +6035,10 @@ export const portedWebRules = [
       "*://learning.sap.com/*"
     ],
     "additionalExcludeSelectors": [
-      ".playkit-subtitles",
-      "#immersive-translate-caption-window"
+      ".playkit-subtitles"
     ],
     "additionalMutationExcludeSelectors": [
-      ".playkit-subtitles",
-      "#immersive-translate-caption-window *"
+      ".playkit-subtitles"
     ]
   },
   {
@@ -5624,12 +6047,10 @@ export const portedWebRules = [
       "*://www.feynmanlectures.caltech.edu/*"
     ],
     "additionalExcludeSelectors": [
-      ".videoview",
-      "#immersive-translate-caption-window"
+      ".videoview"
     ],
     "additionalMutationExcludeSelectors": [
-      ".videoview",
-      "#immersive-translate-caption-window *"
+      ".videoview"
     ]
   },
   {
@@ -5676,6 +6097,20 @@ export const portedWebRules = [
       ".mdc-list-item__primary-text"
     ],
     "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "PRE",
+      "WBR",
+      "RT",
+      "RP",
+      "META",
       "mat-tooltip-component"
     ],
     "isTranslateTitle": false
@@ -5749,7 +6184,7 @@ export const portedWebRules = [
       ".ltx_authors",
       ".ltx_bibliography"
     ],
-    "enableRichTranslate": false
+    "enableRichTranslate": true
   },
   {
     "id": "v1-ar5iv",
@@ -5768,7 +6203,7 @@ export const portedWebRules = [
     "additionalExtraBlockSelectors": [
       ".ltx_p"
     ],
-    "enableRichTranslate": false
+    "enableRichTranslate": true
   },
   {
     "id": "v1-jstor",
@@ -5784,7 +6219,7 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       ".card__heading { -webkit-line-clamp:unset; }",
-      "search-results-vue-pharos-image-card,search-ui-pharos-image-card { display:flex; }",
+      "search-results-vue-pharos-image-card, search-ui-pharos-image-card { display:flex; }",
       "search-results-vue-pharos-link { display:inline; }"
     ]
   },
@@ -5834,7 +6269,7 @@ export const portedWebRules = [
       "*://*.peacocktv.com/*"
     ],
     "injectedCss": [
-      ".video-player__subtitles__line > font,.video-player__subtitles__line:only-child{display:block;}"
+      ".video-player__subtitles__line > font, .video-player__subtitles__line:only-child {display:block;}"
     ]
   },
   {
@@ -5863,7 +6298,7 @@ export const portedWebRules = [
       ".crumbs"
     ],
     "additionalInjectedCss": [
-      ".feed-block-title { height:unset; }"
+      ".feed-block-title { height:unset }"
     ]
   },
   {
@@ -5882,7 +6317,7 @@ export const portedWebRules = [
       ".reds-sticky"
     ],
     "additionalInjectedCss": [
-      "a.title { -webkit-line-clamp:3; }"
+      "a.title { -webkit-line-clamp:3 }"
     ],
     "blockMinTextCount": 6
   },
@@ -5896,21 +6331,35 @@ export const portedWebRules = [
     ]
   },
   {
-    "id": "v1-notateslaapp",
-    "matches": [
-      "*://www.notateslaapp.com/*"
-    ],
-    "additionalExtraBlockSelectors": [
-      ".nav > *"
-    ]
-  },
-  {
     "id": "v1-eightfold",
     "matches": [
       "*://*.eightfold.ai/*"
     ],
     "injectedCss": [
-      ".flexbox{width:100%}"
+      ".flexbox {width:100%}"
+    ]
+  },
+  {
+    "id": "v1-chub.ai",
+    "matches": [
+      "*://chub.ai/*"
+    ],
+    "stayOriginalTags": [
+      "KBD",
+      "TT",
+      "IMG",
+      "SUP",
+      "SUB",
+      "SAMP",
+      "math",
+      "semantics",
+      "mrow",
+      "mo",
+      "mfrac",
+      "msup",
+      "mi",
+      "mn",
+      "msqrt"
     ]
   },
   {
@@ -5947,7 +6396,7 @@ export const portedWebRules = [
       ".info_find a"
     ],
     "additionalInjectedCss": [
-      ".text,.title_post,.text_post,p,strong,div { -webkit-line-clamp:unset;max-height:unset;height:unset; }"
+      ".text, .title_post, .text_post, p, strong, div { -webkit-line-clamp:unset;max-height:unset;height:unset; }"
     ]
   },
   {
@@ -5987,8 +6436,8 @@ export const portedWebRules = [
       ".tooltip"
     ],
     "additionalInjectedCss": [
-      ".immersive-translate-target-inner .tooltiptext {display: none;}",
-      ".immersive-translate-target-inner .tooltip {cursor:pointer;border-bottom:unset;}"
+      ".imt-target .tooltiptext {display: none;}",
+      ".imt-target .tooltip {cursor:pointer;border-bottom:unset;}"
     ]
   },
   {
@@ -6011,6 +6460,22 @@ export const portedWebRules = [
     "additionalExcludeSelectors": [
       ".articleHeaderDropzone2",
       "header"
+    ],
+    "stayOriginalTags": [
+      "CODE",
+      "KBD",
+      "TT",
+      "IMG",
+      "SAMP",
+      "math",
+      "semantics",
+      "mrow",
+      "mo",
+      "mfrac",
+      "msup",
+      "mi",
+      "mn",
+      "msqrt"
     ]
   },
   {
@@ -6046,6 +6511,23 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       "sub {line-height: unset !important;}"
+    ],
+    "stayOriginalTags": [
+      "CODE",
+      "KBD",
+      "TT",
+      "IMG",
+      "SUP",
+      "SAMP",
+      "math",
+      "semantics",
+      "mrow",
+      "mo",
+      "mfrac",
+      "msup",
+      "mi",
+      "mn",
+      "msqrt"
     ]
   },
   {
@@ -6111,9 +6593,41 @@ export const portedWebRules = [
       "#chat-messages > .group:not(:first-child) .font-display *"
     ],
     "additionalInjectedCss": [
-      ".immersive-translate-target-wrapper br {display:none;}",
+      ".imt-target br {display:none;}",
       "[imt-state=dual] .prose p {margin:0;}",
-      ".swiper,.rah-static,[class*=max-h],.line-clamp-1 { overflow:scroll;-webkit-line-clamp:unset; }"
+      ".swiper, .rah-static, [class*=max-h], .line-clamp-1 { overflow:scroll;-webkit-line-clamp:unset; }"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
+    ],
+    "stayOriginalTags": [
+      "KBD",
+      "TT",
+      "IMG",
+      "SUP",
+      "SUB",
+      "SAMP",
+      "math",
+      "semantics",
+      "mrow",
+      "mo",
+      "mfrac",
+      "msup",
+      "mi",
+      "mn",
+      "msqrt"
     ]
   },
   {
@@ -6138,6 +6652,21 @@ export const portedWebRules = [
       ".question-intr",
       ".language-list",
       ".question-oi"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -6189,9 +6718,9 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       ".multiline-clamp { display: flex!important;flex-direction: column; }",
-      ".headings__title,.powerswoosh__title,[data-testid=truncate-text] {-webkit-line-clamp:unset!important;}",
+      ".headings__title, .powerswoosh__title, [data-testid=truncate-text] {-webkit-line-clamp:unset!important;}",
       ".show-artwork {height:fit-content!important;}",
-      ".powerswoosh__lockup-details-container,.powerswoosh__chin,[data-testid=amp-review__text] {max-height:unset!important;height:unset!important;}",
+      ".powerswoosh__lockup-details-container, .powerswoosh__chin, [data-testid=amp-review__text] {max-height:unset!important;height:unset!important;}",
       ".episode-hero__overlay {overflow:auto!important;}",
       "ul .multiline-clamp {display:unset!important;}"
     ]
@@ -6216,7 +6745,7 @@ export const portedWebRules = [
       ".doxygen-awesome-fragment-wrapper"
     ],
     "additionalInjectedCss": [
-      ".textblock p > font{display:flex;}"
+      ".textblock p > font {display:flex;}"
     ]
   },
   {
@@ -6331,7 +6860,7 @@ export const portedWebRules = [
       "*://about.webtoon.com/*"
     ],
     "additionalInjectedCss": [
-      ".immersive-translate-target-wrapper {font-size: initial;}"
+      ".imt-target {font-size: initial;}"
     ]
   },
   {
@@ -6368,13 +6897,28 @@ export const portedWebRules = [
       "*://www.xgo.ing/*"
     ],
     "additionalInjectedCss": [
-      "[class*='line-clamp']{-webkit-line-clamp:unset !important;}"
+      "[class*='line-clamp'] {-webkit-line-clamp:unset !important;}"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
     "id": "v1-nebula.starbreeze",
     "matches": [
-      "https://nebula.starbreeze.com/support*"
+      "https://nebula.starbreeze.com/support"
     ],
     "additionalInjectedCss": [
       "main section>div {overflow-y:scroll !important;}",
@@ -6398,7 +6942,7 @@ export const portedWebRules = [
       "*://balthild.github.io/*"
     ],
     "additionalInjectedCss": [
-      ".immersive-translate-target-wrapper [aria-hidden=true] {display:none;}"
+      ".imt-target [aria-hidden=true] {display:none;}"
     ]
   },
   {
@@ -6417,7 +6961,7 @@ export const portedWebRules = [
       "*://web3.fireverseai.com/*"
     ],
     "additionalInjectedCss": [
-      ".immersive-translate-target-wrapper, .immersive-translate-target-translation-block-wrapper, .immersive-translate-target-inner { font-size: unset; }"
+      ".imt-target { font-size: unset; }"
     ]
   },
   {
@@ -6469,7 +7013,7 @@ export const portedWebRules = [
       "*://www.sakura.fm/*"
     ],
     "additionalInjectedCss": [
-      ".immersive-translate-target-wrapper, .immersive-translate-target-translation-block-wrapper, .immersive-translate-target-inner span { opacity: 1 !important; }"
+      ".imt-target, .imt-target span { opacity: 1 !important; }"
     ]
   },
   {
@@ -6574,9 +7118,9 @@ export const portedWebRules = [
       "[prokoexpansiontextblock]"
     ],
     "additionalInjectedCss": [
-      ".lesson-video-banner-skip,.lesson-title,.lesson-content,.course-card__details {height:unset!important;overflow:scroll;}",
-      "[class*='clamp'],.course-card__description{-webkit-line-clamp:unset!important;overflow:unset;}",
-      "proko-button{z-index:1;}",
+      ".lesson-video-banner-skip, .lesson-title, .lesson-content, .course-card__details {height:unset!important;overflow:scroll;}",
+      "[class*='clamp'], .course-card__description {-webkit-line-clamp:unset!important;overflow:unset;}",
+      "proko-button {z-index:1;}",
       ".truncate {white-space:unset;}"
     ],
     "isTransformPreTagNewLine": true
@@ -6623,7 +7167,7 @@ export const portedWebRules = [
       "[class*='multi--price']"
     ],
     "additionalInjectedCss": [
-      "[class*='multi--title'],.G7dOC {-webkit-line-clamp:unset;}"
+      "[class*='multi--title'], .G7dOC {-webkit-line-clamp:unset;}"
     ]
   },
   {
@@ -6672,7 +7216,7 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       "li {height:unset!important;}",
-      ".big_box,article .text,article .title {height:unset!important;}"
+      ".big_box, article .text, article .title {height:unset!important;}"
     ]
   },
   {
@@ -6694,6 +7238,21 @@ export const portedWebRules = [
       "p.user > a",
       "div#collector > div > div[style^='padding-left'] > a",
       "div#info a"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -6706,6 +7265,21 @@ export const portedWebRules = [
       ".ww_conversation_list",
       ".good-entershop",
       ".site-nav-bd-l"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -6735,8 +7309,8 @@ export const portedWebRules = [
       ".b-mem-post__title"
     ],
     "additionalInjectedCss": [
-      ".b-mem__inner .b-mem-post:first-child h3{-webkit-line-clamp: 2;}",
-      ".b-mem__inner .b-mem-post:first-child .b-mem-post__excerpt{display:inline;}"
+      ".b-mem__inner .b-mem-post:first-child h3 {-webkit-line-clamp: 2;}",
+      ".b-mem__inner .b-mem-post:first-child .b-mem-post__excerpt {display:inline;}"
     ]
   },
   {
@@ -6758,15 +7332,6 @@ export const portedWebRules = [
     ],
     "additionalExcludeSelectors": [
       ".et_pb_main_blurb_image"
-    ]
-  },
-  {
-    "id": "v1-qidian",
-    "matches": [
-      "*://www.qidian.com/*"
-    ],
-    "additionalExtraBlockSelectors": [
-      ".type-list a"
     ]
   },
   {
@@ -6829,9 +7394,9 @@ export const portedWebRules = [
     "matches": [
       "*://ya.ru/*"
     ],
-    "injectedCss": [
+    "additionalInjectedCss": [
       ".MMImage-Origin {display:none;}",
-      ".MMImageContainer,.MMImageContainer > img {pointer-events:unset!important;}"
+      ".MMImageContainer, .MMImageContainer > img {pointer-events:unset!important;}"
     ]
   },
   {
@@ -6867,7 +7432,7 @@ export const portedWebRules = [
       "[class='text-xs text-gray-500']"
     ],
     "additionalInjectedCss": [
-      ".line-clamp-3 { -webkit-line-clamp: unset; }"
+      ".line-clamp-3 { -webkit-line-clamp: unset }"
     ]
   },
   {
@@ -6888,7 +7453,7 @@ export const portedWebRules = [
       "h1.home-hero"
     ],
     "additionalInjectedCss": [
-      ".immersive-translate-target-wrapper, .immersive-translate-target-wrapper *{color:unset!important;}"
+      ".imt-target, .imt-target * {color:unset!important;}"
     ]
   },
   {
@@ -6907,7 +7472,7 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       "[imt-state=dual] .styled-scrollbar ul li ul li ul li ul li a {white-space:nowrap!important;}",
-      "[imt-state=dual] .styled-scrollbar ul li font.immersive-translate-target-wrapper {text-align: right;width: 100%;}"
+      "[imt-state=dual] .styled-scrollbar ul li font.imt-target {text-align: right;width: 100%;}"
     ]
   },
   {
@@ -6955,7 +7520,7 @@ export const portedWebRules = [
       ".w-display-card-extra"
     ],
     "additionalInjectedCss": [
-      ".display-card-title,.display-card-title * {height:unset!important;-webkit-line-clamp:unset!important;}"
+      ".display-card-title, .display-card-title * {height:unset!important;-webkit-line-clamp:unset!important;}"
     ]
   },
   {
@@ -6995,9 +7560,9 @@ export const portedWebRules = [
       "*://pytorch.org/*"
     ],
     "additionalExcludeSelectors": [
-      ".with-down-arrow",
       ".hello-bar",
-      "[data-cta='join']"
+      "[data-cta='join']",
+      ".with-down-arrow"
     ]
   },
   {
@@ -7006,7 +7571,7 @@ export const portedWebRules = [
       "*://www.1688.com/*"
     ],
     "additionalInjectedCss": [
-      "[class^='defaultSubNav'],[class^='loginButton'] {height:unset!important;}",
+      "[class^='defaultSubNav'], [class^='loginButton'] {height:unset!important;}",
       "[data-tracker='category'] > font {white-space:nowrap!important;}"
     ]
   },
@@ -7024,7 +7589,22 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       "[data-tid=m4b_overflow_text_multiply] {height:unset!important;-webkit-line-clamp:unset!important;}",
-      "[class^=replyText],[class^=productItemInfo],[class^=reviewText] {height:unset!important;-webkit-line-clamp:unset!important;}"
+      "[class^=replyText], [class^=productItemInfo], [class^=reviewText] {height:unset!important;-webkit-line-clamp:unset!important;}"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -7042,7 +7622,7 @@ export const portedWebRules = [
       "*://pinboard.in/*"
     ],
     "additionalInjectedCss": [
-      "div.blurb_box,div.homepage_quad,div.signup_button {height: unset !important;}",
+      "div.blurb_box, div.homepage_quad, div.signup_button {height: unset !important;}",
       "h1.magazine_title {line-height: 1.2 !important;}"
     ]
   },
@@ -7066,16 +7646,7 @@ export const portedWebRules = [
       ".entry-card-title,.entry-card-snippet"
     ],
     "additionalInjectedCss": [
-      ".entry-card-title,.entry-card-snippet { -webkit-line-clamp: unset!important; max-height: unset!important;}"
-    ]
-  },
-  {
-    "id": "v1-docs-tutorials",
-    "matches": [
-      "*://docs.pytorch.org/*"
-    ],
-    "additionalExtraBlockSelectors": [
-      ".tutorial-filter"
+      ".entry-card-title, .entry-card-snippet { -webkit-line-clamp: unset!important; max-height: unset!important;}"
     ]
   },
   {
@@ -7086,16 +7657,17 @@ export const portedWebRules = [
     ],
     "additionalExcludeSelectors": [
       ".product-card__tip--sale",
+      "[data-widget='webStickyProducts']",
       ".price,[class^=priceWrap]",
       ".j-big-media-placements-block",
       "[class^='priceBlock'],[class^='product-card__rating'],[class^=productLinePrice],[class^=sizesList]",
       ".c35_3_16-a0,.pdp_jb1,.b5_6_3-a3,.tsHeadline600Large,.tsHeadline500Medium"
     ],
     "additionalInjectedCss": [
-      ".product-page,.comment-card,.comment-card__message {block-size:unset!important;}",
-      "[class^=supplierName],[class^=supplierName] * {white-space:unset;}",
+      ".product-page, .comment-card, .comment-card__message {block-size:unset!important;}",
+      "[class^=supplierName], [class^=supplierName] * {white-space:unset;}",
       "[class*=categoryLinkNav] {width:min-content;}",
-      ".bq03_5_3-a6,.bq03_5_3-a5,.a2p5_6_9-a0 {-webkit-line-clamp:unset!important;height:unset!important;}"
+      ".bq03_5_3-a6, .bq03_5_3-a5, .a2p5_6_9-a0 {-webkit-line-clamp:unset!important;height:unset!important;}"
     ]
   },
   {
@@ -7120,12 +7692,10 @@ export const portedWebRules = [
       "*://www.graphpad.com/*"
     ],
     "additionalExcludeSelectors": [
-      "div[data-handle='captions']",
-      "#immersive-translate-caption-window"
+      "div[data-handle='captions']"
     ],
     "additionalMutationExcludeSelectors": [
-      "div[data-handle='captions'] *",
-      "#immersive-translate-caption-window *"
+      "div[data-handle='captions'] *"
     ],
     "mainFrameMinTextCount": 0
   },
@@ -7147,12 +7717,10 @@ export const portedWebRules = [
       ".wistia_embed"
     ],
     "additionalExcludeSelectors": [
-      "div[data-handle='captions']",
-      "#immersive-translate-caption-window"
+      "div[data-handle='captions']"
     ],
     "additionalMutationExcludeSelectors": [
-      "div[data-handle='captions'] *",
-      "#immersive-translate-caption-window *"
+      "div[data-handle='captions'] *"
     ],
     "mainFrameMinTextCount": 0
   },
@@ -7164,7 +7732,7 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       ".product_name {-webkit-line-clamp: unset!important;}",
       ".lists_goods_content > div {height: unset!important; min-height: 76px}",
-      ".immersive-translate-target-inner {font-family: sans-serif !important;}"
+      ".imt-target {font-family: sans-serif !important;}"
     ]
   },
   {
@@ -7256,6 +7824,21 @@ export const portedWebRules = [
     ],
     "additionalInjectedCss": [
       ".erGJuk {max-height:unset!important;}"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -7285,6 +7868,23 @@ export const portedWebRules = [
     "additionalExcludeSelectors": [
       "p.marginRight10",
       "p.marginLeft10"
+    ],
+    "stayOriginalTags": [
+      "KBD",
+      "TT",
+      "IMG",
+      "SUP",
+      "SUB",
+      "SAMP",
+      "math",
+      "semantics",
+      "mrow",
+      "mo",
+      "mfrac",
+      "msup",
+      "mi",
+      "mn",
+      "msqrt"
     ]
   },
   {
@@ -7304,6 +7904,27 @@ export const portedWebRules = [
     "additionalExcludeSelectors": [
       ".monaco-mouse-cursor-text",
       ".challenge-preview"
+    ]
+  },
+  {
+    "id": "v1-kemono.cr",
+    "matches": [
+      "*://kemono.cr/*"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ]
   },
   {
@@ -7502,7 +8123,7 @@ export const portedWebRules = [
       "a[class='text-[#d7dadc] font-medium hover:underline']"
     ],
     "additionalInjectedCss": [
-      "[class*='line-clamp']{-webkit-line-clamp:unset !important;}"
+      "[class*='line-clamp'] {-webkit-line-clamp:unset !important;}"
     ]
   },
   {
@@ -7534,10 +8155,22 @@ export const portedWebRules = [
     "mainFrameMinTextCount": 0
   },
   {
+    "id": "v1-megaplay",
+    "matches": [
+      "*://megaplay.buzz/*"
+    ],
+    "additionalExcludeSelectors": [
+      ".jw-wrapper"
+    ],
+    "additionalMutationExcludeSelectors": [
+      ".jw-wrapper *"
+    ],
+    "mainFrameMinTextCount": 0
+  },
+  {
     "id": "v1-common-vtt-jw",
     "matches": [
       "*://*.rottentomatoes.com/*",
-      "*://megaplay.buzz/*",
       "*://www.brighttalk.com/*"
     ],
     "additionalExcludeSelectors": [
@@ -7554,12 +8187,23 @@ export const portedWebRules = [
       "*://av.tib.eu/*"
     ],
     "additionalExcludeSelectors": [
-      ".video-js",
-      "#immersive-translate-caption-window"
+      ".video-js"
     ],
     "additionalMutationExcludeSelectors": [
-      ".video-js *",
-      "#immersive-translate-caption-window *"
+      ".video-js *"
+    ],
+    "mainFrameMinTextCount": 0
+  },
+  {
+    "id": "v1-kaltura",
+    "matches": [
+      "*://kaf.keats.kcl.ac.uk/*"
+    ],
+    "additionalExcludeSelectors": [
+      ".playkit-subtitles, .playkit-subtitles *"
+    ],
+    "additionalMutationExcludeSelectors": [
+      ".playkit-subtitles, .playkit-subtitles *"
     ],
     "mainFrameMinTextCount": 0
   },
@@ -7606,7 +8250,7 @@ export const portedWebRules = [
       "*://www.tripadvisor.com/*",
       "*://www.afreecatv.com/*",
       "*://getpocket.com/*",
-      "https://you.com/search*",
+      "https://you.com/search",
       "*://*.fiverr.com/*",
       "https://feeder.co/*",
       "*://time.com/*",
@@ -7615,7 +8259,8 @@ export const portedWebRules = [
       "*://dolmods.net/*",
       "*://detail.1688.com/*",
       "*://herdr.dev/*",
-      "*://sysu.bohrium.com/*"
+      "*://sysu.bohrium.com/*",
+      "*://impeccable.style/*"
     ],
     "excludeMatches": [
       "https://followin.io/*"
@@ -7629,7 +8274,7 @@ export const portedWebRules = [
       "[class*='paper-author'],[class*='paper-info']"
     ],
     "additionalInjectedCss": [
-      ".side_list a,.title a,.tit,.item-title {-webkit-line-clamp:unset!important;height:unset!important;}",
+      ".side_list a, .title a, .tit, .item-title {-webkit-line-clamp:unset!important;height:unset!important;}",
       "details {height:unset!important;}",
       ".product-title {height:unset!important;-webkit-line-clamp:unset!important;}",
       ".plugin-product-comment-content {height:unset!important;-webkit-line-clamp:unset!important;}",
@@ -7639,18 +8284,20 @@ export const portedWebRules = [
       "[class*='titleTypography'] {-webkit-line-clamp: unset !important;}",
       ".div-text-line-three { -webkit-line-clamp: unset; max-height: unset;}",
       ".data-title { -webkit-line-clamp: unset!important; max-height: unset!important;}",
-      ".paper-title,.search-result-abstract.folded,.list-group-item-mod h5 { -webkit-line-clamp: unset!important; max-height: unset!important;}",
-      ".kb-advanced-heading-link,.limited-text { -webkit-line-clamp: unset!important; max-height: unset!important;}",
-      ".entry-card-title,.entry-card-snippet { -webkit-line-clamp: unset!important; max-height: unset!important;}",
+      ".paper-title, .search-result-abstract.folded, .list-group-item-mod h5 { -webkit-line-clamp: unset!important; max-height: unset!important;}",
+      ".kb-advanced-heading-link, .limited-text { -webkit-line-clamp: unset!important; max-height: unset!important;}",
+      ".entry-card-title, .entry-card-snippet { -webkit-line-clamp: unset!important; max-height: unset!important;}",
       "span.line-clamp-2 { -webkit-line-clamp: unset!important; max-height: unset!important;}",
       ".css-1yo0yr8 {-webkit-line-clamp: unset!important; max-height: unset!important;}",
-      "[class*='line-clamp-'],[class*='line-clamp-'] font {white-space:unset!important;-webkit-line-clamp: unset!important; max-height: unset!important;}",
+      "[class*='line-clamp-'], [class*='line-clamp-'] font {white-space:unset!important;-webkit-line-clamp: unset!important; max-height: unset!important;}",
       ".product-card__brand-wrap {white-space:unset;}",
       ".card-recommend-oneImg article h4 {max-height:unset;-webkit-line-clamp:unset;}",
       ".description__4cb8a {max-height:unset;-webkit-line-clamp:unset;}",
       ".link-container {height:unset!important;-webkit-line-clamp:unset!important;}",
       ".plugin-desc {max-height:unset;-webkit-line-clamp:unset;}",
-      "[style*='max-height'] {max-height:unset!important;}"
+      "[style*='max-height'] {max-height:unset!important;}",
+      "[data-hero-proof] .hero-proof-stage, [data-hero-proof] .hero-proof-panel:not([hidden]) {height:auto!important;display:grid!important;}[data-hero-proof] .hero-proof-panel,[data-hero-proof] .hero-proof-layer,[data-hero-proof] .hero-proof-canvas{position:relative!important;grid-area:1/1!important;}[data-hero-proof] .hero-proof-canvas>article{height:auto!important;min-height:var(--proof-card-h);}[data-hero-proof] .proof-polish footer{flex-wrap:wrap!important;}",
+      ".why-pm-lines > li > .imt-target {grid-column:2;}"
     ]
   },
   {
@@ -7660,10 +8307,41 @@ export const portedWebRules = [
     ],
     "selectors": [
       ".chat__inbox_item_text_ordinary",
-      ".ivu-tooltip [title]"
+      ".ivu-tooltip [title]",
+      ".text-message__text"
     ],
     "additionalInjectedCss": [
       "._ss_2FLBr4_u {height:unset!important;}"
+    ]
+  },
+  {
+    "id": "v1-luogu",
+    "matches": [
+      "*://www.luogu.com.cn/*"
+    ],
+    "additionalExcludeSelectors": [
+      ".problem-block-actions"
+    ]
+  },
+  {
+    "id": "v1-atcoder",
+    "matches": [
+      "*://atcoder.jp/*"
+    ],
+    "additionalExcludeSelectors": [
+      ".navbar-right > li > a:has(.glyphicon-cog)"
+    ],
+    "additionalStayOriginalSelectors": [
+      "#task-statement var"
+    ]
+  },
+  {
+    "id": "v1-qt-docs",
+    "matches": [
+      "*://doc.qt.io/*"
+    ],
+    "additionalStayOriginalSelectors": [
+      "article p i[translate=no]"
     ]
   },
   {
@@ -7681,13 +8359,28 @@ export const portedWebRules = [
       "*://docs.stripe.com/*"
     ],
     "additionalInjectedCss": [
-      ".immersive-translate-target-translation-block-wrapper {display: inline !important;}"
+      ".imt-target {display: inline !important;}"
     ]
   },
   {
     "id": "v1-presitecolumn",
     "matches": [
       "*://man7.org/*"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ],
     "isTransformPreTagNewLine": true
   },
@@ -7697,13 +8390,15 @@ export const portedWebRules = [
       "*://macro.com/*",
       "*://silverbullet.md/*",
       "*://m.munpia.com/*",
-      "*://followin.io/*"
+      "*://followin.io/*",
+      "*://jobs.gem.com/*"
     ],
     "likePreSelectors": [
       "[data-block-type=md] [style^=scrollbar-gutter]",
       "#sb-main",
       ".content article",
-      "#article-content .whitespace-pre-wrap"
+      "#article-content .whitespace-pre-wrap",
+      "[class^='jobPostingContent-'] [class^='typography-']"
     ],
     "isTransformPreTagNewLine": true
   },
@@ -7724,6 +8419,21 @@ export const portedWebRules = [
     "additionalMutationExcludeSelectors": [
       "body"
     ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
+    ],
     "isTransformPreTagNewLine": true
   },
   {
@@ -7741,8 +8451,8 @@ export const portedWebRules = [
     "additionalInjectedCss": [
       "#main-content {overflow:unset;}",
       ".TextImage--inner {overflow:auto !important;}",
-      "body{overflow-y:scroll!important;}",
-      "li.expanded > div{ overflow:scroll; }",
+      "body {overflow-y:scroll!important;}",
+      "li.expanded > div { overflow:scroll; }",
       ".book_list ul li { height: unset !important; overflow: visible !important; }",
       "#tabs-content-wrap {overflow:scroll;}",
       ".ReactVirtualized__Grid__innerScrollContainer {overflow:scroll!important;}",
@@ -7802,10 +8512,27 @@ export const portedWebRules = [
       "*://man.uex.se/*",
       "*://www.dove.com/*",
       "*://phrack.org/*",
-      "*://m.munpia.com/*"
+      "*://m.munpia.com/*",
+      "*://archive.cardbox.moe/*",
+      "https://mods.factorio.com/mod/*/changelog"
     ],
     "selectorMatches": [
       "pre.changelog"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ],
     "isTransformPreTagNewLine": true
   },
@@ -7820,6 +8547,38 @@ export const portedWebRules = [
     ],
     "likePreSelectors": [
       "CODE"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
+    ],
+    "stayOriginalTags": [
+      "KBD",
+      "TT",
+      "IMG",
+      "SUP",
+      "SUB",
+      "SAMP",
+      "math",
+      "semantics",
+      "mrow",
+      "mo",
+      "mfrac",
+      "msup",
+      "mi",
+      "mn",
+      "msqrt"
     ],
     "isTransformPreTagNewLine": true
   },
@@ -7923,7 +8682,8 @@ export const portedWebRules = [
       "*://scispace.com/*",
       "*://ww2.mathworks.cn/*",
       "*://paragon-eu.amazon.com/*",
-      "*://academy.openai.com/*"
+      "*://academy.openai.com/*",
+      "*://www.cambodia.drivexam.com/*"
     ],
     "excludeMatches": [
       "*://eproofing.springer.com/*/journals/*"
@@ -7943,6 +8703,21 @@ export const portedWebRules = [
       ".ProseMirror[translate=no]",
       "#mainWrapper[translate=no]",
       "body.notranslate"
+    ],
+    "excludeTags": [
+      "TITLE",
+      "LINK",
+      "SCRIPT",
+      "STYLE",
+      "TEXTAREA",
+      "SVG",
+      "G",
+      "NOSCRIPT",
+      "BASE",
+      "WBR",
+      "RT",
+      "RP",
+      "META"
     ],
     "isTransformPreTagNewLine": true
   }

@@ -302,4 +302,52 @@ describe("paragraph scanner rules", () => {
     expect(paragraphs[0]?.text).toBe("Hidden states {1} depend on time.");
     expect(paragraphs[0]?.placeholders.get("1")?.tagName.toLowerCase()).toBe("math");
   });
+
+  it("skips universal code-block framework and icon-font elements", () => {
+    const result = texts(`
+      <div class="prism-code"><span>const x = 42;</span></div>
+      <div class="material-icons">arrow_forward</div>
+      <span class="material-symbols-outlined">open_in_new</span>
+      <button><span class="material-icons">arrow_forward</span> Continue reading</button>
+      <p>Normal article sentence.</p>
+    `);
+
+    expect(result).toEqual(["Continue reading", "Normal article sentence."]);
+  });
+
+  it("skips pure currency, email, relative-time, separator, and HTML tag tokens while keeping normal prose", () => {
+    const result = texts(`
+      <p>$29.99</p>
+      <p>€100</p>
+      <p>USD 29.99</p>
+      <p>￥1,200</p>
+      <p>1,250.00 EUR</p>
+      <p>hello@example.com</p>
+      <p>5 hrs ago</p>
+      <p>2 days ago</p>
+      <p>3 MIN READ</p>
+      <p>•••</p>
+      <p>\u200B\u200B</p>
+      <p>&lt;div&gt;</p>
+      <p>The subscription costs $29.99 per month.</p>
+      <p>Contact hello@example.com for support.</p>
+      <p>Three things happened 5 hrs ago in Tokyo.</p>
+      <p>Use &lt;div&gt; to group layout blocks.</p>
+    `);
+
+    expect(result).toEqual([
+      "The subscription costs $29.99 per month.",
+      "Contact hello@example.com for support.",
+      "Three things happened 5 hrs ago in Tokyo.",
+      "Use <div> to group layout blocks.",
+    ]);
+  });
+
+  it("skips single ASCII letters even when paragraphMinTextCount is 1", () => {
+    const result = texts(`<p>X</p><p>a</p><p>·</p><p>OK</p>`, {
+      paragraphMinTextCount: 1,
+    });
+
+    expect(result).toEqual(["OK"]);
+  });
 });

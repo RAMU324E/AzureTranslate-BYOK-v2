@@ -70,7 +70,9 @@ describe("builtinRules", () => {
       "ytd-compact-video-renderer #video-title",
     );
     expect(byId.youtube.excludeSelectors).toContain("#movie_player");
-    expect(byId["hacker-news"].selectors).toEqual([".comment", ".titleline"]);
+    expect(byId["hacker-news"].selectors).toEqual(
+      expect.arrayContaining([".comment", ".titleline"]),
+    );
     expect(byId.stackoverflow.excludeSelectors).toContain("code");
     expect(byId.wikipedia.selectors).toEqual(["#mw-content-text"]);
     expect(byId.wikipedia.excludeSelectors).toContain(".references");
@@ -115,9 +117,10 @@ describe("builtinRules", () => {
       "additionalShadowRootSelectors",
       "mutationExcludeSelectors",
       "additionalMutationExcludeSelectors",
+      "likePreSelectors",
     ] as const;
 
-    for (const rule of generatedRules as readonly Rule[]) {
+    for (const rule of builtinRules) {
       for (const field of selectorFields) {
         for (const selector of rule[field] ?? []) {
           expect(

@@ -417,7 +417,25 @@ export const BUILTIN_MANGA_DOMAINS: readonly string[] = [
   "t1.xtoon2.com",
   "t1.xtoon365.com",
   "read.amazon.com",
-  "read.amazon.co.jp"
+  "read.amazon.co.jp",
+  "mangamillion.shueisha.co.jp",
+  "failurframe.com",
+  "m.fanfox.net",
+  "toonkor*.org",
+  "comix.ws",
+  "kencomics.com",
+  "www.wmanhua.com",
+  "18mh.net",
+  "rokaricomics.com",
+  "www.zerobyw33.com",
+  "violetmanga.com",
+  "comics.8muses.com",
+  "comicland.org",
+  "mangahub.io",
+  "comic-earthstar.com",
+  "skebetter.com",
+  "evascans.net",
+  "webtoon.kakao.com"
 ];
 
 export interface MangaSiteSelectorRule {
@@ -466,7 +484,8 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
       "www.mgeko.cc",
       "greentoon.net",
       "dynasty-scans.com",
-      "mangaoi.net"
+      "mangaoi.net",
+      "toonkor*.org"
     ],
     "imageSelectors": [
       "#toon_content_imgs img",
@@ -495,7 +514,8 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
   {
     "id": "zebrack-shueisha",
     "matches": [
-      "zebrack-comic.shueisha.*"
+      "zebrack-comic.shueisha.*",
+      "mangamillion.shueisha.co.jp"
     ],
     "imageSelectors": [
       ".eAvsta_root img.G54Y0W_page"
@@ -827,7 +847,8 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
       "pocket.shonenmagazine.com",
       "youngchampion.jp",
       "manga-one.com",
-      "book.dmm.com"
+      "book.dmm.com",
+      "comix.ws"
     ],
     "imageSelectors": [
       ".slick-track canvas[data]",
@@ -919,7 +940,8 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
     "imageSelectors": [
       "#scroll-list img",
       "[class^='scrollView'] img",
-      "[class^='scrollView'] canvas[data]"
+      "[class^='scrollView'] canvas[data]",
+      ".scroll-view [data-cut-index] > img[src*='/contents/scrolls/']:not(.imt-img)"
     ]
   },
   {
@@ -1289,7 +1311,8 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
       ".manga-page img[src*=\"webp\"]",
       ".manga-page .c-relative img[src*=\"jpg\"]",
       ".zoomable-area img",
-      ".manga-page img"
+      ".manga-page img",
+      "[class*='style_manga-pages__'] > [class*='style_manga-page__'] > a > img[src]"
     ],
     "inValidSrcRegex": [
       "/100x100/",
@@ -1363,6 +1386,10 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
     "imageSelectors": [
       ".img-box img",
       ".comic-pics img"
+    ],
+    "inValidSrcRegex": [
+      "^data:image/gif;",
+      "/image/141224/90rfivtqc\\.jpg-t\\.w1280\\.jpg\\.h(?:\\?|$)"
     ]
   },
   {
@@ -1400,7 +1427,8 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
       "poipiku.com"
     ],
     "imageSelectors": [
-      ".IllustItemThumb img"
+      ".IllustItemThumb img",
+      "img#HowToImage.HowToImage"
     ]
   },
   {
@@ -1469,7 +1497,8 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
       "hentaizap.com"
     ],
     "imageSelectors": [
-      ".fw_img img#fimg:first-of-type"
+      ".fw_img img#fimg:first-of-type",
+      "#readerApp img#readerImg"
     ]
   },
   {
@@ -1565,7 +1594,8 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
   {
     "id": "speed-manga",
     "matches": [
-      "speed-manga.com"
+      "speed-manga.com",
+      "evascans.net"
     ],
     "imageSelectors": [
       "#readerarea img"
@@ -1672,7 +1702,8 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
       "play.comipo.app"
     ],
     "imageSelectors": [
-      "div[data-testid*=\"placeholder\"] > img"
+      "div[data-testid*=\"placeholder\"] > img",
+      "div[class*=\"_placeholder_\"] > img[class*=\"_page_\"]"
     ]
   },
   {
@@ -1777,7 +1808,8 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
       "manwa*.*"
     ],
     "imageSelectors": [
-      ".img-content img"
+      ".img-content img",
+      "#showimgcontent figure.cImg > img[src^='blob:']"
     ],
     "inValidSrcRegex": [
       "imagecover3.jpg"
@@ -1798,7 +1830,8 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
     "id": "kaijimanga",
     "matches": [
       "w9.kaijimanga.com",
-      "rawfree.*"
+      "rawfree.*",
+      "failurframe.com"
     ],
     "imageSelectors": [
       ".entry-content img"
@@ -2035,6 +2068,84 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
     ]
   },
   {
+    "id": "kencomics.com",
+    "matches": [
+      "kencomics.com"
+    ],
+    "imageSelectors": [
+      ".comic-images-wrapper .image-container img"
+    ]
+  },
+  {
+    "id": "wmanhua",
+    "matches": [
+      "www.wmanhua.com"
+    ],
+    "imageSelectors": [
+      "#comicContainer .images img.comic-image"
+    ],
+    "inValidSrcRegex": [
+      "/resource/image/loading\\.svg(?:[?#]|$)"
+    ]
+  },
+  {
+    "id": "18mh",
+    "matches": [
+      "18mh.net"
+    ],
+    "imageSelectors": [
+      "main[data-comic-info] > section > img"
+    ],
+    "inValidSrcRegex": [
+      "/static/frontend/images/loading\\.svg(?:[?#]|$)"
+    ]
+  },
+  {
+    "id": "lezhinus-virtual-reader",
+    "matches": [
+      "www.lezhinus.com"
+    ],
+    "imageSelectors": [
+      ".scroll-view [data-cut-index] > img[src^='blob:']:not(.imt-img)"
+    ]
+  },
+  {
+    "id": "comic-earthstar.com",
+    "matches": [
+      "comic-earthstar.com"
+    ],
+    "imageSelectors": [
+      ".js-page-area canvas.page-image.js-page-image"
+    ]
+  },
+  {
+    "id": "skebetter",
+    "matches": [
+      "skebetter.com"
+    ],
+    "imageSelectors": [
+      "main .list-item-article div.mt-3 > img[src^='http']"
+    ]
+  },
+  {
+    "id": "comic-store-viewer.pixiv.net",
+    "matches": [
+      "comic-store-viewer.pixiv.net"
+    ],
+    "imageSelectors": [
+      "#renderer .currentScreen canvas:not(.imt-img)"
+    ]
+  },
+  {
+    "id": "webtoon.kakao.com",
+    "matches": [
+      "webtoon.kakao.com"
+    ],
+    "imageSelectors": [
+      "main [data-index] img[src^='blob:']"
+    ]
+  },
+  {
     "id": "v-comic",
     "matches": [
       "newmanhwa.com",
@@ -2191,7 +2302,14 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
       "www.manhwas.men",
       "*.uzakichanmanga.com",
       "book18.fans",
-      "mangayun.com"
+      "mangayun.com",
+      "rokaricomics.com",
+      "www.zerobyw33.com",
+      "violetmanga.com",
+      "m.fanfox.net",
+      "comics.8muses.com",
+      "comicland.org",
+      "mangahub.io"
     ],
     "imageSelectors": [
       "#reader figure img.is-loaded",
@@ -2292,7 +2410,9 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
       "#chapter_imgs img",
       "img.aligncenter",
       ".reader-page-wrap > img",
-      ".vimg-area img"
+      ".vimg-area img",
+      "#chapter-images img",
+      "#mangareader img"
     ],
     "inValidSrcRegex": [
       "loading.gif",
