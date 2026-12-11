@@ -88,6 +88,12 @@
 | :---: | :---: |
 | ![Popup Light](docs/images/popup-light.png) | ![Popup Dark](docs/images/popup-dark.png) |
 
+### Android Live Preview (Edge Canary + `.crx`)
+
+| Live Manga Translation on Android (Local RT-DETR + DeepSeek) | Mobile Bottom-Sheet Popup |
+| :---: | :---: |
+| <img src="docs/images/demo-mobile-manga.png" width="300" alt="Live manga translation on Android Edge Canary" /> | <img src="docs/images/demo-mobile-popup.png" width="300" alt="Mobile bottom-sheet popup on Android" /> |
+
 ---
 
 ## Quickstart

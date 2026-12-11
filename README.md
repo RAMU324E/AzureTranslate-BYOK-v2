@@ -88,6 +88,12 @@
 | :---: | :---: |
 | ![Popup Light](docs/images/popup-light.png) | ![Popup Dark](docs/images/popup-dark.png) |
 
+### 安卓手机实机预览（Edge Canary + `.crx`）
+
+| 手机实机漫画翻译（本地 RT-DETR + DeepSeek） | 手机端底部控制弹窗 |
+| :---: | :---: |
+| <img src="docs/images/demo-mobile-manga.png" width="300" alt="安卓手机实机漫画翻译效果" /> | <img src="docs/images/demo-mobile-popup.png" width="300" alt="安卓手机端底部弹窗抽屉" /> |
+
 ---
 
 ## 快速开始
