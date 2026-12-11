@@ -230,10 +230,8 @@ export class OpenAICompatibleService extends BaseService {
     this.timeoutMs = options.timeoutMs ?? 30_000;
     this.stream = options.stream ?? false;
     this.reasoningEffort = options.reasoningEffort;
-    if (this.stream) {
-      this.onPartial = (request, emitCumulativeText, signal) =>
-        this.runAssistant(request, signal, { onPartial: emitCumulativeText });
-    }
+    this.onPartial = (request, emitCumulativeText, signal) =>
+      this.runAssistant(request, signal, { onPartial: emitCumulativeText });
   }
 
   async completePrompt(
@@ -248,37 +246,52 @@ export class OpenAICompatibleService extends BaseService {
     signal: AbortSignal,
     options?: TranslationStreamOptions,
   ): Promise<string> {
-    const response = await fetchWithTimeout(
-      joinUrl(this.baseUrl, this.apiPath),
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
-          ...this.headers,
-        },
-        body: JSON.stringify({
-          model: this.model,
-          messages: [
-            { role: "system", content: assistantInstruction(request) },
-            ...assistantConversation(request),
-          ],
-          ...(this.stream ? { stream: true } : {}),
-          ...(this.temperature !== undefined
-            ? { temperature: this.temperature }
-            : {}),
-          ...(this.maxTokens !== undefined
-            ? { max_tokens: this.maxTokens }
-            : {}),
-        }),
-      },
+    const useStream = Boolean(options?.onPartial || this.stream);
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
+      ...this.headers,
+    };
+    const body: Record<string, unknown> = {
+      model: this.model,
+      messages: [
+        { role: "system", content: assistantInstruction(request) },
+        ...assistantConversation(request),
+      ],
+      ...(useStream ? { stream: true } : {}),
+      ...(this.temperature !== undefined
+        ? { temperature: this.temperature }
+        : {}),
+      ...(this.maxTokens !== undefined ? { max_tokens: this.maxTokens } : {}),
+      ...(this.reasoningEffort && this.reasoningEffort !== "default"
+        ? { reasoning_effort: this.reasoningEffort }
+        : {}),
+    };
+    const url = joinUrl(this.baseUrl, this.apiPath);
+    let response = await fetchWithTimeout(
+      url,
+      { method: "POST", headers, body: JSON.stringify(body) },
       signal,
       this.timeoutMs,
       this.id,
     );
+    if (
+      !response.ok &&
+      response.status === 400 &&
+      "reasoning_effort" in body
+    ) {
+      const { reasoning_effort: _ignored, ...fallbackBody } = body;
+      response = await fetchWithTimeout(
+        url,
+        { method: "POST", headers, body: JSON.stringify(fallbackBody) },
+        signal,
+        this.timeoutMs,
+        this.id,
+      );
+    }
     if (!response.ok) throw await responseError(response, this.id);
 
-    const content = this.stream
+    const content = useStream
       ? await readSse(
           response,
           this.id,

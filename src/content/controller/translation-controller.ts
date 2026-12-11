@@ -774,6 +774,11 @@ export class TranslationController implements PageControllerActions {
     to: string,
     priority: TranslationPriority,
   ): Promise<string> {
+    if (this.isContextInvalidated()) {
+      return Promise.reject(
+        new Error("扩展已更新，请刷新当前页面后重试"),
+      );
+    }
     const id = `text-${Date.now().toString(36)}-${++this.sequence}`;
     const requestId = this.newRequestId();
     const message: TranslatePortMessage = {
@@ -789,7 +794,22 @@ export class TranslationController implements PageControllerActions {
       priority,
     };
     return new Promise<string>((resolve, reject) => {
-      this.textWaiters.set(id, { resolve, reject });
+      const timer = setTimeout(() => {
+        if (!this.textWaiters.has(id)) return;
+        this.textWaiters.delete(id);
+        this.requests.delete(requestId);
+        reject(new Error("翻译超时，请重试"));
+      }, 35_000);
+      this.textWaiters.set(id, {
+        resolve: (value) => {
+          clearTimeout(timer);
+          resolve(value);
+        },
+        reject: (reason) => {
+          clearTimeout(timer);
+          reject(reason);
+        },
+      });
       this.requests.set(requestId, {
         message,
         remaining: new Set([id]),
@@ -797,6 +817,48 @@ export class TranslationController implements PageControllerActions {
       });
       this.post(message);
     });
+  }
+
+  private isContextInvalidated(error?: unknown): boolean {
+    if (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (/Extension context invalidated/i.test(msg)) return true;
+    }
+    try {
+      const rt = (
+        globalThis as unknown as { chrome?: { runtime?: { id?: string } } }
+      ).chrome?.runtime;
+      return Boolean(rt && !rt.id);
+    } catch {
+      return true;
+    }
+  }
+
+  private failAllPending(reason: string): void {
+    if (this.reconnectTimer !== undefined) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
+    const error = new Error(reason);
+    for (const waiter of this.textWaiters.values()) {
+      waiter.reject(error);
+    }
+    this.textWaiters.clear();
+    for (const request of this.requests.values()) {
+      for (const id of request.remaining) {
+        this.pendingIds.delete(id);
+        const paragraph = this.paragraphs.get(id);
+        if (paragraph) {
+          this.errorIds.add(id);
+          setError(paragraph, reason, () => {
+            void this.translateParagraphIds([id], "interactive");
+          });
+        }
+      }
+      request.resolve();
+    }
+    this.requests.clear();
+    this.emitState();
   }
 
   private glossary(): Array<{ k: string; v: string }> {
@@ -827,6 +889,10 @@ export class TranslationController implements PageControllerActions {
 
   private connect(): void {
     if (this.destroyed || this.port) return;
+    if (this.isContextInvalidated()) {
+      this.failAllPending("扩展已更新，请刷新当前页面后重试");
+      return;
+    }
     try {
       const port = connectTranslatePort();
       this.port = port;
@@ -834,6 +900,10 @@ export class TranslationController implements PageControllerActions {
       port.onDisconnect(() => {
         if (this.port !== port) return;
         this.port = undefined;
+        if (this.isContextInvalidated()) {
+          this.failAllPending("扩展已更新，请刷新当前页面后重试");
+          return;
+        }
         if (!this.destroyed) this.scheduleReconnect();
       });
       for (const request of this.requests.values()) {
@@ -843,8 +913,12 @@ export class TranslationController implements PageControllerActions {
         if (paragraphs.length)
           port.postMessage({ ...request.message, paragraphs });
       }
-    } catch {
+    } catch (error) {
       this.port = undefined;
+      if (this.isContextInvalidated(error)) {
+        this.failAllPending("扩展已更新，请刷新当前页面后重试");
+        return;
+      }
       this.scheduleReconnect();
     }
   }

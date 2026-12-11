@@ -30,7 +30,42 @@ export interface SelectionOptions {
   speech?: SpeechSynthesis;
 }
 
-export const DICTIONARY_PROMPT = `Return strict JSON for the selected word using this shape: {"word":"","phonetic":"","parts":[{"partOfSpeech":"","definitions":[""],"examples":[""]}]}. Explain definitions in the target language. Do not add markdown.`;
+export const DICTIONARY_PROMPT = `Return strict compact JSON for the selected word using this shape: {"word":"","phonetic":"","parts":[{"partOfSpeech":"","definitions":[""],"examples":[""]}]}. Give 1-2 concise definitions in the target language and at most 1 short example. Do not add markdown or extra text.`;
+
+const SELECTION_TIMEOUT_MS = 35_000;
+
+function isExtensionContextInvalidated(error?: unknown): boolean {
+  if (error) {
+    const msg = error instanceof Error ? error.message : String(error);
+    if (/Extension context invalidated/i.test(msg)) return true;
+  }
+  try {
+    const rt = (
+      globalThis as unknown as { chrome?: { runtime?: { id?: string } } }
+    ).chrome?.runtime;
+    return Boolean(rt && !rt.id);
+  } catch {
+    return true;
+  }
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error("翻译超时，请重试"));
+    }, ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
 
 function isEditable(node: Node | null): boolean {
   const element = node instanceof Element ? node : node?.parentElement;
@@ -199,8 +234,21 @@ export function init(
           font-size: 14px;
           line-height: 1.5;
         }
-        .panel[hidden], .trigger[hidden] { display: none; }
+        .panel[hidden], .trigger[hidden], button[hidden] { display: none; }
         .result { margin: 0 0 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+        .result.is-loading { display: inline-flex; align-items: center; gap: 7px; opacity: 0.85; }
+        .result.is-error { color: #d95f43; }
+        .sel-spin {
+          width: 13px;
+          height: 13px;
+          border: 1.8px solid rgba(140, 125, 114, 0.35);
+          border-top-color: var(--sel-accent);
+          border-radius: 50%;
+          box-sizing: border-box;
+          animation: sel-spin 0.72s linear infinite;
+          flex-shrink: 0;
+        }
+        @keyframes sel-spin { to { transform: rotate(360deg); } }
         .actions { display: flex; justify-content: flex-end; gap: 6px; }
         .actions button {
           border: 1px solid var(--sel-border);
@@ -216,6 +264,7 @@ export function init(
       <section class="panel" aria-live="polite" hidden>
         <div class="result"></div>
         <div class="actions">
+          <button type="button" data-action="retry" hidden>重试</button>
           <button type="button" data-action="read">${t("selection.read")}</button>
           <button type="button" data-action="copy">${t("common.copy")}</button>
           <button type="button" data-action="close">${t("common.close")}</button>
@@ -226,39 +275,99 @@ export function init(
     const trigger = shadow.querySelector<HTMLButtonElement>(".trigger")!;
     const panel = shadow.querySelector<HTMLElement>(".panel")!;
     const result = shadow.querySelector<HTMLElement>(".result")!;
+    const retryBtn = shadow.querySelector<HTMLButtonElement>(
+      'button[data-action="retry"]',
+    )!;
     host = selectionHost;
     document.documentElement.append(selectionHost);
 
+    const setLoadingUi = (): void => {
+      result.classList.remove("is-error");
+      result.classList.add("is-loading");
+      retryBtn.hidden = true;
+      result.replaceChildren();
+      const spinner = document.createElement("span");
+      spinner.className = "sel-spin";
+      spinner.setAttribute("aria-hidden", "true");
+      result.append(spinner, document.createTextNode(t("selection.translating")));
+    };
+
+    const setErrorUi = (message: string): void => {
+      result.classList.remove("is-loading");
+      result.classList.add("is-error");
+      result.textContent = message;
+      retryBtn.hidden = false;
+    };
+
     trigger.addEventListener("pointerdown", (event) => event.preventDefault());
-    const translate = (): void => {
-      if (!panel.hidden) return;
+    const translate = (forceRetry = false): void => {
+      if (!panel.hidden && !forceRetry) return;
       trigger.hidden = true;
       panel.hidden = false;
-      result.textContent = t("selection.translating");
+      if (isExtensionContextInvalidated()) {
+        setErrorUi("扩展已更新，请刷新当前页面后重试");
+        return;
+      }
+      setLoadingUi();
       const currentRequest = ++requestNumber;
+      const isAi = supportsAiDictionary(config);
       const useDictionary =
-        config.selection.dictionary &&
-        isSingleWord(text) &&
-        supportsAiDictionary(config);
+        config.selection.dictionary && isSingleWord(text) && isAi;
+      const useStreamingTranslate =
+        !useDictionary &&
+        isAi &&
+        typeof assistant.stream === "function" &&
+        typeof assistant.supportsStreaming === "function";
+
       const fallbackTranslate = (): Promise<string> =>
         ctx.translateText(
           text,
           config.sourceLanguage,
           config.targetLanguage,
         );
-      const request = useDictionary
+
+      const onPartial = (partial: string): void => {
+        if (host !== selectionHost || requestNumber !== currentRequest) return;
+        const trimmed = partial.trim();
+        if (!trimmed) return;
+        result.classList.remove("is-loading", "is-error");
+        result.textContent = partial;
+      };
+
+      const rawRequest = useDictionary
         ? runAssistant(assistant, {
             kind: "dictionary",
             text,
-            instruction: DICTIONARY_PROMPT,
+            instruction: `${DICTIONARY_PROMPT} Target language: ${config.targetLanguage} (write all definitions in ${config.targetLanguage}).`,
             service: config.service,
             from: config.sourceLanguage,
             to: config.targetLanguage,
-          }).catch(() => fallbackTranslate())
-        : fallbackTranslate();
-      void request
+          }).catch((err) => {
+            if (isExtensionContextInvalidated(err)) throw err;
+            return fallbackTranslate();
+          })
+        : useStreamingTranslate
+          ? runAssistant(
+              assistant,
+              {
+                kind: "translate",
+                text,
+                service: config.service,
+                from: config.sourceLanguage,
+                to: config.targetLanguage,
+              },
+              onPartial,
+            ).catch((err) => {
+              if (isExtensionContextInvalidated(err)) throw err;
+              return fallbackTranslate();
+            })
+          : fallbackTranslate();
+
+      void withTimeout(rawRequest, SELECTION_TIMEOUT_MS)
         .then((translation) => {
           if (host === selectionHost && requestNumber === currentRequest) {
+            result.classList.remove("is-loading", "is-error");
+            retryBtn.hidden = true;
             const dictionary =
               config.selection.dictionary && isSingleWord(text)
                 ? parseDictionaryResponse(translation)
@@ -275,25 +384,31 @@ export function init(
             }
           }
         })
-        .catch(() => {
+        .catch((err) => {
           if (host === selectionHost && requestNumber === currentRequest) {
-            result.textContent = t("selection.failed");
+            if (isExtensionContextInvalidated(err)) {
+              setErrorUi("扩展已更新，请刷新当前页面后重试");
+            } else {
+              const detail = err instanceof Error ? err.message.trim() : "";
+              setErrorUi(detail || t("selection.failed"));
+            }
           }
         });
     };
 
-    trigger.addEventListener("click", translate);
+    trigger.addEventListener("click", () => translate(false));
     if (config.selection.triggerMode === "icon-hover") {
-      trigger.addEventListener("pointerenter", translate);
+      trigger.addEventListener("pointerenter", () => translate(false));
     }
     if (openImmediately || config.selection.triggerMode === "direct") {
-      translate();
+      translate(false);
     }
 
     shadow.addEventListener("click", (event) => {
       const target = event.target;
       if (!(target instanceof HTMLButtonElement)) return;
       if (target.dataset.action === "close") close();
+      if (target.dataset.action === "retry") translate(true);
       if (target.dataset.action === "copy") {
         const translation = result.textContent ?? "";
         void copyText(translation).catch(() => undefined);

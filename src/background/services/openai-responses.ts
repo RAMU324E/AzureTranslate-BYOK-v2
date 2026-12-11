@@ -144,10 +144,8 @@ export class OpenAIResponsesService extends BaseService {
     this.timeoutMs = options.timeoutMs ?? 45_000;
     this.stream = options.stream ?? false;
     this.reasoningEffort = options.reasoningEffort;
-    if (this.stream) {
-      this.onPartial = (request, emitCumulativeText, signal) =>
-        this.runAssistant(request, signal, { onPartial: emitCumulativeText });
-    }
+    this.onPartial = (request, emitCumulativeText, signal) =>
+      this.runAssistant(request, signal, { onPartial: emitCumulativeText });
   }
 
   private buildHeaders(): Record<string, string> {
@@ -194,8 +192,9 @@ export class OpenAIResponsesService extends BaseService {
   private async readResponseText(
     response: Response,
     options?: TranslationStreamOptions,
+    useStream = this.stream,
   ): Promise<{ content: string; data: ResponsesApiPayload }> {
-    if (this.stream) {
+    if (useStream) {
       const content = await readSse(
         response,
         this.id,
@@ -252,6 +251,7 @@ export class OpenAIResponsesService extends BaseService {
     signal: AbortSignal,
     options?: TranslationStreamOptions,
   ): Promise<string> {
+    const useStream = Boolean(options?.onPartial || this.stream);
     const hasReasoning = Boolean(
       this.reasoningEffort && this.reasoningEffort !== "default",
     );
@@ -263,7 +263,7 @@ export class OpenAIResponsesService extends BaseService {
         content: msg.content,
       })),
       store: false,
-      ...(this.stream ? { stream: true } : {}),
+      ...(useStream ? { stream: true } : {}),
       ...(hasReasoning ? { reasoning: { effort: this.reasoningEffort } } : {}),
       ...(this.temperature !== undefined && !hasReasoning
         ? { temperature: this.temperature }
@@ -274,7 +274,7 @@ export class OpenAIResponsesService extends BaseService {
     };
 
     const response = await this.postWithReasoningFallback(body, signal);
-    const { content } = await this.readResponseText(response, options);
+    const { content } = await this.readResponseText(response, options, useStream);
     if (matchesRefusal(content, this.refusalPatterns)) {
       throw new TranslateError(
         "refused",
