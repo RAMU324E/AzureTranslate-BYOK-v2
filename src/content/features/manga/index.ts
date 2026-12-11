@@ -60,6 +60,8 @@ interface ImageRecord {
   realOrigSrc: string;
   origSrcset: string;
   lazyAttrs: Array<[string, string]>;
+  pairedBgEl: HTMLElement | null;
+  origBgImage: string;
   translatedUrl: string;
   cacheGen: number;
   active: boolean;
@@ -197,6 +199,39 @@ function tryCaptureDataUrlLocally(img: HTMLImageElement): string {
   }
 }
 
+/**
+ * Detect twin CSS background-image display layers paired with visually hidden <img> tags
+ * (e.g. X.com / react-native-web `<Image>` renders a sibling `<div style="background-image:url(...)">`
+ * over an `<img style="opacity:0;z-index:-1">`).
+ */
+function findPairedBgDisplayEl(
+  img: HTMLImageElement,
+  origUrl?: string,
+): HTMLElement | null {
+  try {
+    const cs = window.getComputedStyle(img);
+    const imgHiddenByStyle =
+      Number.parseFloat(cs.opacity || "1") < 0.05 || cs.zIndex === "-1";
+    const candidates: Array<Element | null | undefined> = [
+      img.previousElementSibling,
+      img.nextElementSibling,
+      img.parentElement,
+    ];
+    const normOrig = (origUrl || img.currentSrc || img.src || "").split("?")[0];
+    for (const cand of candidates) {
+      if (!(cand instanceof HTMLElement)) continue;
+      const bg = window.getComputedStyle(cand).backgroundImage || cand.style.backgroundImage || "";
+      if (!bg || bg === "none" || !bg.includes("url(")) continue;
+      if (imgHiddenByStyle || (normOrig && bg.includes(normOrig))) {
+        return cand;
+      }
+    }
+  } catch {
+    // ignore style errors in headless/jsdom environments
+  }
+  return null;
+}
+
 function applyTranslatedImage(
   img: HTMLImageElement,
   translatedUrl: string,
@@ -220,11 +255,25 @@ function applyTranslatedImage(
       img.removeAttribute(attr);
     }
   }
+  const pairedBgEl =
+    existing?.pairedBgEl?.isConnected
+      ? existing.pairedBgEl
+      : findPairedBgDisplayEl(img, realOrigSrc);
+  const origBgImage =
+    existing?.pairedBgEl === pairedBgEl && existing?.origBgImage
+      ? existing.origBgImage
+      : pairedBgEl
+        ? pairedBgEl.style.backgroundImage ||
+          window.getComputedStyle(pairedBgEl).backgroundImage ||
+          ""
+        : "";
   imageRecords.set(img, {
     origSrc,
     realOrigSrc,
     origSrcset,
     lazyAttrs,
+    pairedBgEl,
+    origBgImage,
     translatedUrl,
     cacheGen: currentCacheGen,
     active: true,
@@ -232,6 +281,9 @@ function applyTranslatedImage(
   img.dataset.byokTranslated = "1";
   if (origSrcset) img.removeAttribute("srcset");
   img.src = translatedUrl;
+  if (pairedBgEl) {
+    pairedBgEl.style.backgroundImage = `url("${translatedUrl}")`;
+  }
 }
 
 function restoreOriginalImage(img: HTMLImageElement): boolean {
@@ -246,6 +298,9 @@ function restoreOriginalImage(img: HTMLImageElement): boolean {
     img.setAttribute(attr, val);
   }
   img.src = rec.realOrigSrc || rec.origSrc;
+  if (rec.pairedBgEl?.isConnected) {
+    rec.pairedBgEl.style.backgroundImage = rec.origBgImage;
+  }
   return true;
 }
 
@@ -934,6 +989,9 @@ export function initManga(ctx: FeatureContext): () => void {
     const rec = imageRecords.get(peekingImg);
     if (rec && rec.active && rec.translatedUrl) {
       peekingImg.src = rec.translatedUrl;
+      if (rec.pairedBgEl?.isConnected) {
+        rec.pairedBgEl.style.backgroundImage = `url("${rec.translatedUrl}")`;
+      }
     }
     peekingImg = null;
   };
@@ -950,6 +1008,9 @@ export function initManga(ctx: FeatureContext): () => void {
         if (rec?.active && peekSrc) {
           peekingImg = el;
           el.src = peekSrc;
+          if (rec.pairedBgEl?.isConnected) {
+            rec.pairedBgEl.style.backgroundImage = rec.origBgImage;
+          }
           break;
         }
       }

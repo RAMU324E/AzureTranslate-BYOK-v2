@@ -178,4 +178,68 @@ describe("manga pipeline P0/P1 fixes", () => {
 
     dispose();
   });
+
+  it("updates and restores paired CSS background-image display layers (e.g. X.com react-native-web)", async () => {
+    const origUrl = "https://pbs.twimg.com/media/HZOwMDbbIAAhZxB?format=jpg&name=4096x4096";
+    const translatedDataUrl = "data:image/webp;base64,X_TRANSLATED_PAYLOAD";
+    let runtimeListener: ((msg: unknown) => void) | undefined;
+    const sendMessage = vi.fn(async () => ({
+      ok: true,
+      dataUrl: translatedDataUrl,
+      translatedCount: 4,
+    }));
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: {
+          addListener: (fn: (msg: unknown) => void) => {
+            runtimeListener = fn;
+          },
+          removeListener: () => {
+            runtimeListener = undefined;
+          },
+        },
+      },
+    };
+
+    const wrapper = document.createElement("div");
+    const bgDiv = document.createElement("div");
+    bgDiv.style.backgroundImage = `url("${origUrl}")`;
+    const img = document.createElement("img");
+    img.src = origUrl;
+    img.style.opacity = "0";
+    img.style.zIndex = "-1";
+    Object.defineProperty(img, "complete", { value: true });
+    Object.defineProperty(img, "naturalWidth", { value: 1920 });
+    Object.defineProperty(img, "naturalHeight", { value: 1080 });
+    mockRect(img, { left: 100, top: 40, width: 872, height: 491 });
+    wrapper.append(bgDiv, img);
+    document.body.append(wrapper);
+
+    const dispose = initManga(createMangaContext());
+    expect(runtimeListener).toBeTypeOf("function");
+
+    img.dispatchEvent(
+      new MouseEvent("contextmenu", { bubbles: true, clientX: 200, clientY: 200 }),
+    );
+    runtimeListener!({
+      type: "byok_context_translate_image",
+      srcUrl: origUrl,
+    });
+    await vi.waitFor(() => {
+      expect(img.dataset.byokTranslated).toBe("1");
+    });
+    expect(bgDiv.style.backgroundImage).toContain("X_TRANSLATED_PAYLOAD");
+
+    // Second right-click restores both img.src and paired background-image
+    runtimeListener!({
+      type: "byok_context_translate_image",
+      srcUrl: translatedDataUrl,
+    });
+    expect(img.dataset.byokTranslated).toBeUndefined();
+    expect(img.src).toBe(origUrl);
+    expect(bgDiv.style.backgroundImage).toContain("pbs.twimg.com/media/HZOwMDbbIAAhZxB");
+
+    dispose();
+  });
 });
