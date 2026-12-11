@@ -228,7 +228,9 @@ export function init(ctx: FeatureContext): () => void {
       .m-btn:active {
         transform: scale(0.94);
       }
-      .ball[aria-pressed="true"],
+      .ball[aria-pressed="true"] {
+        background: var(--fb-active-bg);
+      }
       .m-btn[aria-pressed="true"] {
         background: var(--fb-active-bg);
         color: var(--fb-accent);
@@ -350,14 +352,10 @@ export function init(ctx: FeatureContext): () => void {
     <div class="wrap">
       <div class="dock" data-active="false">
         <div class="slot">
-          <button class="ball" type="button" title="翻译 / 还原网页 (AzureTranslate)" aria-label="Toggle translation" aria-haspopup="menu" aria-expanded="false">
-            <svg class="icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M7.6 3.5v2.2"/>
-              <path d="M3.4 5.9h8.4"/>
-              <path d="M9.9 5.9c-.6 2.9-2.4 5.1-5.8 6.4"/>
-              <path d="M5.5 7.3c1.1 2.2 2.8 3.9 5.2 4.9"/>
-              <path d="M13.2 20.5l3.5-8.5 3.5 8.5"/>
-              <path d="M14.4 17.8h4.6"/>
+          <button class="ball" type="button" title="翻译 / 还原网页 (译 BYOK)" aria-label="Toggle translation" aria-haspopup="menu" aria-expanded="false">
+            <svg class="icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
+              <rect x="3" y="4" width="11" height="9" rx="2.5" fill="#d95f43"/>
+              <rect x="10" y="11" width="11" height="9" rx="2.5" fill="currentColor"/>
             </svg>
           </button>
           <span class="status-dot" aria-hidden="true"></span>
@@ -365,10 +363,10 @@ export function init(ctx: FeatureContext): () => void {
         <div class="slot-divider" hidden aria-hidden="true"></div>
         <div class="slot manga-slot" hidden>
           <button class="m-btn" type="button" title="整章漫画翻译 / 还原" aria-label="整章漫画翻译" aria-pressed="false" data-busy="0">
-            <svg class="icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M4.5 6.5a2.5 2.5 0 0 1 2.5-2.5h10a2.5 2.5 0 0 1 2.5 2.5v7.5a2.5 2.5 0 0 1-2.5 2.5h-5.2L7.5 20v-3.5H7a2.5 2.5 0 0 1-2.5-2.5V6.5z"/>
-              <path d="M8.5 9h7"/>
-              <path d="M8.5 12.2h4.6"/>
+            <svg class="icon" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3.5" y="3.5" width="17" height="17" rx="3"/>
+              <line x1="3.5" y1="11.5" x2="20.5" y2="11.5"/>
+              <line x1="12" y1="11.5" x2="12" y2="20.5"/>
             </svg>
           </button>
           <span class="m-dot" aria-hidden="true"></span>

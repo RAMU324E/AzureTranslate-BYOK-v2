@@ -537,7 +537,7 @@ export function initManga(ctx: FeatureContext): () => void {
     buttonHost.style.cssText = [
       "position:fixed",
       "top:50%",
-      side === "left" ? "left:8px" : "right:8px",
+      side === "left" ? "left:0" : "right:0",
       "transform:translateY(-50%)",
       "z-index:2147483647",
     ].join(";");
@@ -588,33 +588,34 @@ export function initManga(ctx: FeatureContext): () => void {
         .wrap { position: relative; display: inline-flex; align-items: center; }
         .dock {
           position: relative;
-          width: 34px;
-          padding: 3px;
+          width: 35px;
+          padding: 4px 3px 4px 4px;
           box-sizing: border-box;
           display: flex;
           flex-direction: column;
           align-items: center;
-          border-radius: 11px;
+          border-radius: 10px 0 0 10px;
           border: 1px solid var(--md-dock-border);
+          border-right: 0;
           background: var(--md-dock-bg);
-          backdrop-filter: blur(10px);
-          -webkit-backdrop-filter: blur(10px);
+          backdrop-filter: blur(12px);
+          -webkit-backdrop-filter: blur(12px);
           box-shadow: var(--md-shadow);
-          opacity: 0.82;
-          transform: translateX(4px);
+          opacity: 0.9;
           transition:
             opacity 160ms ease,
-            transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
             box-shadow 160ms ease;
         }
         :host([data-side="left"]) .dock {
-          transform: translateX(-4px);
+          padding: 4px 4px 4px 3px;
+          border-radius: 0 10px 10px 0;
+          border-right: 1px solid var(--md-dock-border);
+          border-left: 0;
         }
         .wrap:hover .dock,
         .wrap:focus-within .dock,
         .dock[data-active="true"] {
           opacity: 1;
-          transform: translateX(0);
         }
         .slot { position: relative; display: grid; place-items: center; }
         .m-btn {
@@ -688,10 +689,10 @@ export function initManga(ctx: FeatureContext): () => void {
         <div class="dock" data-active="false">
           <div class="slot">
             <button class="m-btn" type="button" title="整章漫画翻译 / 还原" aria-label="整章漫画翻译" aria-pressed="false" data-busy="0">
-              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M4.5 6.5a2.5 2.5 0 0 1 2.5-2.5h10a2.5 2.5 0 0 1 2.5 2.5v7.5a2.5 2.5 0 0 1-2.5 2.5h-5.2L7.5 20v-3.5H7a2.5 2.5 0 0 1-2.5-2.5V6.5z"/>
-                <path d="M8.5 9h7"/>
-                <path d="M8.5 12.2h4.6"/>
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3.5" y="3.5" width="17" height="17" rx="3"/>
+                <line x1="3.5" y1="11.5" x2="20.5" y2="11.5"/>
+                <line x1="12" y1="11.5" x2="12" y2="20.5"/>
               </svg>
             </button>
             <span class="m-dot" aria-hidden="true"></span>
