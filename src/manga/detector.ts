@@ -198,7 +198,7 @@ export async function detectTextBoxes(
         probability: score,
         area: bw * bh,
         edgeClipped,
-        bounding: [Math.max(lx1, 4), Math.max(winY + ly1, 4), bw, bh],
+        bounding: [lx1, winY + ly1, bw, bh],
       });
     }
     return res;

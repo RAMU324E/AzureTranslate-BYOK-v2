@@ -382,16 +382,24 @@
       }
     };
 
+    // Avoid seeding protected outer-contour BFS from edges clamped directly against the image seam
+    // (e.g. sliced webtoon strips where text starts at y=0 or ends at y=ch-1), otherwise text strokes
+    // touching the seam get mistakenly protected and left un-erased.
+    const seedTop = !(ry === 0 && by <= 2);
+    const seedBot = !(ry + rh >= ch && by + bh >= ch - 2);
+    const seedLeft = !(rx === 0 && bx <= 2);
+    const seedRight = !(rx + rw >= cw && bx + bw >= cw - 2);
+
     for (let px = 0; px < rw; px++) {
-      if (!visited[px] && !isBg[px]) runComp(px);
+      if (seedTop && !visited[px] && !isBg[px]) runComp(px);
       const bot = (rh - 1) * rw + px;
-      if (!visited[bot] && !isBg[bot]) runComp(bot);
+      if (seedBot && !visited[bot] && !isBg[bot]) runComp(bot);
     }
     for (let py = 1; py < rh - 1; py++) {
       const l = py * rw;
-      if (!visited[l] && !isBg[l]) runComp(l);
+      if (seedLeft && !visited[l] && !isBg[l]) runComp(l);
       const r = py * rw + (rw - 1);
-      if (!visited[r] && !isBg[r]) runComp(r);
+      if (seedRight && !visited[r] && !isBg[r]) runComp(r);
     }
 
     const ix1 = Math.max(0, bx - 1 - rx);
