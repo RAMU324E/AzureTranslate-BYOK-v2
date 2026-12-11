@@ -382,4 +382,45 @@ describe("upgraded floating ball", () => {
     );
     dispose();
   });
+
+  it("refreshes mode, site checkboxes, and theme in place without recreating the dock host", () => {
+    const hostname = window.location.hostname;
+    const { ctx } = createContext({
+      translationMode: "dual",
+      uiTheme: "light",
+      alwaysTranslateSites: [],
+      neverTranslateSites: [],
+    });
+    const dispose = init(ctx);
+
+    const host = document.querySelector<HTMLElement>('[data-imt="float-ball"]')!;
+    const toggleModeBtn = host.shadowRoot!.querySelector<HTMLButtonElement>(
+      '[data-action="toggle-mode"]',
+    )!;
+    const alwaysBtn = host.shadowRoot!.querySelector<HTMLButtonElement>(
+      '[data-action="always-site"]',
+    )!;
+    expect(host.dataset.theme).toBe("light");
+    expect(toggleModeBtn.textContent).toBe("切换为仅译文");
+    expect(alwaysBtn.getAttribute("aria-checked")).toBe("false");
+
+    // Simulate a live FeatureContext config update from another tab
+    ctx.config = {
+      ...ctx.config,
+      translationMode: "translation",
+      uiTheme: "dark",
+      alwaysTranslateSites: [hostname],
+    };
+    dispose.refresh?.();
+
+    const hostAfter = document.querySelector<HTMLElement>(
+      '[data-imt="float-ball"]',
+    )!;
+    expect(hostAfter).toBe(host);
+    expect(hostAfter.dataset.theme).toBe("dark");
+    expect(toggleModeBtn.textContent).toBe("切换为双语对照");
+    expect(alwaysBtn.getAttribute("aria-checked")).toBe("true");
+
+    dispose();
+  });
 });

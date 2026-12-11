@@ -30,7 +30,7 @@ export interface SelectionOptions {
   speech?: SpeechSynthesis;
 }
 
-export const DICTIONARY_PROMPT = `Return strict compact JSON for the selected word using this shape: {"word":"","phonetic":"","parts":[{"partOfSpeech":"","definitions":[""],"examples":[""]}]}. Give 1-2 concise definitions in the target language and at most 1 short example. Do not add markdown or extra text.`;
+export const DICTIONARY_PROMPT = `Return strict compact JSON for the selected word using this shape: {"word":"","phonetic":"","parts":[{"partOfSpeech":"","definitions":[""],"examples":[""]}]}. Give 1-2 concise definitions in the target language. Each item in "examples" (at most 1 short example per part) must be a concise natural sentence in the original word's language, followed by its brief translation in the target language in parentheses (e.g. "The compiled binary runs twice as fast. （编译后的二进制文件运行速度快了一倍。）"). Do not add markdown or extra text.`;
 
 const SELECTION_TIMEOUT_MS = 35_000;
 
@@ -89,6 +89,30 @@ function selectionPosition(
   };
 }
 
+function formatResultText(container: HTMLElement): string {
+  if (container.children.length === 0) {
+    return (container.textContent ?? "").trim();
+  }
+  const lines: string[] = [];
+  const collect = (node: Element): void => {
+    if (node.children.length === 0) {
+      const text = (node.textContent ?? "").trim();
+      if (text) lines.push(text);
+      return;
+    }
+    for (const child of node.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        const text = (child.nodeValue ?? "").trim();
+        if (text) lines.push(text);
+      } else if (child instanceof Element) {
+        collect(child);
+      }
+    }
+  };
+  collect(container);
+  return lines.join("\n").trim();
+}
+
 async function copyText(text: string): Promise<void> {
   if (navigator.clipboard?.writeText) {
     await navigator.clipboard.writeText(text);
@@ -141,9 +165,14 @@ export function init(
 
   let host: HTMLDivElement | null = null;
   let requestNumber = 0;
+  let copyResetTimer: ReturnType<typeof setTimeout> | undefined;
 
   const close = (): void => {
     requestNumber += 1;
+    if (copyResetTimer !== undefined) {
+      clearTimeout(copyResetTimer);
+      copyResetTimer = undefined;
+    }
     host?.remove();
     host = null;
   };
@@ -338,7 +367,7 @@ export function init(
         ? runAssistant(assistant, {
             kind: "dictionary",
             text,
-            instruction: `${DICTIONARY_PROMPT} Target language: ${config.targetLanguage} (write all definitions in ${config.targetLanguage}).`,
+            instruction: `${DICTIONARY_PROMPT} Target language: ${config.targetLanguage} (write all definitions in ${config.targetLanguage}, and write each example in the original word's language followed by its brief ${config.targetLanguage} translation).`,
             service: config.service,
             from: config.sourceLanguage,
             to: config.targetLanguage,
@@ -410,8 +439,21 @@ export function init(
       if (target.dataset.action === "close") close();
       if (target.dataset.action === "retry") translate(true);
       if (target.dataset.action === "copy") {
-        const translation = result.textContent ?? "";
-        void copyText(translation).catch(() => undefined);
+        const translation = formatResultText(result);
+        if (!translation) return;
+        void copyText(translation)
+          .then(() => {
+            if (host !== selectionHost) return;
+            target.textContent = t("writing.copied");
+            if (copyResetTimer !== undefined) clearTimeout(copyResetTimer);
+            copyResetTimer = setTimeout(() => {
+              copyResetTimer = undefined;
+              if (host === selectionHost) {
+                target.textContent = t("common.copy");
+              }
+            }, 1_500);
+          })
+          .catch(() => undefined);
       }
       if (target.dataset.action === "read") {
         speakText(

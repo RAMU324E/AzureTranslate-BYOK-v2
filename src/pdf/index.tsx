@@ -15,9 +15,10 @@ import {
 } from "preact/hooks";
 
 import { LANGUAGE_CODES } from "../shared/lang";
-import { loadConfig } from "../shared/config";
+import { loadConfig, onConfigChange } from "../shared/config";
 import { resolvePromptPreset } from "../shared/prompt-presets";
 import type { Config, LangCode, TranslationMode } from "../shared/types";
+import { setUiLocaleOverride } from "../ui/shared/i18n";
 import { applyUiTheme, type UiTheme } from "../ui/shared/theme";
 import { readPdfConfig } from "./config";
 import { fetchPdfFile, isPdfFile, readPdfFile } from "./file";
@@ -48,8 +49,15 @@ interface TranslationSettings {
   target: LangCode;
 }
 
+const LEGACY_CLONES = new Set([
+  "deepseek",
+  "openrouter",
+  "groq",
+  "ollama",
+  "custom-http",
+]);
+
 export function PdfReader(): preact.JSX.Element {
-  const locale = currentPdfLocale();
   const [config, setConfig] = useState<Config>();
   const [document, setDocument] = useState<PDFDocumentProxy>();
   const documentRef = useRef<PDFDocumentProxy>();
@@ -79,8 +87,16 @@ export function PdfReader(): preact.JSX.Element {
   const loadSequence = useRef(0);
 
   useEffect(() => {
+    let active = true;
+    const unsubscribe = onConfigChange((next) => {
+      if (!active) return;
+      setConfig(next);
+      applyUiTheme((next as { uiTheme?: UiTheme }).uiTheme);
+      setTheme(readPdfConfig(next).theme);
+    });
     void loadConfig()
       .then((next) => {
+        if (!active) return;
         const pdf = readPdfConfig(next);
         setConfig(next);
         applyUiTheme((next as { uiTheme?: UiTheme }).uiTheme);
@@ -90,9 +106,22 @@ export function PdfReader(): preact.JSX.Element {
         setTheme(pdf.theme);
       })
       .catch((cause: unknown) => {
-        setStatus({ kind: "error", text: errorMessage(cause) });
+        if (active) setStatus({ kind: "error", text: errorMessage(cause) });
       });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
+
+  if (config) {
+    setUiLocaleOverride(config.uiLanguage);
+  }
+  const locale = currentPdfLocale();
+  if (typeof globalThis.document !== "undefined") {
+    globalThis.document.title = pdfT("title", {}, locale);
+    globalThis.document.documentElement.lang = locale;
+  }
 
   const uiTheme = (config as { uiTheme?: UiTheme } | undefined)?.uiTheme;
   useEffect(() => {
@@ -102,6 +131,13 @@ export function PdfReader(): preact.JSX.Element {
   useEffect(() => {
     if (!config) return;
     settingsRef.current = { config, service, target };
+  }, [config, service, target]);
+
+  const configLoaded = Boolean(config);
+  const sourceLanguage = config?.sourceLanguage;
+  const promptPreset = config?.promptPreset;
+  useEffect(() => {
+    if (!configLoaded || !settingsRef.current) return;
     translatorRef.current?.dispose();
     requestedRef.current.clear();
     setTranslations(new Map());
@@ -132,7 +168,7 @@ export function PdfReader(): preact.JSX.Element {
       if (translatorRef.current === client) translatorRef.current = undefined;
       client.dispose();
     };
-  }, [config, documentId, service, target]);
+  }, [configLoaded, documentId, promptPreset, service, sourceLanguage, target]);
 
   useEffect(() => {
     const sourceUrl = pdfUrlFromLocation(window.location);
@@ -218,14 +254,21 @@ export function PdfReader(): preact.JSX.Element {
 
   const serviceOptions = useMemo(() => {
     if (!config) return [];
-    const entries = Object.entries(config.services);
-    const enabled = entries.filter(
-      ([id, value]) => value.enabled === true || id === service,
-    );
-    return (enabled.length ? enabled : entries).map(([id, svc]) => ({
-      id,
-      label: svc.name || pdfServiceName(id, locale),
-    }));
+    return Object.entries(config.services)
+      .filter(([id, svc]) => {
+        if (!LEGACY_CLONES.has(id)) return true;
+        return Boolean(
+          svc.enabled ||
+            svc.apiKey?.trim() ||
+            svc.baseUrl?.trim() ||
+            id === service ||
+            id === config.service,
+        );
+      })
+      .map(([id, svc]) => ({
+        id,
+        label: svc.name || pdfServiceName(id, locale),
+      }));
   }, [config, locale, service]);
 
   const totalParagraphs = Array.from(pageParagraphs.values()).reduce(
@@ -337,9 +380,11 @@ export function PdfReader(): preact.JSX.Element {
     >
       <header class="pdf-toolbar">
         <h1>{pdfT("title")}</h1>
-        <label class="pdf-file-button">
+        <label class="pdf-file-button" htmlFor="pdf-open-file">
           {pdfT("openFile")}
           <input
+            id="pdf-open-file"
+            name="pdfFile"
             type="file"
             accept="application/pdf,.pdf"
             onChange={(event) => {
@@ -358,9 +403,11 @@ export function PdfReader(): preact.JSX.Element {
           >
             ‹
           </button>
-          <label>
+          <label htmlFor="pdf-page-number">
             <span>{pdfT("page")}</span>
             <input
+              id="pdf-page-number"
+              name="pageNumber"
               type="number"
               min="1"
               max={document?.numPages ?? 1}
@@ -417,9 +464,11 @@ export function PdfReader(): preact.JSX.Element {
             </button>
           ))}
         </div>
-        <label>
+        <label htmlFor="pdf-service">
           <span>{pdfT("service")}</span>
           <select
+            id="pdf-service"
+            name="service"
             value={service}
             onChange={(event) => setService(event.currentTarget.value)}
           >
@@ -430,9 +479,11 @@ export function PdfReader(): preact.JSX.Element {
             ))}
           </select>
         </label>
-        <label>
+        <label htmlFor="pdf-target-language">
           <span>{pdfT("targetLanguage")}</span>
           <select
+            id="pdf-target-language"
+            name="targetLanguage"
             value={target}
             onChange={(event) =>
               setTarget(event.currentTarget.value as LangCode)
@@ -487,9 +538,11 @@ export function PdfReader(): preact.JSX.Element {
             />
           ))
         ) : (
-          <label class="pdf-empty-drop">
+          <label class="pdf-empty-drop" htmlFor="pdf-drop-file">
             <span>{dragging ? pdfT("dragActive") : pdfT("dropFile")}</span>
             <input
+              id="pdf-drop-file"
+              name="pdfDropFile"
               type="file"
               accept="application/pdf,.pdf"
               onChange={(event) => {

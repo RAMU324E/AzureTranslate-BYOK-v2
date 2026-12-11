@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { FeatureContext } from "../../src/content/features/context";
 import {
+  DICTIONARY_PROMPT,
   init,
   isSingleWord,
   matchesSite,
@@ -10,6 +11,7 @@ import {
 } from "../../src/content/features/selection-translate";
 
 afterEach(() => {
+  vi.useRealTimers();
   document.body.replaceChildren();
   document.documentElement
     .querySelectorAll('[data-imt="selection"]')
@@ -311,6 +313,116 @@ describe("selection translation", () => {
     );
     expect(assistant.complete).toHaveBeenCalledOnce();
     expect(translateText).toHaveBeenCalledWith("ephemeral", "en", "zh-CN");
+    dispose();
+  });
+
+  it("copies clean newline-formatted dictionary text and shows temporary copied feedback", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const paragraph = document.createElement("p");
+    paragraph.textContent = "compiled";
+    document.body.append(paragraph);
+    vi.spyOn(window, "getSelection").mockReturnValue({
+      anchorNode: paragraph.firstChild,
+      focusNode: paragraph.firstChild,
+      rangeCount: 1,
+      getRangeAt: () =>
+        ({
+          getBoundingClientRect: () => ({
+            right: 60,
+            bottom: 30,
+            width: 40,
+            height: 12,
+          }),
+        }) as unknown as Range,
+      toString: () => "compiled",
+    } as unknown as Selection);
+
+    const assistant = {
+      complete: vi.fn().mockResolvedValue(
+        JSON.stringify({
+          word: "compiled",
+          phonetic: "/kəmˈpaɪld/",
+          parts: [
+            {
+              partOfSpeech: "adjective",
+              definitions: ["编译的"],
+              examples: [
+                "The compiled binary runs twice as fast. （编译后的二进制文件运行速度快了一倍。）",
+              ],
+            },
+          ],
+        }),
+      ),
+    };
+    const dispose = init(
+      {
+        config: {
+          uiLanguage: "zh-CN",
+          sourceLanguage: "en",
+          targetLanguage: "zh-CN",
+          service: "openai-compatible",
+          selection: {
+            enabled: true,
+            dictionary: true,
+            triggerMode: "direct",
+          },
+        } as unknown as FeatureContext["config"],
+        rule: { matches: ["<all_urls>"] },
+        translateText: vi.fn(),
+        translateParagraph: vi.fn(),
+        toggleTranslate: vi.fn(),
+        isTranslated: vi.fn(),
+      },
+      { assistant },
+    );
+
+    paragraph.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    const host = document.querySelector<HTMLElement>('[data-imt="selection"]')!;
+    await vi.waitFor(() =>
+      expect(host.shadowRoot!.querySelector(".result")!.textContent).toContain(
+        "编译的",
+      ),
+    );
+
+    const copyBtn = host.shadowRoot!.querySelector<HTMLButtonElement>(
+      'button[data-action="copy"]',
+    )!;
+    expect(copyBtn.textContent).toBe("复制");
+
+    // Verify dictionary prompt asks for original-language example + target-language translation.
+    expect(DICTIONARY_PROMPT).toContain("original word's language");
+    expect(assistant.complete).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: "dictionary",
+        instruction: expect.stringContaining("original word's language"),
+      }),
+    );
+
+    vi.useFakeTimers();
+    copyBtn.click();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(writeText).toHaveBeenCalledWith(
+      [
+        "compiled",
+        "音标：/kəmˈpaɪld/",
+        "adjective",
+        "编译的",
+        "例句：The compiled binary runs twice as fast. （编译后的二进制文件运行速度快了一倍。）",
+      ].join("\n"),
+    );
+    expect(copyBtn.textContent).toBe("已复制");
+
+    vi.advanceTimersByTime(1_499);
+    expect(copyBtn.textContent).toBe("已复制");
+    vi.advanceTimersByTime(1);
+    expect(copyBtn.textContent).toBe("复制");
+
     dispose();
   });
 });

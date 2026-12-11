@@ -73,6 +73,9 @@ describe("builtinRules", () => {
     expect(byId["hacker-news"].selectors).toEqual(
       expect.arrayContaining([".comment", ".titleline"]),
     );
+    expect(
+      matchRule("https://news.ycombinator.com/").injectedCss?.join("\n"),
+    ).toContain('.titleline > font[data-imt="target"]');
     expect(byId.stackoverflow.excludeSelectors).toContain("code");
     expect(byId.wikipedia.selectors).toEqual(["#mw-content-text"]);
     expect(byId.wikipedia.excludeSelectors).toContain(".references");

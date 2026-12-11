@@ -19,9 +19,11 @@ interface BridgeState {
   onLoad: () => void;
   onReadyState?: () => void;
   subscriber?: (capture: SubtitleCapture) => void;
+  pendingYouTubeProbe?: { videoId?: string };
 }
 
 let earlyBridge: BridgeState | null = null;
+let activeBridge: BridgeState | null = null;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -63,12 +65,16 @@ function appendScriptSafely(
 }
 
 function teardownBridge(state: BridgeState): void {
+  if (activeBridge === state) {
+    activeBridge = null;
+  }
   window.removeEventListener("message", state.onMessage);
   state.script?.removeEventListener("load", state.onLoad);
   state.script?.remove();
   state.onReadyState?.();
   state.buffer.length = 0;
   state.subscriber = undefined;
+  state.pendingYouTubeProbe = undefined;
   window.postMessage({ source: CONTENT_SOURCE, type: "dispose" }, "*");
 }
 
@@ -92,6 +98,18 @@ function createBridge(
         { source: CONTENT_SOURCE, type: "configure", patterns: state.patterns },
         "*",
       );
+      if (state.pendingYouTubeProbe) {
+        const probe = state.pendingYouTubeProbe;
+        state.pendingYouTubeProbe = undefined;
+        window.postMessage(
+          {
+            source: CONTENT_SOURCE,
+            type: "probe-youtube-captions",
+            videoId: probe.videoId,
+          },
+          "*",
+        );
+      }
       script.remove();
       state.script = null;
     },
@@ -184,6 +202,7 @@ export function installCaptureBridge(
   } else {
     state = createBridge(patterns, onCapture);
   }
+  activeBridge = state;
 
   let disposed = false;
   return () => {
@@ -191,4 +210,26 @@ export function installCaptureBridge(
     disposed = true;
     teardownBridge(state);
   };
+}
+
+/**
+ * Ask the MAIN-world bridge to perform a one-shot YouTube caption fallback
+ * lookup when captions were already active before network interception attached.
+ */
+export function requestYouTubeCaptionProbe(videoId?: string): boolean {
+  const state = activeBridge ?? earlyBridge;
+  if (!state) return false;
+  if (state.loaded) {
+    window.postMessage(
+      {
+        source: CONTENT_SOURCE,
+        type: "probe-youtube-captions",
+        videoId,
+      },
+      "*",
+    );
+  } else {
+    state.pendingYouTubeProbe = { videoId };
+  }
+  return true;
 }

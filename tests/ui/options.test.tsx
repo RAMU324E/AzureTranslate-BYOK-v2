@@ -277,7 +277,8 @@ describe("Options", () => {
     );
 
     fireEvent.click(screen.getByRole("tab", { name: "缓存 / 导入导出" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "启用译文缓存" }));
+    expect(screen.getAllByText("启用译文缓存")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("checkbox", { name: "启用" }));
     fireEvent.input(screen.getByLabelText("缓存保留天数"), {
       target: { value: "14" },
     });
@@ -400,11 +401,15 @@ describe("Options", () => {
   it("toggles between Chinese and English UI with the header language button", async () => {
     render(<Options />);
     await screen.findByRole("heading", { name: "基本", level: 2 });
+    expect(document.title).toBe("译 BYOK 设置");
+    expect(document.documentElement.lang).toBe("zh-CN");
 
     fireEvent.click(screen.getByRole("button", { name: "切换中 / 英文界面" }));
 
     await screen.findByRole("heading", { name: "General", level: 2 });
     await waitFor(() => expect(stored.uiLanguage).toBe("en"));
+    expect(document.title).toBe("BYOK Translate Settings");
+    expect(document.documentElement.lang).toBe("en");
     expect(screen.getByRole("tab", { name: "Services" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Shortcuts" })).toBeTruthy();
 
@@ -413,5 +418,7 @@ describe("Options", () => {
     );
     await screen.findByRole("heading", { name: "基本", level: 2 });
     await waitFor(() => expect(stored.uiLanguage).toBe("zh-CN"));
+    expect(document.title).toBe("译 BYOK 设置");
+    expect(document.documentElement.lang).toBe("zh-CN");
   });
 });

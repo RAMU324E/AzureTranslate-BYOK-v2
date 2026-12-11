@@ -44,8 +44,9 @@ export function withKDefaults(value: unknown): KConfig {
       trailingTriggerCount: 3,
       trailingTriggerTimeoutMs: 1_500,
       languageAliases: DEFAULT_INPUT_LANGUAGE_ALIASES,
-      showTargetBar: true,
-      autoTargetLanguage: false,
+      showTargetBar: false,
+      autoTargetLanguage: true,
+      targetLanguage: "auto",
       ...config.input,
     },
     selection: {

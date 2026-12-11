@@ -80,6 +80,8 @@ describe("Popup", () => {
     render(<Popup />);
 
     const toggle = await screen.findByRole("button", { name: "翻译" });
+    expect(document.title).toBe("译 BYOK");
+    expect(document.documentElement.lang).toBe("zh-CN");
     await screen.findByText("example.com");
     expect((screen.getByLabelText("翻译服务") as HTMLSelectElement).value).toBe(
       "google",
@@ -264,6 +266,8 @@ describe("Popup", () => {
     render(<Popup />);
 
     await screen.findByRole("button", { name: "Translate" });
+    expect(document.title).toBe("BYOK Translate");
+    expect(document.documentElement.lang).toBe("en");
     expect(screen.getByRole("button", { name: "Manga" })).toBeTruthy();
     expect(screen.getByLabelText("Style preset")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Clear 30m cache" })).toBeTruthy();

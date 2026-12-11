@@ -212,10 +212,11 @@ export function Options(): preact.JSX.Element {
   }
 
   setUiLocaleOverride(config.uiLanguage);
+  const currentLocale = currentUiLocale();
   if (typeof document !== "undefined") {
     document.title = t("options.title");
+    document.documentElement.lang = currentLocale;
   }
-  const currentLocale = currentUiLocale();
   const currentTab = tabs.find((tab) => tab.id === activeTab)!;
   const currentTheme: UiTheme = uiTheme ?? "system";
 
@@ -2175,7 +2176,7 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
             <div class="setting-row-control-compact">
               <Toggle
                 checked={config.cache.enabled}
-                label={t("data.enableCache")}
+                label={t("common.enabled")}
                 onChange={(enabled) =>
                   void onPatch({ cache: { ...config.cache, enabled } })
                 }

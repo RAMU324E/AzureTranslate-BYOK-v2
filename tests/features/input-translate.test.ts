@@ -76,7 +76,7 @@ describe("input translation", () => {
     );
 
     await vi.waitFor(() => expect(input.value).toBe("hola"));
-    expect(translateText).toHaveBeenCalledWith("hello", "auto", "en");
+    expect(translateText).toHaveBeenCalledWith("hello", "auto", "zh-CN");
     dispose();
   });
 
@@ -104,7 +104,7 @@ describe("input translation", () => {
     );
     await Promise.resolve();
 
-    expect(translateText).toHaveBeenCalledWith("hello", "auto", "en");
+    expect(translateText).toHaveBeenCalledWith("hello", "auto", "zh-CN");
     expect(input.value).toBe("bonjour");
     dispose();
   });
@@ -143,7 +143,7 @@ describe("input translation", () => {
       config: {
         sourceLanguage: "auto",
         targetLanguage: "zh-CN",
-        input: { enabled: true, autoTargetLanguage: true },
+        input: { enabled: true, autoTargetLanguage: true, showTargetBar: true },
       } as unknown as FeatureContext["config"],
     });
     input.dispatchEvent(new InputEvent("input", { bubbles: true }));
@@ -186,7 +186,7 @@ describe("input translation", () => {
     );
     await Promise.resolve();
 
-    expect(translateText).toHaveBeenCalledWith("hello", "auto", "en");
+    expect(translateText).toHaveBeenCalledWith("hello", "auto", "zh-CN");
     dispose();
   });
 
@@ -501,5 +501,176 @@ describe("input translation", () => {
     expect(
       resolveInputTargetLanguage(input, "12345", autoPageAndInput, "example.com"),
     ).toBe("zh-CN");
+  });
+
+  it("auto-translates Chinese to English and English/Japanese/Korean to zh-CN in default config", async () => {
+    setLocation("https://example.com/form");
+    const input = document.createElement("textarea");
+    document.body.append(input);
+
+    const defaultConfig = {
+      sourceLanguage: "auto",
+      targetLanguage: "zh-CN",
+      input: {
+        enabled: true,
+        targetLanguage: undefined,
+        autoTargetLanguage: false,
+      },
+    } as unknown as FeatureContext["config"];
+
+    expect(
+      resolveInputTargetLanguage(input, "你好世界", defaultConfig, "example.com"),
+    ).toBe("en");
+    expect(
+      resolveInputTargetLanguage(
+        input,
+        "Hello world",
+        defaultConfig,
+        "example.com",
+      ),
+    ).toBe("zh-CN");
+    expect(
+      resolveInputTargetLanguage(
+        input,
+        "こんにちは世界",
+        defaultConfig,
+        "example.com",
+      ),
+    ).toBe("zh-CN");
+    expect(
+      resolveInputTargetLanguage(
+        input,
+        "안녕하세요 세계",
+        defaultConfig,
+        "example.com",
+      ),
+    ).toBe("zh-CN");
+
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const translateText = vi
+      .fn()
+      .mockResolvedValueOnce("你好世界")
+      .mockResolvedValueOnce("Hello world");
+    const dispose = init({
+      ...context(translateText),
+      config: defaultConfig,
+    });
+
+    // English -> zh-CN via triple space
+    input.value = "Hello world";
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: " " }),
+    );
+    input.value = "Hello world ";
+    vi.advanceTimersByTime(300);
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: " " }),
+    );
+    input.value = "Hello world  ";
+    vi.advanceTimersByTime(300);
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: " " }),
+    );
+    await Promise.resolve();
+    expect(translateText).toHaveBeenNthCalledWith(
+      1,
+      "Hello world",
+      "auto",
+      "zh-CN",
+    );
+    expect(input.value).toBe("你好世界");
+
+    // Chinese -> en via triple space
+    vi.advanceTimersByTime(2_000);
+    input.value = "你好世界";
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: " " }),
+    );
+    input.value = "你好世界 ";
+    vi.advanceTimersByTime(300);
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: " " }),
+    );
+    input.value = "你好世界  ";
+    vi.advanceTimersByTime(300);
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: " " }),
+    );
+    await Promise.resolve();
+    expect(translateText).toHaveBeenNthCalledWith(2, "你好世界", "auto", "en");
+    expect(input.value).toBe("Hello world");
+    dispose();
+  });
+
+  it("parses // double-slash language aliases and triggers translation on Enter", async () => {
+    expect(parseTranslationInput("//zh Hello world", "en")).toEqual({
+      text: "Hello world",
+      targetLanguage: "zh-CN",
+    });
+    expect(parseTranslationInput("//ja Hello world", "en")).toEqual({
+      text: "Hello world",
+      targetLanguage: "ja",
+    });
+    expect(parseTranslationInput("//en 你好", "zh-CN")).toEqual({
+      text: "你好",
+      targetLanguage: "en",
+    });
+    expect(parseTranslationInput("/zh Hello world", "en")).toEqual({
+      text: "Hello world",
+      targetLanguage: "zh-CN",
+    });
+    expect(parseTranslationInput("//Hello world", "zh-CN")).toEqual({
+      text: "Hello world",
+      targetLanguage: "zh-CN",
+    });
+    expect(parseTranslationInput("// hello world", "zh-CN")).toEqual({
+      text: "hello world",
+      targetLanguage: "zh-CN",
+    });
+    expect(parseTranslationInput("//how are you", "zh-CN")).toEqual({
+      text: "how are you",
+      targetLanguage: "zh-CN",
+    });
+
+    const input = document.createElement("textarea");
+    document.body.append(input);
+    const translateText = vi
+      .fn()
+      .mockResolvedValueOnce("你好，世界")
+      .mockResolvedValueOnce("こんにちは世界");
+    const dispose = init({
+      ...context(translateText),
+      config: {
+        sourceLanguage: "auto",
+        targetLanguage: "zh-CN",
+        input: { enabled: true },
+      } as unknown as FeatureContext["config"],
+    });
+
+    input.value = "//zh Hello world";
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+    );
+    await vi.waitFor(() => expect(input.value).toBe("你好，世界"));
+    expect(translateText).toHaveBeenNthCalledWith(
+      1,
+      "Hello world",
+      "auto",
+      "zh-CN",
+    );
+
+    input.value = "//ja Hello world";
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+    );
+    await vi.waitFor(() => expect(input.value).toBe("こんにちは世界"));
+    expect(translateText).toHaveBeenNthCalledWith(
+      2,
+      "Hello world",
+      "auto",
+      "ja",
+    );
+    dispose();
   });
 });

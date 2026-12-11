@@ -34,7 +34,29 @@ export function parseTranslationInput(
   startingTriggerKey = "/",
 ): ParsedInputTranslation {
   let text = value.replace(/\s{3,}$/, "");
-  if (text.startsWith("//")) text = text.slice(2).trimStart();
+  const doubleTrigger = startingTriggerKey.repeat(2);
+
+  if (text.startsWith(doubleTrigger)) {
+    const afterDouble = text.slice(doubleTrigger.length);
+    const alias = readAliasToken(afterDouble, aliases, false);
+    if (alias) {
+      return {
+        text: afterDouble.slice(alias.length).trim(),
+        targetLanguage: alias.language,
+      };
+    }
+    text = afterDouble.trimStart();
+  } else if (doubleTrigger !== "//" && text.startsWith("//")) {
+    const afterDouble = text.slice(2);
+    const alias = readAliasToken(afterDouble, aliases, false);
+    if (alias) {
+      return {
+        text: afterDouble.slice(alias.length).trim(),
+        targetLanguage: alias.language,
+      };
+    }
+    text = afterDouble.trimStart();
+  }
 
   const language = readLanguagePrefix(text, aliases, startingTriggerKey);
   if (language) {
@@ -289,16 +311,16 @@ export function resolveAutoTargetLanguage(
     return normalizedContext;
   }
 
+  if (inputLang !== "auto" && isSameLang(inputLang, safeFallback)) {
+    return isSameLang(safeFallback, "en") ? "zh-CN" : "en";
+  }
   if (
-    inputLang === "zh-CN" ||
-    inputLang === "zh-TW" ||
-    inputLang === "ja" ||
-    inputLang === "ko" ||
-    /\p{Script=Han}/u.test(text)
+    inputLang === "auto" &&
+    /\p{Script=Han}/u.test(text) &&
+    isSameLang("zh-CN", safeFallback)
   ) {
     return "en";
   }
-  if (/\p{Letter}/u.test(text)) return safeFallback;
   return safeFallback;
 }
 
@@ -315,12 +337,6 @@ export function resolveInputTargetLanguage(
     return normalizedExplicit;
   }
 
-  const useAutoTarget =
-    rawExplicit === "auto" || Boolean(config.input?.autoTargetLanguage);
-  if (!useAutoTarget) {
-    return "en";
-  }
-
   const normalizedPageTarget = normalizeLang(config.targetLanguage);
   const pageFallbackTarget: LangCode =
     normalizedPageTarget !== "auto" ? normalizedPageTarget : "zh-CN";
@@ -332,13 +348,11 @@ export function resolveInputTargetLanguage(
   );
 }
 
-function readLanguagePrefix(
-  text: string,
+function readAliasToken(
+  rest: string,
   aliases: Readonly<Record<string, readonly string[]>>,
-  startingTriggerKey: string,
+  allowGenericCode: boolean,
 ): { language: string; length: number } | undefined {
-  if (!text.startsWith(startingTriggerKey)) return undefined;
-  const rest = text.slice(startingTriggerKey.length);
   const separator = rest.search(/\s/u);
   if (separator <= 0) return undefined;
   const token = rest.slice(0, separator).toLowerCase();
@@ -349,17 +363,32 @@ function readLanguagePrefix(
     ) {
       return {
         language,
-        length: startingTriggerKey.length + separator + 1,
+        length: separator + 1,
       };
     }
   }
-  if (/^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/i.test(token)) {
+  if (allowGenericCode && /^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/i.test(token)) {
     return {
       language: token,
-      length: startingTriggerKey.length + separator + 1,
+      length: separator + 1,
     };
   }
   return undefined;
+}
+
+function readLanguagePrefix(
+  text: string,
+  aliases: Readonly<Record<string, readonly string[]>>,
+  startingTriggerKey: string,
+): { language: string; length: number } | undefined {
+  if (!text.startsWith(startingTriggerKey)) return undefined;
+  const rest = text.slice(startingTriggerKey.length);
+  const match = readAliasToken(rest, aliases, true);
+  if (!match) return undefined;
+  return {
+    language: match.language,
+    length: startingTriggerKey.length + match.length,
+  };
 }
 
 function findEditable(target: EventTarget | null): EditableField | null {
@@ -515,10 +544,7 @@ export function init(ctx: FeatureContext): () => void {
       selectedTargets.get(field) ??
       (explicitInputTarget && explicitInputTarget !== "auto"
         ? explicitInputTarget
-        : config.input.autoTargetLanguage ||
-            config.input.targetLanguage === "auto"
-          ? "auto-target"
-          : "en");
+        : "auto-target");
     select.addEventListener("change", () => {
       selectedTargets.set(field, select.value as LangCode | "auto-target");
     });

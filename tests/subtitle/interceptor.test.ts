@@ -59,4 +59,76 @@ describe("MAIN-world subtitle interceptor", () => {
     dispose();
     window.fetch = originalFetch;
   });
+
+  it("handles probe-youtube-captions in main-world by fetching ytInitialPlayerResponse captionTracks once", async () => {
+    const json3Body = JSON.stringify({
+      events: [{ tStartMs: 0, dDurationMs: 1500, segs: [{ utf8: "Hello YT" }] }],
+    });
+    const fetchMock = vi.fn(async () => new Response(json3Body, { status: 200 }));
+    const originalFetch = window.fetch;
+    window.fetch = fetchMock;
+    const ytWin = window as unknown as {
+      ytInitialPlayerResponse?: unknown;
+      __imtSubtitleInterceptorDispose?: () => void;
+      __imtYouTubeCaptionProbeDispose?: () => void;
+    };
+    ytWin.ytInitialPlayerResponse = {
+      videoDetails: { videoId: "probeVid1" },
+      captions: {
+        playerCaptionsTracklistRenderer: {
+          captionTracks: [
+            {
+              baseUrl: "https://www.youtube.com/api/timedtext?v=probeVid1&lang=en",
+              languageCode: "en",
+              vssId: ".en",
+            },
+          ],
+        },
+      },
+    };
+    const postMessage = vi.spyOn(window, "postMessage");
+
+    vi.resetModules();
+    await import("../../src/content/features/subtitle/main-world");
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: window,
+        data: {
+          source: "imt-subtitle-content",
+          type: "probe-youtube-captions",
+          videoId: "probeVid1",
+        },
+      }),
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith(
+      "https://www.youtube.com/api/timedtext?v=probeVid1&lang=en&fmt=json3",
+      { credentials: "same-origin" },
+    );
+    expect(postMessage).toHaveBeenCalledWith(
+      expect.objectContaining({
+        source: "imt-subtitle-main",
+        type: "captured",
+        capture: expect.objectContaining({
+          adapterId: "youtube",
+          format: "auto",
+          body: json3Body,
+        }),
+      }),
+      "*",
+    );
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: window,
+        data: { source: "imt-subtitle-content", type: "dispose" },
+      }),
+    );
+    delete ytWin.ytInitialPlayerResponse;
+    window.fetch = originalFetch;
+  });
 });

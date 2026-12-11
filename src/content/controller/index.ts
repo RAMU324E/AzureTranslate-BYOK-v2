@@ -27,7 +27,11 @@ import { init as initAiWriting } from "../features/ai-writing";
 import { init as initArxivHelper } from "../features/arxiv-helper";
 import { init as initSearchEnhancement } from "../features/search-enhancement";
 import { initManga } from "../features/manga";
-import { initSubtitles } from "../features/subtitle";
+import {
+  initSubtitles,
+  isChineseTargetLanguage,
+  matchesSubtitleSiteList,
+} from "../features/subtitle";
 import { onUrlChange } from "../observe/url-change";
 import { isPageCommandId, runPageCommand } from "./commands";
 import { createFrameSync, frameHasEnoughText } from "./frame-sync";
@@ -214,7 +218,10 @@ interface LiteTranslator {
  * Lightweight background-backed text translator for video-only / image-only
  * iframes where full webpage prose extraction is intentionally skipped.
  */
-function createLiteTranslator(config: Config, rule: Rule): LiteTranslator {
+function createLiteTranslator(
+  getConfig: () => Config,
+  getRule: () => Rule,
+): LiteTranslator {
   let port: ContentTranslatePort | undefined;
   let disposed = false;
   let sequence = 0;
@@ -272,6 +279,8 @@ function createLiteTranslator(config: Config, rule: Rule): LiteTranslator {
       if (!activePort) {
         return Promise.reject(new Error("Translation port unavailable."));
       }
+      const config = getConfig();
+      const rule = getRule();
       const id = `lite-${Date.now().toString(36)}-${++sequence}`;
       const requestId = `lite-req-${Date.now().toString(36)}-${sequence}`;
       const message: TranslatePortMessage = {
@@ -322,6 +331,24 @@ function createLiteTranslator(config: Config, rule: Rule): LiteTranslator {
   };
 }
 
+type FeatureId =
+  | "floatBall"
+  | "hover"
+  | "selection"
+  | "input"
+  | "aiWriting"
+  | "arxivHelper"
+  | "searchEnhancement"
+  | "manga"
+  | "subtitles";
+
+type FeatureDisposer = (() => void) & { refresh?: () => void };
+
+interface MountedFeature {
+  key: string;
+  dispose: FeatureDisposer;
+}
+
 const MAX_URL_CHANGE_DELAY_MS = 3000;
 
 /** Register the phase-3 page controller. The content entry calls this once. */
@@ -338,7 +365,10 @@ export async function init(): Promise<() => void> {
   (window as unknown as { __imt: ImtPhase3DebugState }).__imt = debugState;
 
   let controller: TranslationController | undefined;
-  let featureDisposers: Array<() => void> = [];
+  let liteTranslator: LiteTranslator | undefined;
+  let currentConfig: Config | undefined;
+  let currentRule: Rule | undefined;
+  const mountedFeatures = new Map<FeatureId, MountedFeature>();
   let refreshQueue = Promise.resolve();
   let urlChangeTimer: ReturnType<typeof setTimeout> | undefined;
   let disposed = false;
@@ -357,15 +387,73 @@ export async function init(): Promise<() => void> {
   };
   const frameStates = new Map<string, PageTranslationState>();
 
-  const disposeFeatures = (): void => {
-    for (const dispose of featureDisposers) {
-      try {
-        dispose();
-      } catch {
-        // Isolate feature teardown errors.
-      }
+  const disposeFeature = (id: FeatureId): void => {
+    const entry = mountedFeatures.get(id);
+    if (!entry) return;
+    mountedFeatures.delete(id);
+    try {
+      entry.dispose();
+    } catch {
+      // Isolate feature teardown errors.
     }
-    featureDisposers = [];
+  };
+
+  const disposeLiteTranslator = (): void => {
+    if (!liteTranslator) return;
+    const active = liteTranslator;
+    liteTranslator = undefined;
+    try {
+      active.dispose();
+    } catch {
+      // Isolate translator teardown errors.
+    }
+  };
+
+  const disposeFeatures = (): void => {
+    for (const id of [...mountedFeatures.keys()]) {
+      disposeFeature(id);
+    }
+    disposeLiteTranslator();
+  };
+
+  const liveContext: FeatureContext = {
+    get config(): Config {
+      return controller?.config ?? (currentConfig as Config);
+    },
+    get rule(): Rule {
+      return controller?.rule ?? (currentRule as Rule);
+    },
+    translateText: (text, from, to) => {
+      if (controller) return controller.translateText(text, from, to);
+      if (liteTranslator) return liteTranslator.translateText(text, from, to);
+      return Promise.reject(new Error("Translator unavailable."));
+    },
+    translateParagraph: (container) =>
+      controller ? controller.translateParagraph(container) : Promise.resolve(),
+    toggleTranslate: () => {
+      controller?.toggleTranslate();
+    },
+    isTranslated: () => controller?.isTranslated() ?? false,
+  };
+
+  const syncFeature = (
+    id: FeatureId,
+    key: string,
+    mount: (ctx: FeatureContext) => FeatureDisposer,
+  ): void => {
+    const existing = mountedFeatures.get(id);
+    if (existing && existing.key === key) {
+      try {
+        existing.dispose.refresh?.();
+      } catch {
+        // Isolate feature refresh errors.
+      }
+      return;
+    }
+    if (existing) {
+      disposeFeature(id);
+    }
+    mountedFeatures.set(id, { key, dispose: mount(liveContext) });
   };
 
   const sendState = (): void => {
@@ -394,49 +482,173 @@ export async function init(): Promise<() => void> {
   });
 
   const mountFeatures = (current: TranslationController): void => {
-    disposeFeatures();
-    const context: FeatureContext = {
-      get config() {
-        return current.config;
-      },
-      get rule() {
-        return current.rule;
-      },
-      translateText: (text, from, to) => current.translateText(text, from, to),
-      translateParagraph: (container) => current.translateParagraph(container),
-      toggleTranslate: () => current.toggleTranslate(),
-      isTranslated: () => current.isTranslated(),
-    };
-    featureDisposers = [
-      initFloatBall(context),
-      initHoverTranslation(context),
-      initSelectionTranslation(context),
-      initInputTranslation(context),
-      initAiWriting(context),
-      initArxivHelper(context),
-      initSearchEnhancement(context),
-      initManga(context),
-      initSubtitles(context),
-    ];
+    disposeLiteTranslator();
+    currentConfig = current.config;
+    currentRule = current.rule;
+    const config = current.config;
+    const rule = current.rule;
+    const pageKey = `${window.location.hostname}${window.location.pathname}`;
+
+    syncFeature(
+      "floatBall",
+      JSON.stringify([
+        config.floatBall?.enabled,
+        config.floatBall?.position,
+        config.uiLanguage,
+        pageKey,
+      ]),
+      initFloatBall,
+    );
+    syncFeature(
+      "hover",
+      JSON.stringify([
+        config.hover?.enabled,
+        config.hover?.holdKey,
+        rule.allBlockTags ?? [],
+        pageKey,
+      ]),
+      initHoverTranslation,
+    );
+    syncFeature(
+      "selection",
+      JSON.stringify([
+        config.selection?.enabled,
+        config.selection?.triggerMode,
+        config.selection?.dictionary,
+        config.selection?.autoRead,
+        config.selection?.enabledPatterns ?? [],
+        config.uiLanguage,
+        config.uiTheme,
+        pageKey,
+      ]),
+      initSelectionTranslation,
+    );
+    syncFeature(
+      "input",
+      JSON.stringify([
+        config.input?.enabled,
+        config.input?.trigger,
+        config.input?.triggerMode,
+        config.input?.startingTriggerKey,
+        config.input?.trailingTriggerKey,
+        config.input?.trailingTriggerCount,
+        config.input?.trailingTriggerTimeoutMs,
+        config.input?.showTargetBar,
+        config.input?.autoTargetLanguage,
+        config.input?.targetLanguage,
+        config.uiLanguage,
+        pageKey,
+      ]),
+      initInputTranslation,
+    );
+    syncFeature(
+      "aiWriting",
+      JSON.stringify([config.aiWriting?.enabled, config.uiLanguage, pageKey]),
+      initAiWriting,
+    );
+    syncFeature(
+      "arxivHelper",
+      JSON.stringify([config.uiLanguage, pageKey]),
+      initArxivHelper,
+    );
+    syncFeature(
+      "searchEnhancement",
+      JSON.stringify([
+        config.searchEnhancement?.enabled,
+        config.uiLanguage,
+        config.targetLanguage,
+        pageKey,
+        window.location.search,
+      ]),
+      initSearchEnhancement,
+    );
+    syncFeature(
+      "manga",
+      JSON.stringify([
+        config.manga?.enabled,
+        config.manga?.customSites ?? "",
+        config.uiLanguage,
+        pageKey,
+      ]),
+      initManga,
+    );
+    const hostname = window.location.hostname;
+    const isNeverSite = matchesSubtitleSiteList(
+      hostname,
+      config.neverTranslateSites,
+    );
+    const isAlwaysSite = matchesSubtitleSiteList(
+      hostname,
+      config.alwaysTranslateSites,
+    );
+    syncFeature(
+      "subtitles",
+      JSON.stringify([
+        config.subtitle?.enabled,
+        config.subtitle?.youtube,
+        isNeverSite,
+        isAlwaysSite,
+        isChineseTargetLanguage(config.targetLanguage),
+        config.uiLanguage,
+        pageKey,
+      ]),
+      initSubtitles,
+    );
   };
 
   const mountLiteMediaFeatures = (config: Config, rule: Rule): void => {
-    disposeFeatures();
-    const liteTranslator = createLiteTranslator(config, rule);
-    const liteContext: FeatureContext = {
-      config,
-      rule,
-      translateText: (text, from, to) =>
-        liteTranslator.translateText(text, from, to),
-      translateParagraph: async () => undefined,
-      toggleTranslate: () => undefined,
-      isTranslated: () => false,
-    };
-    featureDisposers = [
-      () => liteTranslator.dispose(),
-      initManga(liteContext),
-      initSubtitles(liteContext),
-    ];
+    currentConfig = config;
+    currentRule = rule;
+    for (const id of [
+      "floatBall",
+      "hover",
+      "selection",
+      "input",
+      "aiWriting",
+      "arxivHelper",
+      "searchEnhancement",
+    ] as const) {
+      disposeFeature(id);
+    }
+    if (!liteTranslator) {
+      liteTranslator = createLiteTranslator(
+        () => currentConfig as Config,
+        () => currentRule as Rule,
+      );
+    }
+    const hostname = window.location.hostname;
+    const pageKey = `${hostname}${window.location.pathname}`;
+    const isNeverSite = matchesSubtitleSiteList(
+      hostname,
+      config.neverTranslateSites,
+    );
+    const isAlwaysSite = matchesSubtitleSiteList(
+      hostname,
+      config.alwaysTranslateSites,
+    );
+    syncFeature(
+      "manga",
+      JSON.stringify([
+        config.manga?.enabled,
+        config.manga?.customSites ?? "",
+        config.uiLanguage,
+        pageKey,
+      ]),
+      initManga,
+    );
+    syncFeature(
+      "subtitles",
+      JSON.stringify([
+        config.subtitle?.enabled,
+        config.subtitle?.youtube,
+        isNeverSite,
+        isAlwaysSite,
+        isChineseTargetLanguage(config.targetLanguage),
+        config.uiLanguage,
+        pageKey,
+      ]),
+      initSubtitles,
+    );
   };
 
   const refresh = async (incomingConfig?: Config): Promise<void> => {

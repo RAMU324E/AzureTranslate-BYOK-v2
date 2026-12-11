@@ -13,6 +13,7 @@ import {
 import type { LangCode, TranslationMode } from "../../shared/types";
 import { Button, Select, Toggle } from "../shared/components";
 import {
+  currentUiLocale,
   languageName,
   promptPresetLabel,
   promptPresetShortLabel,
@@ -85,6 +86,10 @@ export function Popup(): preact.JSX.Element {
   }
 
   setUiLocaleOverride(config.uiLanguage);
+  if (typeof document !== "undefined") {
+    document.title = t("app.name");
+    document.documentElement.lang = currentUiLocale();
+  }
 
   const languageOptions = LANGUAGE_CODES.filter((code) => code !== "auto").map(
     (code) => ({

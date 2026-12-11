@@ -223,4 +223,24 @@ describe("SidePanel", () => {
     expect(browserMock.activatedListeners.size).toBe(0);
     expect(browserMock.updatedListeners.size).toBe(0);
   });
+
+  it("syncs document.title and html lang for zh-CN and en uiLanguage", async () => {
+    const assistant: AssistantClient = {
+      complete: vi.fn().mockResolvedValue("ok"),
+    };
+    const first = render(<SidePanel assistant={assistant} />);
+    await screen.findByLabelText("输入要翻译的文字");
+    expect(document.title).toBe("译 BYOK");
+    expect(document.documentElement.lang).toBe("zh-CN");
+    first.unmount();
+
+    storage.config = {
+      ...withKDefaults(DEFAULT_CONFIG),
+      uiLanguage: "en",
+    };
+    render(<SidePanel assistant={assistant} />);
+    await screen.findByLabelText("Enter text to translate");
+    expect(document.title).toBe("BYOK Translate");
+    expect(document.documentElement.lang).toBe("en");
+  });
 });

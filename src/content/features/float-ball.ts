@@ -127,8 +127,10 @@ function clampPosition(position: FloatBallPosition): FloatBallPosition {
   };
 }
 
+export type FloatBallDisposer = (() => void) & { refresh?: () => void };
+
 /** Mount the frosted terracotta edge-dock capsule and quick-action menu. */
-export function init(ctx: FeatureContext): () => void {
+export function init(ctx: FeatureContext): FloatBallDisposer {
   setUiLocaleOverride(ctx.config.uiLanguage);
   if (window !== window.top) return () => undefined;
   if (!ctx.config.floatBall.enabled) return () => undefined;
@@ -490,6 +492,7 @@ export function init(ctx: FeatureContext): () => void {
     '[data-action="never-site"]',
   )!;
 
+  let lastSyncedConfig = ctx.config;
   let currentMode: TranslationMode = ctx.config.translationMode ?? "dual";
   let alwaysSites = [...(ctx.config.alwaysTranslateSites ?? [])];
   let neverSites = [...(ctx.config.neverTranslateSites ?? [])];
@@ -534,6 +537,23 @@ export function init(ctx: FeatureContext): () => void {
     button.setAttribute("aria-pressed", String(translated));
     button.dataset.busy = busy ? "true" : "false";
     syncDockActive();
+  };
+
+  const syncFromConfig = (): void => {
+    if (disposed) return;
+    lastSyncedConfig = ctx.config;
+    currentMode = ctx.config.translationMode ?? "dual";
+    alwaysSites = [...(ctx.config.alwaysTranslateSites ?? [])];
+    neverSites = [...(ctx.config.neverTranslateSites ?? [])];
+    host.dataset.theme = ctx.config.uiTheme ?? "system";
+    syncMenuLabels();
+    syncBallState(ballBusy);
+  };
+
+  const syncConfigIfChanged = (): void => {
+    if (ctx.config !== lastSyncedConfig) {
+      syncFromConfig();
+    }
   };
 
   const applyMangaState = (state: EdgeDockMangaSlotState): void => {
@@ -642,6 +662,7 @@ export function init(ctx: FeatureContext): () => void {
   const openMenu = (): void => {
     cancelCloseTimer();
     if (drag?.moved) return;
+    syncConfigIfChanged();
     syncMenuLabels();
     menu.hidden = false;
     button.setAttribute("aria-expanded", "true");
@@ -825,6 +846,7 @@ export function init(ctx: FeatureContext): () => void {
     const target = event.target;
     if (!(target instanceof HTMLButtonElement)) return;
     const action = target.dataset.action;
+    syncConfigIfChanged();
     closeMenu();
 
     if (action === "settings") {
@@ -934,7 +956,7 @@ export function init(ctx: FeatureContext): () => void {
   document.addEventListener("pointerdown", onDocumentPointerDown);
   document.addEventListener("keydown", onKeyDown);
 
-  return () => {
+  const dispose: FloatBallDisposer = () => {
     disposed = true;
     cancelCloseTimer();
     if (busyTimer !== undefined) clearTimeout(busyTimer);
@@ -959,4 +981,6 @@ export function init(ctx: FeatureContext): () => void {
     document.removeEventListener("keydown", onKeyDown);
     host.remove();
   };
+  dispose.refresh = syncFromConfig;
+  return dispose;
 }

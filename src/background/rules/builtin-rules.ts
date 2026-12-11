@@ -410,7 +410,10 @@ const hackerNews: Rule = {
   ],
   excludeSelectors: ["pre", "code", ".reply", ".comhead", ".subtext"],
   atomicBlockSelectors: [".comment", ".titleline"],
-  additionalInjectedCss: [".imt-target { content-visibility: auto; }"],
+  additionalInjectedCss: [
+    ".imt-target { content-visibility: auto; }",
+    '.titleline > font[data-imt="target"] { display: block; margin-top: 2px; margin-inline-start: 0; }',
+  ],
 };
 
 /** Stack Overflow: include question, answer, and comment prose while preserving all code samples. */

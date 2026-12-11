@@ -60,6 +60,9 @@ interface RenderState {
   injected: Element[];
   sourceElements: SourceElementState[];
   sourceTexts: SourceTextState[];
+  useBlockPrefix: boolean;
+  lineBreak?: HTMLBRElement;
+  target?: HTMLElement;
 }
 
 interface AdoptedStyleState {
@@ -160,14 +163,18 @@ function appendTarget(
   target: HTMLElement,
   prefix: RenderTranslationOptions["prefix"],
   state: RenderState,
+  mode: TranslationMode = "dual",
 ): void {
   const useBlockPrefix =
     prefix === "block" ||
     (prefix === "smart" && isBlockContainer(paragraph.container));
-  if (useBlockPrefix) {
+  state.useBlockPrefix = useBlockPrefix;
+  state.target = target;
+  if (useBlockPrefix && mode !== "translation") {
     const lineBreak = paragraph.container.ownerDocument.createElement("br");
     lineBreak.dataset.imt = "br";
     paragraph.container.append(lineBreak);
+    state.lineBreak = lineBreak;
     state.injected.push(lineBreak);
   }
 
@@ -182,6 +189,7 @@ function newState(paragraph: Paragraph): RenderState {
     injected: [],
     sourceElements: [],
     sourceTexts: [],
+    useBlockPrefix: false,
   };
   states.add(state);
   statesByContainer.set(paragraph.container, state);
@@ -248,9 +256,39 @@ function applyMode(state: RenderState, mode: TranslationMode): void {
   for (const { wrapper } of state.sourceTexts) {
     wrapper.classList.toggle("imt-source-hidden", mode === "translation");
   }
+
+  if (state.useBlockPrefix && state.target) {
+    if (mode === "translation") {
+      if (state.lineBreak) {
+        state.lineBreak.remove();
+        state.lineBreak = undefined;
+      }
+    } else if (!state.lineBreak?.isConnected && state.target.parentNode) {
+      const lineBreak =
+        state.lineBreak ??
+        state.paragraph.container.ownerDocument.createElement("br");
+      lineBreak.dataset.imt = "br";
+      state.target.parentNode.insertBefore(lineBreak, state.target);
+      state.lineBreak = lineBreak;
+      if (!state.injected.includes(lineBreak)) {
+        state.injected.push(lineBreak);
+      }
+    }
+  }
+
+  if (state.target && state.target.dataset.imt === "target") {
+    if (!state.useBlockPrefix && mode === "dual") {
+      state.target.dataset.imtInline = "true";
+    } else {
+      delete state.target.dataset.imtInline;
+    }
+  }
 }
 
 function clearState(state: RenderState): void {
+  state.lineBreak?.remove();
+  state.lineBreak = undefined;
+  state.target = undefined;
   for (const element of state.injected) {
     element.remove();
   }
@@ -325,7 +363,7 @@ export function renderTranslation(
   target.dataset.imt = "target";
   target.append(fragment);
   applyTargetStyle(target, options.style);
-  appendTarget(paragraph, target, options.prefix, state);
+  appendTarget(paragraph, target, options.prefix, state, options.mode);
   applyMode(state, options.mode);
   return target;
 }

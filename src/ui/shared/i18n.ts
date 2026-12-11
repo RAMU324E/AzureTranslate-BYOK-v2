@@ -546,6 +546,45 @@ const zhCN = {
   "subtitle.exportedSrt": "已导出 {count} 条双语 SRT 字幕",
   "subtitle.offsetReset": "字幕时间轴偏移已重置 (0.0s)",
   "subtitle.offsetChanged": "字幕时间轴偏移：{offset}s",
+  "pdf.title": "PDF 双语翻译",
+  "pdf.openFile": "打开本地 PDF",
+  "pdf.dropFile": "拖放 PDF 到此处",
+  "pdf.previousPage": "上一页",
+  "pdf.nextPage": "下一页",
+  "pdf.page": "页码",
+  "pdf.pageCount": "共 {count} 页",
+  "pdf.zoomOut": "缩小",
+  "pdf.zoomIn": "放大",
+  "pdf.service": "翻译服务",
+  "pdf.targetLanguage": "目标语言",
+  "pdf.translateAll": "翻译全部",
+  "pdf.download": "下载双语 PDF",
+  "pdf.loading": "正在加载 PDF…",
+  "pdf.loadFailed": "无法打开 PDF：{message}",
+  "pdf.empty": "打开本地文件，或使用带 ?file= 的 PDF 地址。",
+  "pdf.rendering": "正在渲染第 {page} 页…",
+  "pdf.pageFailed": "第 {page} 页渲染失败",
+  "pdf.exporting": "正在生成双语 PDF…",
+  "pdf.exportReady": "双语 PDF 已下载",
+  "pdf.exportWait": "请等待“翻译全部”完成后再下载",
+  "pdf.exportFailed": "无法生成双语 PDF：{message}",
+  "pdf.progress": "已载入 {loaded}/{pages} 页，已翻译 {translated}/{paragraphs} 段",
+  "pdf.dragActive": "松开即可打开 PDF",
+  "subtitleFile.title": "翻译本地字幕文件",
+  "subtitleFile.description": "上传 SRT、WebVTT 或 ASS 文件，翻译后预览并下载。",
+  "subtitleFile.chooseFile": "选择字幕文件",
+  "subtitleFile.translate": "翻译全部字幕",
+  "subtitleFile.translating": "正在翻译…",
+  "subtitleFile.downloadBilingual": "下载双语字幕",
+  "subtitleFile.downloadTranslation": "下载仅译文字幕",
+  "subtitleFile.time": "时间",
+  "subtitleFile.source": "原文",
+  "subtitleFile.translation": "译文",
+  "subtitleFile.empty": "请先选择字幕文件。",
+  "subtitleFile.noCues": "文件中没有可识别的字幕。",
+  "subtitleFile.loadFailed": "无法读取字幕文件。",
+  "subtitleFile.configFailed": "无法读取翻译设置。",
+  "subtitleFile.translateFailed": "字幕翻译失败。",
   "service.openai-compatible": "OpenAI 兼容",
   "service.openai-responses": "OpenAI Responses",
   "service.deepseek": "DeepSeek",
@@ -1131,6 +1170,47 @@ const en: Record<I18nKey, string> = {
   "subtitle.exportedSrt": "Exported {count} bilingual SRT subtitle cues",
   "subtitle.offsetReset": "Subtitle timing offset reset (0.0s)",
   "subtitle.offsetChanged": "Subtitle timing offset: {offset}s",
+  "pdf.title": "Bilingual PDF Translator",
+  "pdf.openFile": "Open local PDF",
+  "pdf.dropFile": "Drop a PDF here",
+  "pdf.previousPage": "Previous page",
+  "pdf.nextPage": "Next page",
+  "pdf.page": "Page",
+  "pdf.pageCount": "{count} pages",
+  "pdf.zoomOut": "Zoom out",
+  "pdf.zoomIn": "Zoom in",
+  "pdf.service": "Translation service",
+  "pdf.targetLanguage": "Target language",
+  "pdf.translateAll": "Translate all",
+  "pdf.download": "Download bilingual PDF",
+  "pdf.loading": "Loading PDF…",
+  "pdf.loadFailed": "Could not open PDF: {message}",
+  "pdf.empty": "Open a local file or pass a PDF URL with ?file=.",
+  "pdf.rendering": "Rendering page {page}…",
+  "pdf.pageFailed": "Could not render page {page}",
+  "pdf.exporting": "Creating bilingual PDF…",
+  "pdf.exportReady": "Bilingual PDF downloaded",
+  "pdf.exportWait": "Wait for Translate all to finish before downloading",
+  "pdf.exportFailed": "Could not create bilingual PDF: {message}",
+  "pdf.progress":
+    "Loaded {loaded}/{pages} pages, translated {translated}/{paragraphs} paragraphs",
+  "pdf.dragActive": "Release to open the PDF",
+  "subtitleFile.title": "Translate a local subtitle file",
+  "subtitleFile.description":
+    "Upload an SRT, WebVTT, or ASS file, preview it, and download the translation.",
+  "subtitleFile.chooseFile": "Choose subtitle file",
+  "subtitleFile.translate": "Translate all subtitles",
+  "subtitleFile.translating": "Translating…",
+  "subtitleFile.downloadBilingual": "Download bilingual subtitles",
+  "subtitleFile.downloadTranslation": "Download translation only",
+  "subtitleFile.time": "Time",
+  "subtitleFile.source": "Source",
+  "subtitleFile.translation": "Translation",
+  "subtitleFile.empty": "Choose a subtitle file first.",
+  "subtitleFile.noCues": "No supported subtitle cues were found.",
+  "subtitleFile.loadFailed": "Could not read the subtitle file.",
+  "subtitleFile.configFailed": "Could not load translation settings.",
+  "subtitleFile.translateFailed": "Subtitle translation failed.",
   "service.openai-compatible": "OpenAI Compatible",
   "service.openai-responses": "OpenAI Responses",
   "service.deepseek": "DeepSeek",
@@ -1702,14 +1782,20 @@ export function t(
   );
 }
 
-export function serviceName(id: string): string {
+export function serviceName(
+  id: string,
+  locale: UiLocale = currentUiLocale(),
+): string {
   const key = `service.${id}` as I18nKey;
-  return key in zhCN ? t(key) : id;
+  return key in zhCN ? t(key, {}, locale) : id;
 }
 
-export function languageName(code: string): string {
+export function languageName(
+  code: string,
+  locale: UiLocale = currentUiLocale(),
+): string {
   const key = `lang.${code}` as I18nKey;
-  return key in zhCN ? t(key) : code;
+  return key in zhCN ? t(key, {}, locale) : code;
 }
 
 export function promptPresetLabel(id: string): string {

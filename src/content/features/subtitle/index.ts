@@ -16,6 +16,7 @@ import {
 import {
   disposeEarlySubtitleCapture,
   installCaptureBridge,
+  requestYouTubeCaptionProbe,
 } from "./capture-bridge";
 import { initVideoAsrOverlay, showSubtitleNotice } from "./asr-overlay";
 import { SubtitleEngine } from "./engine";
@@ -26,6 +27,84 @@ import { SubtitleRenderer } from "./renderer";
 
 export const TOGGLE_SUBTITLE_PRETRANSLATION_MESSAGE =
   "toggleVideoSubtitlePreTranslation";
+export const YOUTUBE_INITIAL_CC_FALLBACK_DELAY_MS = 2_500;
+
+const DOMESTIC_CHINESE_VIDEO_SITES = [
+  "bilibili.com",
+  "b23.tv",
+  "acfun.cn",
+  "iqiyi.com",
+  "youku.com",
+  "v.qq.com",
+  "qq.com",
+  "mgtv.com",
+  "douyin.com",
+  "ixigua.com",
+  "kuaishou.com",
+  "douyu.com",
+  "huya.com",
+  "weibo.com",
+  "xiaohongshu.com",
+  "zhihu.com",
+  "baidu.com",
+  "cctv.com",
+  "sohu.com",
+  "163.com",
+  "le.com",
+  "pptv.com",
+  "1905.com",
+  "miguvideo.com",
+  "haokan.baidu.com",
+] as const;
+
+/** Return true when `hostname` matches any domain entry in `sites` (exact or subdomain). */
+export function matchesSubtitleSiteList(
+  hostname: string,
+  sites?: readonly string[],
+): boolean {
+  const host = hostname.trim().toLocaleLowerCase();
+  if (!host || !sites?.length) return false;
+  return sites.some((site) => {
+    const normalized = site.trim().replace(/^\*\./, "").toLocaleLowerCase();
+    if (!normalized) return false;
+    return host === normalized || host.endsWith(`.${normalized}`);
+  });
+}
+
+/** Return true when `hostname` belongs to a domestic Chinese video/social site or `.cn` domain. */
+export function isDomesticChineseVideoSite(hostname: string): boolean {
+  const host = hostname.trim().toLocaleLowerCase();
+  if (!host) return false;
+  if (host.endsWith(".cn")) return true;
+  return DOMESTIC_CHINESE_VIDEO_SITES.some(
+    (site) => host === site || host.endsWith(`.${site}`),
+  );
+}
+
+/** Return true when the configured target language is Simplified or Traditional Chinese. */
+export function isChineseTargetLanguage(lang?: string): boolean {
+  const normalized = (lang ?? "").trim().toLowerCase();
+  return (
+    normalized === "zh" ||
+    normalized === "zh-cn" ||
+    normalized === "zh-tw" ||
+    normalized === "zh-hans" ||
+    normalized === "zh-hant" ||
+    normalized.startsWith("zh-")
+  );
+}
+
+function extractYouTubeVideoId(href: string): string | undefined {
+  try {
+    const parsed = new URL(href);
+    const watchId = parsed.searchParams.get("v");
+    if (watchId) return watchId;
+    const match = /^\/(?:shorts|live|embed)\/([^/?#]+)/.exec(parsed.pathname);
+    return match?.[1];
+  } catch {
+    return undefined;
+  }
+}
 
 export interface SubtitleSession {
   engine: SubtitleEngine;
@@ -103,10 +182,15 @@ function persistConfig(config: SubtitleConfig): void {
 export function initSubtitles(ctx: FeatureContext): () => void {
   setUiLocaleOverride(ctx.config.uiLanguage);
   let config = resolveConfig(ctx);
+  const hostname = window.location.hostname;
   const isYouTube = /(^|\.)youtube\.com$|(^|\.)youtubekids\.com$/.test(
-    window.location.hostname,
+    hostname,
   );
-  if (!config.enabled || (isYouTube && !config.youtube)) {
+  const isNeverSite = matchesSubtitleSiteList(
+    hostname,
+    ctx.config.neverTranslateSites,
+  );
+  if (!config.enabled || isNeverSite || (isYouTube && !config.youtube)) {
     disposeEarlySubtitleCapture();
     return () => undefined;
   }
@@ -130,13 +214,59 @@ export function initSubtitles(ctx: FeatureContext): () => void {
   };
 
   let disposed = false;
+  let pendingTrack: SubtitleCueTrack | null = null;
+  let pendingMediaObserver: MutationObserver | null = null;
+  let youtubeFallbackTimer: ReturnType<typeof setTimeout> | undefined;
+  let currentYouTubeVideoId = isYouTube
+    ? extractYouTubeVideoId(window.location.href)
+    : undefined;
+  let capturedForCurrentVideo = false;
+  const probedYouTubeKeys = new Set<string>();
+
+  const clearPendingMediaObserver = (): void => {
+    pendingMediaObserver?.disconnect();
+    pendingMediaObserver = null;
+  };
+
+  const clearYouTubeFallbackTimer = (): void => {
+    if (youtubeFallbackTimer !== undefined) {
+      clearTimeout(youtubeFallbackTimer);
+      youtubeFallbackTimer = undefined;
+    }
+  };
+
   const acceptTrack = (track: SubtitleCueTrack): void => {
-    if (disposed) return;
+    if (disposed || !track.cues.length) return;
+    capturedForCurrentVideo = true;
+    clearYouTubeFallbackTimer();
     const media =
       track.media ??
       document.querySelector<HTMLMediaElement>("video, audio") ??
       undefined;
-    if (!media || !track.cues.length) return;
+    if (!media) {
+      pendingTrack = track;
+      if (!pendingMediaObserver && document.documentElement) {
+        pendingMediaObserver = new MutationObserver(() => {
+          if (disposed || !pendingTrack) {
+            clearPendingMediaObserver();
+            return;
+          }
+          const found = document.querySelector<HTMLMediaElement>("video, audio");
+          if (!found) return;
+          const nextTrack = pendingTrack;
+          pendingTrack = null;
+          clearPendingMediaObserver();
+          acceptTrack({ ...nextTrack, media: found });
+        });
+        pendingMediaObserver.observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+        });
+      }
+      return;
+    }
+    pendingTrack = null;
+    clearPendingMediaObserver();
     activeMedia = media;
     const fingerprint = cueFingerprint(track.cues);
     const existing = sessions.get(media);
@@ -222,8 +352,16 @@ export function initSubtitles(ctx: FeatureContext): () => void {
   const disposeBridge = installCaptureBridge(capturePatterns, (capture) =>
     captureHub.emit(capture),
   );
+  const isAlwaysSite = matchesSubtitleSiteList(
+    hostname,
+    ctx.config.alwaysTranslateSites,
+  );
+  const suppressDomesticAsr =
+    isDomesticChineseVideoSite(hostname) &&
+    isChineseTargetLanguage(ctx.config.targetLanguage) &&
+    !isAlwaysSite;
   const disposeAsr = initVideoAsrOverlay({
-    enabled: config.asrEnabled !== false,
+    enabled: config.asrEnabled !== false && !suppressDomesticAsr,
     onTrackReady: (media, cues) =>
       acceptTrack({
         adapterId: "byok-asr",
@@ -242,6 +380,48 @@ export function initSubtitles(ctx: FeatureContext): () => void {
   });
 
   const disposeLiveDom = initLiveDomSubtitles(ctx);
+
+  const scheduleYouTubeCcFallback = (allowMissingButtonRetry = true): void => {
+    if (!isYouTube || disposed) return;
+    clearYouTubeFallbackTimer();
+    youtubeFallbackTimer = setTimeout(() => {
+      youtubeFallbackTimer = undefined;
+      if (disposed || capturedForCurrentVideo || sessions.size > 0) return;
+      const ccButton = document.querySelector<HTMLElement>(
+        ".ytp-subtitles-button",
+      );
+      if (!ccButton) {
+        if (allowMissingButtonRetry) {
+          scheduleYouTubeCcFallback(false);
+        }
+        return;
+      }
+      if (ccButton.getAttribute("aria-pressed") !== "true") return;
+      const probeKey = currentYouTubeVideoId ?? window.location.href;
+      if (probedYouTubeKeys.has(probeKey)) return;
+      probedYouTubeKeys.add(probeKey);
+      requestYouTubeCaptionProbe(currentYouTubeVideoId);
+    }, YOUTUBE_INITIAL_CC_FALLBACK_DELAY_MS);
+  };
+
+  const onYouTubeNavigate = (): void => {
+    if (!isYouTube || disposed) return;
+    const nextVideoId = extractYouTubeVideoId(window.location.href);
+    if (nextVideoId === currentYouTubeVideoId) return;
+    currentYouTubeVideoId = nextVideoId;
+    capturedForCurrentVideo = false;
+    pendingTrack = null;
+    clearPendingMediaObserver();
+    for (const session of sessions.values()) session.dispose();
+    sessions.clear();
+    scheduleYouTubeCcFallback(true);
+  };
+
+  if (isYouTube) {
+    window.addEventListener("yt-navigate-finish", onYouTubeNavigate);
+    window.addEventListener("popstate", onYouTubeNavigate);
+    scheduleYouTubeCcFallback(true);
+  }
 
   // Keyboard shortcuts for BOTH native captured subtitles and ASR tracks:
   // Alt+[ (-0.5s), Alt+] (+0.5s), Alt+\ (reset 0s), Alt+Shift+D (export bilingual SRT with UTF-8 BOM)
@@ -329,6 +509,13 @@ export function initSubtitles(ctx: FeatureContext): () => void {
 
   return () => {
     disposed = true;
+    clearYouTubeFallbackTimer();
+    clearPendingMediaObserver();
+    pendingTrack = null;
+    if (isYouTube) {
+      window.removeEventListener("yt-navigate-finish", onYouTubeNavigate);
+      window.removeEventListener("popstate", onYouTubeNavigate);
+    }
     document.removeEventListener("keydown", onKeyDown, true);
     browser.runtime.onMessage.removeListener(onMessage);
     document.removeEventListener(

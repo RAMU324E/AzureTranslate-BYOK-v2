@@ -21,15 +21,62 @@ import type { FeatureContext } from "../../src/content/features/context";
 import {
   buildBilingualSrtWithBom,
   initSubtitles,
+  isDomesticChineseVideoSite,
   TOGGLE_SUBTITLE_PRETRANSLATION_MESSAGE,
+  YOUTUBE_INITIAL_CC_FALLBACK_DELAY_MS,
 } from "../../src/content/features/subtitle";
 
+function setTestUrl(url: string): () => void {
+  const original = window.location.href;
+  const descriptor = Object.getOwnPropertyDescriptor(window, "location");
+  Object.defineProperty(window, "location", {
+    configurable: true,
+    value: new URL(url),
+  });
+  return () => {
+    if (descriptor) {
+      Object.defineProperty(window, "location", descriptor);
+    } else {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: new URL(original),
+      });
+    }
+  };
+}
+
+function createPlayableVideo(): HTMLVideoElement {
+  const container = document.createElement("div");
+  const video = document.createElement("video");
+  video.getBoundingClientRect = () =>
+    ({
+      width: 640,
+      height: 360,
+      top: 0,
+      left: 0,
+      right: 640,
+      bottom: 360,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    }) as DOMRect;
+  Object.defineProperty(video, "readyState", { configurable: true, value: 2 });
+  Object.defineProperty(video, "videoWidth", { configurable: true, value: 1280 });
+  Object.defineProperty(video, "videoHeight", { configurable: true, value: 720 });
+  container.append(video);
+  document.body.append(container);
+  return video;
+}
+
 afterEach(() => {
+  vi.useRealTimers();
   messageListeners.clear();
   browserMock.runtime.sendMessage.mockClear();
   document.body.replaceChildren();
   document
-    .querySelectorAll('[data-imt="subtitle-overlay"], [data-byok="asr-toast"]')
+    .querySelectorAll(
+      '[data-imt="subtitle-overlay"], [data-byok="asr-toast"], [data-byok="video-asr-btn"], script[data-imt="subtitle-main"]',
+    )
     .forEach((el) => el.remove());
 });
 
@@ -139,5 +186,271 @@ describe("subtitle feature initialization", () => {
     expect(srt).toContain("Hello world.\nZH:Hello world.");
 
     dispose();
+  });
+
+  it("suppresses subtitles and AI 字幕 ASR overlay when hostname is in neverTranslateSites", () => {
+    const restoreUrl = setTestUrl("https://www.youtube.com/watch?v=never123");
+    try {
+      createPlayableVideo();
+      const dispose = initSubtitles({
+        config: {
+          subtitle: { enabled: true, youtube: true, asrEnabled: true },
+          sourceLanguage: "auto",
+          targetLanguage: "zh-CN",
+          neverTranslateSites: ["www.youtube.com"],
+          alwaysTranslateSites: [],
+        },
+        translateText: vi.fn(),
+      } as unknown as FeatureContext);
+
+      expect(document.querySelector('[data-byok="video-asr-btn"]')).toBeNull();
+      expect(document.querySelector('script[data-imt="subtitle-main"]')).toBeNull();
+      dispose();
+    } finally {
+      restoreUrl();
+    }
+  });
+
+  it("does not mount AI 字幕 pill on bilibili.com and domestic CN sites for zh-CN unless alwaysTranslateSites overrides, while still mounting on YouTube", () => {
+    expect(isDomesticChineseVideoSite("www.bilibili.com")).toBe(true);
+    expect(isDomesticChineseVideoSite("v.qq.com")).toBe(true);
+    expect(isDomesticChineseVideoSite("video.example.cn")).toBe(true);
+    expect(isDomesticChineseVideoSite("www.youtube.com")).toBe(false);
+    expect(isDomesticChineseVideoSite("www.nicovideo.jp")).toBe(false);
+
+    // 1) Bilibili + zh-CN -> NO AI 字幕 pill
+    const restoreBili = setTestUrl("https://www.bilibili.com/video/BV1test");
+    try {
+      createPlayableVideo();
+      const disposeBili = initSubtitles({
+        config: {
+          subtitle: { enabled: true, youtube: true, asrEnabled: true },
+          sourceLanguage: "auto",
+          targetLanguage: "zh-CN",
+          neverTranslateSites: [],
+          alwaysTranslateSites: [],
+        },
+        translateText: vi.fn(),
+      } as unknown as FeatureContext);
+      expect(document.querySelector('[data-byok="video-asr-btn"]')).toBeNull();
+      disposeBili();
+
+      // 2) Bilibili + zh-CN + alwaysTranslateSites override -> mounts AI 字幕 pill
+      const disposeBiliAlways = initSubtitles({
+        config: {
+          subtitle: { enabled: true, youtube: true, asrEnabled: true },
+          sourceLanguage: "auto",
+          targetLanguage: "zh-CN",
+          neverTranslateSites: [],
+          alwaysTranslateSites: ["bilibili.com"],
+        },
+        translateText: vi.fn(),
+      } as unknown as FeatureContext);
+      expect(
+        document.querySelector('[data-byok="video-asr-btn"]'),
+      ).not.toBeNull();
+      disposeBiliAlways();
+    } finally {
+      restoreBili();
+      document.body.replaceChildren();
+    }
+
+    // 3) YouTube + zh-CN (even with zh-CN <html lang>) -> mounts AI 字幕 pill
+    const prevLang = document.documentElement.lang;
+    document.documentElement.lang = "zh-CN";
+    const restoreYt = setTestUrl("https://www.youtube.com/watch?v=yt123");
+    try {
+      createPlayableVideo();
+      const disposeYt = initSubtitles({
+        config: {
+          subtitle: { enabled: true, youtube: true, asrEnabled: true },
+          sourceLanguage: "auto",
+          targetLanguage: "zh-CN",
+          neverTranslateSites: [],
+          alwaysTranslateSites: [],
+        },
+        translateText: vi.fn(),
+      } as unknown as FeatureContext);
+      expect(
+        document.querySelector('[data-byok="video-asr-btn"]'),
+      ).not.toBeNull();
+      disposeYt();
+    } finally {
+      document.documentElement.lang = prevLang;
+      restoreYt();
+    }
+  });
+
+  it("triggers a one-shot YouTube caption probe after 2.5s when CC is already ON and captures ytInitialPlayerResponse tracks", async () => {
+    vi.useFakeTimers();
+    const restoreYt = setTestUrl("https://www.youtube.com/watch?v=abc123");
+    const postSpy = vi.spyOn(window, "postMessage");
+    try {
+      createPlayableVideo();
+      const ccBtn = document.createElement("button");
+      ccBtn.className = "ytp-subtitles-button";
+      ccBtn.setAttribute("aria-pressed", "true");
+      document.body.append(ccBtn);
+
+      const dispose = initSubtitles({
+        config: {
+          subtitle: {
+            enabled: true,
+            youtube: true,
+            preTranslation: true,
+            asrEnabled: false,
+          },
+          sourceLanguage: "en",
+          targetLanguage: "zh-CN",
+          neverTranslateSites: [],
+          alwaysTranslateSites: [],
+        },
+        translateText: vi.fn(async (text: string) => `ZH:${text}`),
+      } as unknown as FeatureContext);
+
+      // Mark the injected main-world script as loaded
+      const script = document.querySelector<HTMLScriptElement>(
+        'script[data-imt="subtitle-main"]',
+      );
+      expect(script).not.toBeNull();
+      script!.dispatchEvent(new Event("load"));
+
+      postSpy.mockClear();
+      vi.advanceTimersByTime(YOUTUBE_INITIAL_CC_FALLBACK_DELAY_MS - 100);
+      expect(postSpy).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "probe-youtube-captions" }),
+        "*",
+      );
+
+      vi.advanceTimersByTime(150);
+      expect(postSpy).toHaveBeenCalledWith(
+        {
+          source: "imt-subtitle-content",
+          type: "probe-youtube-captions",
+          videoId: "abc123",
+        },
+        "*",
+      );
+
+      // Should NOT probe a second time for the same video
+      postSpy.mockClear();
+      vi.advanceTimersByTime(YOUTUBE_INITIAL_CC_FALLBACK_DELAY_MS * 2);
+      expect(postSpy).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "probe-youtube-captions" }),
+        "*",
+      );
+
+      dispose();
+    } finally {
+      postSpy.mockRestore();
+      restoreYt();
+    }
+  });
+
+  it("does not trigger YouTube caption probe when CC button aria-pressed is false", () => {
+    vi.useFakeTimers();
+    const restoreYt = setTestUrl("https://www.youtube.com/watch?v=ccoff99");
+    const postSpy = vi.spyOn(window, "postMessage");
+    try {
+      createPlayableVideo();
+      const ccBtn = document.createElement("button");
+      ccBtn.className = "ytp-subtitles-button";
+      ccBtn.setAttribute("aria-pressed", "false");
+      document.body.append(ccBtn);
+
+      const dispose = initSubtitles({
+        config: {
+          subtitle: {
+            enabled: true,
+            youtube: true,
+            preTranslation: true,
+            asrEnabled: false,
+          },
+          sourceLanguage: "en",
+          targetLanguage: "zh-CN",
+          neverTranslateSites: [],
+          alwaysTranslateSites: [],
+        },
+        translateText: vi.fn(),
+      } as unknown as FeatureContext);
+
+      const script = document.querySelector<HTMLScriptElement>(
+        'script[data-imt="subtitle-main"]',
+      );
+      script?.dispatchEvent(new Event("load"));
+      postSpy.mockClear();
+
+      vi.advanceTimersByTime(YOUTUBE_INITIAL_CC_FALLBACK_DELAY_MS * 3);
+      expect(postSpy).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "probe-youtube-captions" }),
+        "*",
+      );
+      dispose();
+    } finally {
+      postSpy.mockRestore();
+      restoreYt();
+    }
+  });
+
+  it("replays a captured subtitle track once <video> mounts asynchronously", async () => {
+    const restoreYt = setTestUrl("https://www.youtube.com/watch?v=latevid1");
+    try {
+      const translateText = vi.fn(async (text: string) => `ZH:${text}`);
+      const dispose = initSubtitles({
+        config: {
+          subtitle: {
+            enabled: true,
+            youtube: true,
+            preTranslation: true,
+            asrEnabled: false,
+          },
+          sourceLanguage: "en",
+          targetLanguage: "zh-CN",
+          neverTranslateSites: [],
+          alwaysTranslateSites: [],
+        },
+        translateText,
+      } as unknown as FeatureContext);
+
+      // Capture arrives BEFORE <video> is in the DOM
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          source: window,
+          data: {
+            source: "imt-subtitle-main",
+            type: "captured",
+            capture: {
+              adapterId: "youtube",
+              format: "auto",
+              url: "https://www.youtube.com/api/timedtext?v=latevid1&lang=en&fmt=json3",
+              body: JSON.stringify({
+                events: [
+                  {
+                    tStartMs: 1000,
+                    dDurationMs: 2000,
+                    segs: [{ utf8: "Early caption cue" }],
+                  },
+                ],
+              }),
+            },
+          },
+        }),
+      );
+
+      expect(document.querySelector('[data-imt="subtitle-overlay"]')).toBeNull();
+
+      // Now <video> mounts dynamically
+      createPlayableVideo();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(
+        document.querySelector('[data-imt="subtitle-overlay"]'),
+      ).not.toBeNull();
+      expect(translateText).toHaveBeenCalledTimes(1);
+
+      dispose();
+    } finally {
+      restoreYt();
+    }
   });
 });

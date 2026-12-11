@@ -48,8 +48,20 @@
   ) !important;
 }
 
-.imt-source-hidden {
+.imt-source-hidden,
+br[data-imt="br"].imt-source-hidden {
   display: none !important;
+}
+
+:where(
+  .imt-target[data-imt-inline="true"]:not(
+    .imt-theme-blockquote,
+    .imt-theme-paper,
+    .imt-theme-dividingLine,
+    .imt-preformatted
+  )
+) {
+  margin-inline-start: 0.35em;
 }
 
 .imt-theme-none {

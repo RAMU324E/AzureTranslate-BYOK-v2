@@ -12,6 +12,7 @@ import { LANGUAGE_CODES } from "../../shared/lang";
 import type { LangCode, TranslationMode } from "../../shared/types";
 import { Button, Field, Select } from "../shared/components";
 import {
+  currentUiLocale,
   languageName,
   serviceName,
   setUiLocaleOverride,
@@ -180,6 +181,10 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
   }
 
   setUiLocaleOverride(config.uiLanguage);
+  if (typeof document !== "undefined") {
+    document.title = t("app.name");
+    document.documentElement.lang = currentUiLocale();
+  }
   const service = config.sidePanel.service ?? config.service;
   const targetLanguage =
     config.sidePanel.targetLanguage ?? config.targetLanguage;

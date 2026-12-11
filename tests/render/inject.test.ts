@@ -183,12 +183,73 @@ describe("renderTranslation", () => {
     setMode(document, "translation");
     const source = paragraph.container.querySelector('[data-imt="source"]')!;
     expect(source.classList.contains("imt-source-hidden")).toBe(true);
+    expect(paragraph.container.querySelector('[data-imt="br"]')).toBeNull();
     setMode(document, "dual");
     expect(source.classList.contains("imt-source-hidden")).toBe(false);
+    expect(paragraph.container.querySelector('[data-imt="br"]')).not.toBeNull();
 
     expect(isTranslated(paragraph.container)).toBe(false);
     markTranslated(paragraph.container, paragraph.id);
     expect(isTranslated(paragraph.container)).toBe(true);
+  });
+
+  it("omits <br data-imt='br'> when rendering a block paragraph directly in translation-only mode", () => {
+    document.body.innerHTML = "<p>Hello block</p>";
+    const container = document.querySelector("p")!;
+    const paragraph = makeParagraph(container);
+
+    const target = renderTranslation(paragraph, translationFragment("你好块"), {
+      mode: "translation",
+      theme: "none",
+      wrapperTag: "font",
+      prefix: "smart",
+    });
+
+    expect(container.querySelector('[data-imt="br"]')).toBeNull();
+    expect(
+      container
+        .querySelector('[data-imt="source"]')
+        ?.classList.contains("imt-source-hidden"),
+    ).toBe(true);
+    expect(target.dataset.imtInline).toBeUndefined();
+
+    // Switching to dual restores the block line break before target
+    setMode(document, "dual");
+    const br = container.querySelector('[data-imt="br"]');
+    expect(br).not.toBeNull();
+    expect(br?.nextSibling).toBe(target);
+
+    // Switching back to translation removes the line break again
+    setMode(document, "translation");
+    expect(container.querySelector('[data-imt="br"]')).toBeNull();
+  });
+
+  it("marks inline dual targets for spacing and clears the marker in translation-only mode", () => {
+    document.body.innerHTML = '<span class="titleline"><a>Story title</a></span>';
+    const container = document.querySelector("span")!;
+    const target = renderTranslation(
+      makeParagraph(container),
+      translationFragment("故事标题"),
+      {
+        mode: "dual",
+        theme: "none",
+        wrapperTag: "font",
+        prefix: "smart",
+      },
+    );
+
+    expect(container.querySelector('[data-imt="br"]')).toBeNull();
+    expect(target.dataset.imtInline).toBe("true");
+
+    const css = readFileSync("src/content/render/themes.css", "utf8");
+    expect(css).toContain('data-imt-inline="true"');
+    expect(css).toContain("margin-inline-start: 0.35em");
+
+    setMode(document, "translation");
+    expect(target.dataset.imtInline).toBeUndefined();
+
+    setMode(document, "dual");
+    expect(target.dataset.imtInline).toBe("true");
   });
 });
 
