@@ -117,9 +117,18 @@ class ServiceQueue {
 
   constructor(
     private readonly serviceId: string,
-    private readonly concurrency: number,
-    private readonly rps: number,
+    private concurrency: number,
+    private rps: number,
   ) {}
+
+  updateLimits(concurrency: number, rps: number): void {
+    const prevConcurrency = this.concurrency;
+    this.concurrency = concurrency;
+    this.rps = rps;
+    if (this.concurrency > prevConcurrency) {
+      this.pump();
+    }
+  }
 
   enqueue<T>(
     run: () => Promise<T>,
@@ -552,6 +561,11 @@ export class TranslationScheduler {
         service.rateLimit.rps,
       );
       this.queues.set(service.id, queue);
+    } else {
+      queue.updateLimits(
+        service.rateLimit.concurrency,
+        service.rateLimit.rps,
+      );
     }
     return queue;
   }

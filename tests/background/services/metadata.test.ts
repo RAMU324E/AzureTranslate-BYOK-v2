@@ -167,6 +167,28 @@ describe("translation service metadata", () => {
     );
   });
 
+  it("exposes concurrency and RPS fields with per-service default placeholders", () => {
+    const aiFields = serviceFields("openai-compatible");
+    expect(aiFields.find((f) => f.name === "concurrency")).toMatchObject({
+      label: "最大并发请求数",
+      placeholder: "2",
+    });
+    expect(aiFields.find((f) => f.name === "rps")).toMatchObject({
+      label: "每秒请求上限 (RPS)",
+      placeholder: "2",
+    });
+
+    const googleFields = serviceFields("google", "en");
+    expect(googleFields.find((f) => f.name === "concurrency")).toMatchObject({
+      label: "Max concurrent requests",
+      placeholder: "4",
+    });
+    expect(googleFields.find((f) => f.name === "rps")).toMatchObject({
+      label: "Max requests per second (RPS)",
+      placeholder: "5",
+    });
+  });
+
   it("reads pending config fields with safe defaults and migrates the old prompt name", () => {
     expect(
       phase3Config({ kind: "openai-compatible", prompt: "legacy" }),

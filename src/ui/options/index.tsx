@@ -774,6 +774,95 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
           <summary>{t("basic.scanAdvancedDisclosure")}</summary>
           <div class="ui-disclosure-body">
             <div class="form-grid three-columns">
+              {(() => {
+                const activeSvc = config.services[config.service];
+                if (!activeSvc) return null;
+                const defaultLimit =
+                  config.service === "google" || config.service === "bing"
+                    ? { concurrency: "4", rps: "5" }
+                    : { concurrency: "2", rps: "2" };
+                const patchActiveRate = (
+                  patch: Partial<{ concurrency: number; rps: number }>,
+                ): void => {
+                  save(onPatch, (current) => {
+                    const curSvc = current.services[current.service];
+                    if (!curSvc) return {};
+                    const merged = { ...curSvc.rateLimit, ...patch };
+                    if (!merged.concurrency) delete merged.concurrency;
+                    if (!merged.rps) delete merged.rps;
+                    return {
+                      services: {
+                        ...current.services,
+                        [current.service]: {
+                          ...curSvc,
+                          rateLimit:
+                            Object.keys(merged).length > 0 ? merged : undefined,
+                        },
+                      },
+                    };
+                  });
+                };
+                return (
+                  <>
+                    <Field
+                      label={`${t("services.concurrency")} (${serviceName(config.service)})`}
+                      htmlFor="basic-service-concurrency"
+                    >
+                      <input
+                        id="basic-service-concurrency"
+                        type="number"
+                        min="1"
+                        step="1"
+                        placeholder={defaultLimit.concurrency}
+                        value={
+                          activeSvc.rateLimit?.concurrency !== undefined
+                            ? String(activeSvc.rateLimit.concurrency)
+                            : ""
+                        }
+                        onInput={(e) => {
+                          const raw = e.currentTarget.value.trim();
+                          if (!raw) {
+                            patchActiveRate({ concurrency: undefined });
+                            return;
+                          }
+                          const v = Number(raw);
+                          if (Number.isInteger(v) && v > 0) {
+                            patchActiveRate({ concurrency: v });
+                          }
+                        }}
+                      />
+                    </Field>
+                    <Field
+                      label={`${t("services.rps")} (${serviceName(config.service)})`}
+                      htmlFor="basic-service-rps"
+                    >
+                      <input
+                        id="basic-service-rps"
+                        type="number"
+                        min="0.1"
+                        step="0.5"
+                        placeholder={defaultLimit.rps}
+                        value={
+                          activeSvc.rateLimit?.rps !== undefined
+                            ? String(activeSvc.rateLimit.rps)
+                            : ""
+                        }
+                        onInput={(e) => {
+                          const raw = e.currentTarget.value.trim();
+                          if (!raw) {
+                            patchActiveRate({ rps: undefined });
+                            return;
+                          }
+                          const v = Number(raw);
+                          if (Number.isFinite(v) && v > 0) {
+                            patchActiveRate({ rps: v });
+                          }
+                        }}
+                      />
+                    </Field>
+                  </>
+                );
+              })()}
               <Field
                 label={t("basic.immediateConcurrency")}
                 htmlFor="immediate-concurrency"
@@ -1210,9 +1299,10 @@ function ServiceCard({
             service={service}
             showKey={showKey}
             onToggleKey={() => setShowKey((value) => !value)}
-            onChange={(value) =>
-              updateService(serviceFieldPatch(field.name, value))
-            }
+            onChange={(value) => {
+              const patch = serviceFieldPatch(service, field.name, value);
+              if (Object.keys(patch).length > 0) updateService(patch);
+            }}
           />
         ))}
       </div>
@@ -1294,9 +1384,10 @@ function ServiceCard({
                   service={service}
                   showKey={showKey}
                   onToggleKey={() => setShowKey((value) => !value)}
-                  onChange={(value) =>
-                    updateService(serviceFieldPatch(field.name, value))
-                  }
+                  onChange={(value) => {
+                    const patch = serviceFieldPatch(service, field.name, value);
+                    if (Object.keys(patch).length > 0) updateService(patch);
+                  }}
                 />
               ))}
             </div>
@@ -1548,6 +1639,7 @@ function ServiceField({
             : descriptor.type
       }
       list={modelOptions?.length ? `${id}-models` : undefined}
+      placeholder={descriptor.placeholder}
       value={value}
       onInput={(event) => onChange(event.currentTarget.value)}
     />
@@ -1589,6 +1681,16 @@ function serviceFieldValue(
   if (key === "reasoningEffortAssistant") {
     return service.reasoningEffortAssistant ?? "medium";
   }
+  if (key === "concurrency") {
+    return service.rateLimit?.concurrency !== undefined
+      ? String(service.rateLimit.concurrency)
+      : "";
+  }
+  if (key === "rps") {
+    return service.rateLimit?.rps !== undefined
+      ? String(service.rateLimit.rps)
+      : "";
+  }
   const value = service[key];
   if (key === "models") return service.models?.join("\n") ?? "";
   if (key === "headers") return value ? JSON.stringify(value, null, 2) : "";
@@ -1596,10 +1698,29 @@ function serviceFieldValue(
 }
 
 function serviceFieldPatch(
+  service: ServiceConfig,
   key: ServiceFieldDescriptor["name"],
   value: string,
 ): Partial<ServiceConfig> {
   if (key === "stream") return { stream: value === "true" };
+  if (key === "concurrency" || key === "rps") {
+    const trimmed = value.trim();
+    const nextRate = { ...service.rateLimit };
+    if (!trimmed) {
+      delete nextRate[key];
+      return {
+        rateLimit: Object.keys(nextRate).length > 0 ? nextRate : undefined,
+      };
+    }
+    const parsed = Number(trimmed);
+    const valid =
+      key === "concurrency"
+        ? Number.isInteger(parsed) && parsed > 0
+        : Number.isFinite(parsed) && parsed > 0;
+    if (!valid) return {};
+    nextRate[key] = parsed;
+    return { rateLimit: nextRate };
+  }
   if (key === "models") {
     return {
       models: value
@@ -1618,16 +1739,24 @@ function serviceFieldPatch(
       return {};
     }
   }
+  if (key === "temperature") {
+    const trimmed = value.trim();
+    if (!trimmed) return { temperature: undefined };
+    const parsed = Number(trimmed);
+    return Number.isFinite(parsed) ? { temperature: parsed } : {};
+  }
   if (
-    key === "temperature" ||
     key === "maxTokens" ||
     key === "timeoutMs" ||
     key === "maxBatchSize" ||
     key === "maxBatchChars"
   ) {
-    return {
-      [key]: value ? Number(value) : undefined,
-    } as Partial<ServiceConfig>;
+    const trimmed = value.trim();
+    if (!trimmed) return { [key]: undefined } as Partial<ServiceConfig>;
+    const parsed = Number(trimmed);
+    return Number.isInteger(parsed) && parsed > 0
+      ? ({ [key]: parsed } as Partial<ServiceConfig>)
+      : {};
   }
   return { [key]: value || undefined } as Partial<ServiceConfig>;
 }

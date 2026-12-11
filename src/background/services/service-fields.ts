@@ -24,6 +24,7 @@ export interface ServiceFieldDescriptor {
   options?: readonly string[];
   optionLabels?: Readonly<Record<string, string>>;
   hint?: string;
+  placeholder?: string;
   allowCustom?: boolean;
 }
 
@@ -82,23 +83,27 @@ const aiFields: readonly ServiceI18nKey[] = [
   "baseUrl",
   "model",
   "reasoningEffort",
-  "models",
-  "stream",
-  "promptSystem",
-  "promptUser",
-  "apiPath",
-  "temperature",
-  "maxTokens",
-  "timeoutMs",
+  "concurrency",
+  "rps",
   "maxBatchSize",
   "maxBatchChars",
+  "timeoutMs",
+  "temperature",
+  "maxTokens",
+  "apiPath",
+  "stream",
   "fallbackService",
+  "models",
+  "promptSystem",
+  "promptUser",
 ];
 
 const transportFields: readonly ServiceI18nKey[] = [
-  "timeoutMs",
+  "concurrency",
+  "rps",
   "maxBatchSize",
   "maxBatchChars",
+  "timeoutMs",
   "fallbackService",
 ];
 
@@ -125,6 +130,8 @@ function fieldType(name: ServiceFieldName): ServiceFieldType {
     name === "temperature" ||
     name === "maxTokens" ||
     name === "timeoutMs" ||
+    name === "concurrency" ||
+    name === "rps" ||
     name === "maxBatchSize" ||
     name === "maxBatchChars"
   )
@@ -188,15 +195,34 @@ export function serviceFields(
     : Array.from(
         new Set([
           ...credList,
-          ...(["google", "deeplx", "custom-http"].includes(serviceId)
+          ...(["google", "bing", "deeplx", "custom-http"].includes(serviceId)
             ? transportFields
             : []),
         ]),
       );
+  const defaultPlaceholders: Partial<Record<ServiceFieldName, string>> = isAi
+    ? {
+        concurrency: "2",
+        rps: "2",
+        maxBatchSize: "20",
+        maxBatchChars: "12000",
+        timeoutMs: "30000",
+      }
+    : {
+        concurrency: serviceId === "google" || serviceId === "bing" ? "4" : "2",
+        rps: serviceId === "google" || serviceId === "bing" ? "5" : "2",
+        maxBatchSize:
+          serviceId === "google" || serviceId === "bing" ? "50" : "20",
+        maxBatchChars: "5000",
+        timeoutMs: "15000",
+      };
   return names.map((name) => ({
     name,
     label: serviceText(name, locale),
     type: fieldType(name),
+    ...(defaultPlaceholders[name]
+      ? { placeholder: defaultPlaceholders[name] }
+      : {}),
     ...(name === "apiKey" || name === "appId" || name === "secret"
       ? { required: true }
       : {}),

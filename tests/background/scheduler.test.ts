@@ -386,4 +386,66 @@ describe("TranslationScheduler", () => {
       }),
     ).toBeUndefined();
   });
+
+  it("hot-updates service queue concurrency when rateLimit changes in config", async () => {
+    let currentConcurrency = 1;
+    let active = 0;
+    let peakActive = 0;
+    const scheduler = new TranslationScheduler({
+      cache: memoryCache(),
+      configProvider: async () =>
+        ({
+          cache: { enabled: false, maxAgeDays: 30 },
+          services: {
+            mock: {
+              kind: "mock",
+              enabled: true,
+              maxBatchSize: 1,
+              rateLimit: { concurrency: currentConcurrency, rps: 10_000 },
+            },
+          },
+        }) as never,
+    });
+
+    // Warm the queue at concurrency=1
+    await scheduler.translateParagraphs(
+      request({
+        serviceId: "mock",
+        items: [{ id: "w", text: "warm" }],
+      }),
+    );
+
+    // Increase concurrency to 4 without recreating scheduler
+    currentConcurrency = 4;
+    const origMock = (await import("../../src/background/services/mock")).MockService.prototype.translate;
+    const spy = vi
+      .spyOn(
+        (await import("../../src/background/services/mock")).MockService.prototype,
+        "translate",
+      )
+      .mockImplementation(async function (this: unknown, req) {
+        active += 1;
+        peakActive = Math.max(peakActive, active);
+        await new Promise((r) => setTimeout(r, 25));
+        active -= 1;
+        return origMock.call(this, req, new AbortController().signal);
+      });
+
+    try {
+      await scheduler.translateParagraphs(
+        request({
+          serviceId: "mock",
+          items: [
+            { id: "1", text: "one" },
+            { id: "2", text: "two" },
+            { id: "3", text: "three" },
+            { id: "4", text: "four" },
+          ],
+        }),
+      );
+      expect(peakActive).toBe(4);
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });
