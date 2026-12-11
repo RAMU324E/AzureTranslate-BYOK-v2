@@ -242,4 +242,70 @@ describe("manga pipeline P0/P1 fixes", () => {
 
     dispose();
   });
+
+  it("auto-detects single-image wrapper chapters (e.g. webtoonclub.com), mounts M button on manual start, and translates dynamically appended pages", async () => {
+    const calledUrls: string[] = [];
+    const sendMessage = vi.fn(async (msg: { imageUrl?: string }) => {
+      if (msg.imageUrl) calledUrls.push(msg.imageUrl);
+      return {
+        ok: true,
+        dataUrl: `data:image/webp;base64,PAGE_${calledUrls.length}`,
+        translatedCount: 2,
+      };
+    });
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    };
+
+    const chapterContainer = document.createElement("div");
+    chapterContainer.className = "mx-auto max-w-4xl";
+    const addPage = (num: number) => {
+      const slot = document.createElement("div");
+      slot.className = "relative";
+      const img = document.createElement("img");
+      img.src = `https://webtoon-example.test/uploads/00${num}.webp`;
+      Object.defineProperty(img, "complete", { value: true });
+      Object.defineProperty(img, "naturalWidth", { value: 800 });
+      Object.defineProperty(img, "naturalHeight", { value: 1500 });
+      mockRect(img, { left: 100, top: (num - 1) * 1500, width: 800, height: 1500 });
+      slot.append(img);
+      chapterContainer.append(slot);
+      return img;
+    };
+
+    for (let i = 1; i <= 4; i++) addPage(i);
+    document.body.append(chapterContainer);
+
+    const helper = (
+      globalThis as unknown as {
+        BYOKMangaPageHelper?: { isAutoDetectedMangaPage?: () => boolean };
+      }
+    ).BYOKMangaPageHelper;
+    expect(helper?.isAutoDetectedMangaPage?.()).toBe(true);
+
+    const dispose = initManga(createMangaContext());
+    window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+
+    await vi.waitFor(() => {
+      expect(calledUrls).toHaveLength(4);
+    });
+
+    // M button should be mounted on manual start even on non-whitelisted host
+    const standalone = document.querySelector('[data-byok="manga-button"]');
+    expect(standalone?.shadowRoot?.querySelector(".m-btn")?.textContent?.trim()).toBe("M");
+
+    // Dynamically mount page 5 (simulating virtualized scroll reader)
+    addPage(5);
+    await vi.waitFor(
+      () => {
+        expect(calledUrls).toContain("https://webtoon-example.test/uploads/005.webp");
+      },
+      { timeout: 2000 },
+    );
+
+    dispose();
+  });
 });

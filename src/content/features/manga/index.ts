@@ -314,8 +314,12 @@ export function initManga(ctx: FeatureContext): () => void {
   let doneCount = 0;
   let totalCount = 0;
   let chapterObserver: IntersectionObserver | null = null;
+  let chapterDomObserver: MutationObserver | null = null;
+  let chapterRescanTimer: number | null = null;
   let domObserver: MutationObserver | null = null;
   let trackedImages: HTMLImageElement[] = [];
+  let trackedSet = new WeakSet<HTMLImageElement>();
+  let chapterOrderMap = new WeakMap<HTMLImageElement, number>();
   let buttonMounted = false;
   let dockedSlot: EdgeDockMangaSlotHandle | null = null;
   let buttonHost: HTMLDivElement | null = null;
@@ -491,12 +495,20 @@ export function initManga(ctx: FeatureContext): () => void {
     chapterActive = false;
     chapterObserver?.disconnect();
     chapterObserver = null;
+    chapterDomObserver?.disconnect();
+    chapterDomObserver = null;
+    if (chapterRescanTimer !== null) {
+      window.clearTimeout(chapterRescanTimer);
+      chapterRescanTimer = null;
+    }
     getHelper()?.cancelQueuedMangaSlots?.();
     if (restoreImages) {
       for (const img of trackedImages) {
         restoreOriginalImage(img);
       }
     }
+    trackedSet = new WeakSet<HTMLImageElement>();
+    chapterOrderMap = new WeakMap<HTMLImageElement, number>();
     doneCount = 0;
     totalCount = 0;
     updateButtonUi();
@@ -558,7 +570,10 @@ export function initManga(ctx: FeatureContext): () => void {
     return { images: found, skippedCoverGrid };
   };
 
-  const startChapterTranslation = (): void => {
+  const discoverChapterImages = (): {
+    images: HTMLImageElement[];
+    skippedCoverGrid: boolean;
+  } => {
     const helper = getHelper();
     const siteDiscovery = discoverSiteSpecificImages();
     let images = siteDiscovery.images;
@@ -597,6 +612,33 @@ export function initManga(ctx: FeatureContext): () => void {
       skippedCoverGrid = true;
     }
 
+    return { images, skippedCoverGrid };
+  };
+
+  const enqueueChapterImages = (
+    newImages: HTMLImageElement[],
+    scope: string,
+  ): void => {
+    for (const img of newImages) {
+      if (trackedSet.has(img)) continue;
+      trackedSet.add(img);
+      const idx = trackedImages.length;
+      trackedImages.push(img);
+      chapterOrderMap.set(img, idx);
+      totalCount = trackedImages.length;
+      if (scope === "all") {
+        void translateSingleImage(img, { pageOrder: idx, isPriority: false });
+      } else {
+        chapterObserver?.observe(img);
+      }
+    }
+    updateButtonUi();
+  };
+
+  const startChapterTranslation = (): void => {
+    const helper = getHelper();
+    const { images, skippedCoverGrid } = discoverChapterImages();
+
     if (!images.length) {
       showToast(
         siteDecision.matched || skippedCoverGrid
@@ -606,43 +648,66 @@ export function initManga(ctx: FeatureContext): () => void {
       return;
     }
 
-    chapterRunId++;
-    chapterActive = true;
-    trackedImages = images;
-    totalCount = images.length;
-    doneCount = 0;
-    updateButtonUi();
-
-    const scope = ctx.config.manga?.preloadScreens || "all";
-    if (scope === "all") {
-      images.forEach((img, idx) => {
-        void translateSingleImage(img, { pageOrder: idx, isPriority: false });
-      });
-      return;
+    // Ensure the M button & progress badge are visible even on manually triggered non-whitelisted sites
+    if (!buttonMounted) {
+      mountMangaButton();
     }
 
-    const rootMargin =
-      helper?.resolvePreloadRootMargin?.(scope) || "4000px 0px 8000px 0px";
-    const orderMap = new WeakMap<HTMLImageElement, number>();
-    images.forEach((img, idx) => orderMap.set(img, idx));
+    chapterRunId++;
+    chapterActive = true;
+    trackedImages = [];
+    trackedSet = new WeakSet<HTMLImageElement>();
+    chapterOrderMap = new WeakMap<HTMLImageElement, number>();
+    totalCount = 0;
+    doneCount = 0;
+
+    const scope = ctx.config.manga?.preloadScreens || "all";
 
     chapterObserver?.disconnect();
-    chapterObserver = new IntersectionObserver(
-      (entries) => {
-        if (!chapterActive) return;
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          const img = entry.target as HTMLImageElement;
-          chapterObserver?.unobserve(img);
-          const idx = orderMap.get(img) ?? 0;
-          void translateSingleImage(img, { pageOrder: idx, isPriority: false });
-        }
-      },
-      { rootMargin },
-    );
+    chapterObserver = null;
+    if (scope !== "all") {
+      const rootMargin =
+        helper?.resolvePreloadRootMargin?.(scope) || "4000px 0px 8000px 0px";
+      chapterObserver = new IntersectionObserver(
+        (entries) => {
+          if (!chapterActive) return;
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            const img = entry.target as HTMLImageElement;
+            chapterObserver?.unobserve(img);
+            const idx = chapterOrderMap.get(img) ?? 0;
+            void translateSingleImage(img, { pageOrder: idx, isPriority: false });
+          }
+        },
+        { rootMargin },
+      );
+    }
 
-    for (const img of images) {
-      chapterObserver.observe(img);
+    enqueueChapterImages(images, scope);
+
+    // Watch for dynamically mounted / lazy-populated chapter pages (e.g. virtualized React/Next.js readers)
+    chapterDomObserver?.disconnect();
+    if (document.body) {
+      const activeRunId = chapterRunId;
+      chapterDomObserver = new MutationObserver(() => {
+        if (disposed || !chapterActive || activeRunId !== chapterRunId) return;
+        if (chapterRescanTimer !== null) return;
+        chapterRescanTimer = window.setTimeout(() => {
+          chapterRescanTimer = null;
+          if (disposed || !chapterActive || activeRunId !== chapterRunId) return;
+          const { images: latest } = discoverChapterImages();
+          const fresh = latest.filter((img) => !trackedSet.has(img));
+          if (fresh.length > 0) {
+            enqueueChapterImages(fresh, scope);
+          }
+        }, 350);
+      });
+      chapterDomObserver.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["src", "data-src", "data-original", "srcset"],
+      });
     }
   };
 

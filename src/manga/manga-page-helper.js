@@ -243,14 +243,15 @@
         }
         if (h > 0 && w / h > 2.8 && h < 260) continue;
         let container = img.parentElement;
-        if (container && container.tagName === "A" && container.parentElement) {
-          container = container.parentElement;
-        }
-        if (
-          container &&
-          (container.tagName === "PICTURE" || container.tagName === "FIGURE") &&
-          container.parentElement
-        ) {
+        for (let depth = 0; depth < 3 && container && container.parentElement; depth++) {
+          const tag = container.tagName;
+          if (tag === "BODY" || tag === "HTML" || tag === "MAIN") break;
+          const isSingleWrapper =
+            tag === "A" ||
+            tag === "PICTURE" ||
+            tag === "FIGURE" ||
+            container.querySelectorAll("img:not(.imt-img)").length === 1;
+          if (!isSingleWrapper) break;
           container = container.parentElement;
         }
         cands.push({ img, w, h, top: r.top, left: r.left, container: container || document.body });
