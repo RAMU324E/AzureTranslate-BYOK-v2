@@ -18,7 +18,7 @@ function dependencies(): ContextMenuDependencies {
 }
 
 describe("context menus", () => {
-  it("recreates all five entries for install and update setup", async () => {
+  it("registers direct top-level page and selection entries without cluttering submenus", async () => {
     const api: ContextMenusApi = {
       removeAll: vi.fn(),
       create: vi.fn(),
@@ -27,7 +27,12 @@ describe("context menus", () => {
     await createContextMenus(api);
 
     expect(api.removeAll).toHaveBeenCalledOnce();
-    expect(api.create).toHaveBeenCalledTimes(5);
+    expect(api.create).toHaveBeenCalledTimes(2);
+    expect(api.create).toHaveBeenCalledWith({
+      id: CONTEXT_MENU_IDS.translatePage,
+      title: "翻译网页 / 显示原文",
+      contexts: ["page"],
+    });
     expect(api.create).toHaveBeenCalledWith({
       id: CONTEXT_MENU_IDS.translateSelection,
       title: "翻译选中文本",

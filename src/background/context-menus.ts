@@ -39,28 +39,13 @@ export interface ContextMenuDependencies {
 const MENU_DEFINITIONS: readonly ContextMenuCreateProperties[] = [
   {
     id: CONTEXT_MENU_IDS.translatePage,
-    title: "翻译网页",
+    title: "翻译网页 / 显示原文",
     contexts: ["page"],
   },
   {
     id: CONTEXT_MENU_IDS.translateSelection,
     title: "翻译选中文本",
     contexts: ["selection"],
-  },
-  {
-    id: CONTEXT_MENU_IDS.translatePdf,
-    title: "翻译本地 PDF",
-    contexts: ["page"],
-  },
-  {
-    id: CONTEXT_MENU_IDS.translateSubtitle,
-    title: "翻译字幕文件",
-    contexts: ["page"],
-  },
-  {
-    id: CONTEXT_MENU_IDS.openSidePanel,
-    title: "打开侧边栏",
-    contexts: ["page", "selection"],
   },
 ];
 

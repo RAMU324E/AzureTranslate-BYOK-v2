@@ -1,16 +1,15 @@
 :root,
 :host {
-  --imt-target-color: #b54935;
+  --imt-target-color: inherit;
   --imt-target-font: inherit;
   --imt-target-font-size: inherit;
   --imt-target-line-height: inherit;
-  --imt-accent-color: #b54935;
+  --imt-accent-color: #c25a43;
   --imt-highlight-bg: #f6e7c8;
   --imt-paper-bg: #faf5ea;
   --imt-paper-border: #d8ccb8;
-  --imt-muted-color: #6e6259;
-  --imt-divider-color: #d8ccb8;
-  --imt-marker-color: rgb(181 73 53 / 18%);
+  --imt-divider-color: rgb(140 125 114 / 38%);
+  --imt-marker-color: rgb(194 90 67 / 22%);
 }
 
 .imt-target {
@@ -31,13 +30,14 @@
 
 .imt-theme-underline {
   text-decoration: underline !important;
-  text-decoration-color: currentColor !important;
-  text-underline-offset: 0.18em;
+  text-decoration-color: var(--imt-accent-color) !important;
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.2em;
 }
 
 .imt-theme-dashed,
 .imt-theme-dotted {
-  border-bottom: 1px dashed currentColor !important;
+  border-bottom: 1.5px dashed var(--imt-accent-color) !important;
 }
 
 .imt-theme-dotted {
@@ -45,9 +45,10 @@
 }
 
 .imt-theme-highlight {
+  color: #26211e !important;
   background: var(--imt-highlight-bg) !important;
   border-radius: 0.16em;
-  padding-inline: 0.14em;
+  padding-inline: 0.16em;
 }
 
 .imt-theme-mask {
@@ -61,7 +62,7 @@
 }
 
 .imt-theme-opacity {
-  opacity: 0.62;
+  opacity: 0.65;
   transition: opacity 120ms ease;
 }
 
@@ -71,13 +72,14 @@
 
 .imt-theme-blockquote {
   display: block !important;
-  border-inline-start: 3px solid currentColor !important;
+  border-inline-start: 3px solid var(--imt-accent-color) !important;
   margin-block: 0.45em !important;
   padding-inline-start: 0.75em !important;
 }
 
 .imt-theme-paper {
   display: block !important;
+  color: #26211e !important;
   background: var(--imt-paper-bg) !important;
   border: 1px solid var(--imt-paper-border) !important;
   border-radius: 0.3em;
@@ -94,7 +96,7 @@
 }
 
 .imt-theme-grey {
-  color: var(--imt-muted-color) !important;
+  opacity: 0.72;
 }
 
 .imt-theme-dividingLine {
@@ -107,8 +109,8 @@
 .imt-theme-wavy {
   text-decoration-line: underline !important;
   text-decoration-style: wavy !important;
-  text-decoration-color: currentColor !important;
-  text-underline-offset: 0.18em;
+  text-decoration-color: var(--imt-accent-color) !important;
+  text-underline-offset: 0.2em;
 }
 
 .imt-theme-marker {
@@ -122,27 +124,27 @@
 }
 
 .imt-theme-dashedBorder {
-  border: 1px dashed currentColor !important;
+  border: 1px dashed var(--imt-accent-color) !important;
   border-radius: 0.24em;
   padding: 0.08em 0.26em !important;
 }
 
 .imt-theme-solidBorder {
-  border: 1px solid currentColor !important;
+  border: 1px solid var(--imt-accent-color) !important;
   border-radius: 0.24em;
   padding: 0.08em 0.26em !important;
 }
 
 .imt-theme-thinDashed {
-  border-bottom: 0.5px dashed currentColor !important;
+  border-bottom: 1px dashed var(--imt-divider-color) !important;
 }
 
 .imt-theme-nativeUnderline,
 .imt-theme-nativeDashed,
 .imt-theme-nativeDotted {
   text-decoration-line: underline !important;
-  text-decoration-color: currentColor !important;
-  text-underline-offset: 0.18em;
+  text-decoration-color: var(--imt-accent-color) !important;
+  text-underline-offset: 0.2em;
 }
 
 .imt-theme-nativeDashed {
@@ -154,7 +156,7 @@
 }
 
 .imt-theme-weakening {
-  opacity: 0.48;
+  opacity: 0.56;
   transition: opacity 120ms ease;
 }
 
@@ -191,7 +193,7 @@
 }
 
 .imt-error {
-  color: #b42318 !important;
+  color: #c23b2b !important;
 }
 
 .imt-retry {
@@ -219,17 +221,7 @@
 @media (prefers-color-scheme: dark) {
   :root,
   :host {
-    --imt-target-color: #d4846a;
-    --imt-accent-color: #d4846a;
-    --imt-highlight-bg: rgb(212 132 106 / 24%);
-    --imt-paper-bg: #27221f;
-    --imt-paper-border: #423832;
-    --imt-muted-color: #b4a79c;
-    --imt-divider-color: #4a4039;
-    --imt-marker-color: rgb(212 132 106 / 28%);
-  }
-
-  .imt-error {
-    color: #f28b7d !important;
+    /* Never override --imt-target-color (keep inherit so light sites stay crisp under OS dark mode). */
+    --imt-marker-color: rgb(194 90 67 / 26%);
   }
 }

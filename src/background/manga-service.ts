@@ -358,8 +358,8 @@ export function registerMangaContextMenu(): void {
       chrome.contextMenus?.create?.(
         {
           id: MANGA_CONTEXT_MENU_ID,
-          title: "翻译图片 / 还原图片 (译 BYOK)",
-          contexts: ["image", "page"],
+          title: "翻译图片 / 还原图片",
+          contexts: ["image"],
         },
         () => {
           void chrome.runtime?.lastError;
