@@ -279,7 +279,7 @@ export const configSchema: z.ZodType<Config> = z.object({
       languageAliases: z
         .record(z.string(), z.array(z.string()))
         .default(DEFAULT_INPUT_LANGUAGE_ALIASES),
-      showTargetBar: z.boolean().default(true),
+      showTargetBar: z.boolean().default(false),
       autoTargetLanguage: z.boolean().default(false),
     })
     .default({
@@ -291,7 +291,7 @@ export const configSchema: z.ZodType<Config> = z.object({
       trailingTriggerCount: 3,
       trailingTriggerTimeoutMs: 1500,
       languageAliases: DEFAULT_INPUT_LANGUAGE_ALIASES,
-      showTargetBar: true,
+      showTargetBar: false,
       autoTargetLanguage: false,
     }),
   hover: z

@@ -651,11 +651,13 @@ export function init(ctx: FeatureContext): () => void {
     const trailingKey = normalizedTriggerKey(config.input.trailingTriggerKey);
     if (event.key !== trailingKey) {
       keyTimes.delete(field);
+      if (!allowStarting || !value.startsWith(startingPrefix)) {
+        hideTargetBar();
+      }
       return;
     }
 
-    if (!allowTrailing) return;
-    showTargetBar(field);
+    if (!allowTrailing || !value.trim()) return;
 
     const now = Date.now();
     const times = (keyTimes.get(field) ?? []).filter(
@@ -663,6 +665,16 @@ export function init(ctx: FeatureContext): () => void {
     );
     times.push(now);
     keyTimes.set(field, times);
+
+    // Only surface the optional target-language bar once the user is clearly chaining
+    // repeated trigger presses (e.g. 2nd rapid space before 3rd), never on a single space.
+    if (
+      config.input.trailingTriggerCount >= 3 &&
+      times.length === config.input.trailingTriggerCount - 1 &&
+      value.endsWith(trailingKey)
+    ) {
+      showTargetBar(field);
+    }
 
     if (
       value.endsWith(
@@ -688,9 +700,11 @@ export function init(ctx: FeatureContext): () => void {
 
   const onInput = (event: Event): void => {
     const field = findEditable(event.target);
-    if (!field || !allowStarting) return;
-    if (fieldValue(field).startsWith(startingPrefix)) {
+    if (!field) return;
+    if (allowStarting && fieldValue(field).startsWith(startingPrefix)) {
       showTargetBar(field);
+    } else if (targetBar) {
+      hideTargetBar();
     }
   };
 
