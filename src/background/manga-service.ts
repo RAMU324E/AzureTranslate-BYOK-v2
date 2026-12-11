@@ -127,8 +127,7 @@ function isAiVisionCandidate(id: string, svc: ServiceConfig): boolean {
     kind === "claude" ||
     kind === "gemini" ||
     kind === "openai-compatible" ||
-    kind === "openai-responses" ||
-    kind === "azure-openai"
+    kind === "openai-responses"
   ) {
     return true;
   }

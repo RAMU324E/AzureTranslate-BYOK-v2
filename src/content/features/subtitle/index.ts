@@ -126,7 +126,9 @@ export function initSubtitles(ctx: FeatureContext): () => void {
     return last;
   };
 
+  let disposed = false;
   const acceptTrack = (track: SubtitleCueTrack): void => {
+    if (disposed) return;
     const media =
       track.media ??
       document.querySelector<HTMLMediaElement>("video, audio") ??
@@ -317,6 +319,7 @@ export function initSubtitles(ctx: FeatureContext): () => void {
   );
 
   return () => {
+    disposed = true;
     document.removeEventListener("keydown", onKeyDown, true);
     browser.runtime.onMessage.removeListener(onMessage);
     document.removeEventListener(

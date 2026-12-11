@@ -147,6 +147,7 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
   if (!opts.enabled) return () => undefined;
 
   const mounted = new Map<HTMLVideoElement, MountedAsrState>();
+  const activePorts = new Set<{ disconnect(): void }>();
   let disposed = false;
 
   const syncMountContainer = (
@@ -300,10 +301,12 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
 
       try {
         const port = chrome.runtime.connect({ name: "byok-asr-req" });
+        activePorts.add(port);
         let settled = false;
         const finish = () => {
           if (settled) return;
           settled = true;
+          activePorts.delete(port);
           try {
             port.disconnect();
           } catch {
@@ -313,6 +316,7 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
 
         port.onMessage.addListener((raw: unknown) => {
           finish();
+          if (disposed) return;
           const res = raw as
             | {
                 ok?: boolean;
@@ -356,6 +360,7 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
         port.onDisconnect.addListener(() => {
           if (!settled) {
             finish();
+            if (disposed) return;
             state.status = previousStatus === "busy" ? "idle" : previousStatus;
             applyButtonVisual(btn, state.status);
           }
@@ -480,6 +485,14 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
     disposed = true;
     window.clearInterval(scanTimer);
     document.removeEventListener("fullscreenchange", onFullscreenChange);
+    for (const port of activePorts) {
+      try {
+        port.disconnect();
+      } catch {
+        // ignore
+      }
+    }
+    activePorts.clear();
     for (const state of mounted.values()) {
       state.host.remove();
     }

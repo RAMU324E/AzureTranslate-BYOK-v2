@@ -17,27 +17,34 @@
 
 ---
 
-## 为什么做 v2 净室版？
+## 核心特性（v2.2）
 
-`AzureTranslate BYOK v2` 彻底脱离臃肿的第三方混淆闭源代码，以纯 TypeScript + Preact + Vite 8 + MV3 净室架构重建，所有配置与 API 密钥仅保存在本地浏览器，无账号体系、无会员弹窗、无远程遥测：
+`AzureTranslate BYOK v2` 以纯 TypeScript + Preact + Vite 8 + MV3 净室架构构建，所有配置与 API 密钥仅保存在本地浏览器，无账号体系、无会员弹窗、无远程遥测：
 
-- **护眼极简蓝设计**：低眩光雾蓝浅色 / 深石板暗色双主题自适应，配套重绘蓝色 `译 BYOK` 图标、蓝色悬浮球与蓝色 `M` 整章漫画按钮。
-- **御三家原生 + 全兼容接口**：开箱支持 **OpenAI 兼容**（含 DeepSeek / OpenRouter / Groq / Ollama 本地模型 / 任意中转）、**Anthropic Claude**、**Google Gemini**，以及免 Key 的 Google / 微软翻译；内置 `reasoningEffort`（思考深度：`default / none / minimal / low / medium / high / max`）控制。
-- **本地 RT-DETR v4-s INT8 + 多模态漫画/图片视觉精翻**：
-  - 本地 ONNX Runtime Web (WASM) 自动检出气泡与自由嵌字，支持超长韩国条漫 1:1.45 重叠滑窗防截断；
-  - 视觉识图阶段同时支持 **OpenAI / Claude / Gemini** 三大格式，内置跨页角色记忆、术语表、轮廓感知擦除、椭圆黑边保护、直播弹幕/聊天列表自动横排；
-  - 支持点击蓝色 `M` 按钮整章并发预加载（默认 10 并发，超长条漫自动降权至 4 路防 429）、任意网站右键「翻译图片 / 还原图片」、按住 `Alt` 瞬切原图对比、403/401 防盗链 Referer 动态自愈；
-  - 支持 **一键清除最近 30 分钟漫画缓存**（Popup 底部与设置页均可触发）与 **自动脱敏调试日志中心**（可选通过 Native Host 写入本地 `debug.log`，2MB 自动轮转）。
+- **赤陶暖纸 / 暖炭双主题**：柔和低眩光的书页浅色与暖炭深色主题（支持浅色 / 深色 / 跟随系统），配套极简双色块 `译 BYOK` 图标、右侧贴边悬浮栏（双色块网页翻译 + `M` 漫画翻译）与直达一级右键菜单。
+- **三大厂四种原生协议 + 全兼容接口**：
+  - 精简无冗余服务入口：原生支持 **OpenAI 兼容（`/chat/completions`）**、**OpenAI Responses 推理格式（`/v1/responses`）**、**Claude (Anthropic)**、**Gemini (Google)**，以及免 Key 的 **Google / 微软翻译**；
+  - 支持无限 `+ 新建自定义配置`（可选协议类型），DeepSeek / OpenRouter / Groq / Ollama / 任意中转直接填写兼容地址即可；
+  - 内置 `reasoningEffort` 翻译思考强度控制（`default / none / minimal / low / medium / high / max`）。
+- **智能场景专家预设 & 术语表**：
+  - 内置 7 套翻译专家预设（通用、技术、学术、社媒、小说、ACG、资讯），默认 **智能自动** 按当前域名与页面语境自动切换风格；
+  - 术语表支持一键导入 `AI / 开发常用词库` 与 `ACG / 轻小说常用词库`，并支持 v1/v2 配置 JSON 一键无损迁移。
+- **本地 RT-DETR v4-s INT8 + 多模态漫画 / 图片视觉精翻**：
+  - 本地 ONNX Runtime Web (WASM) 自动检出气泡与无框自由嵌字，支持超长韩国条漫 1:1.45 重叠滑窗防截断；
+  - 视觉识图阶段同时支持 **OpenAI 兼容 / OpenAI Responses / Claude / Gemini**，内置跨页角色记忆、术语表、量化主色分析、轮廓感知纯色气泡擦除与无框浮空字四边双线性边缘融合擦除（告别生硬灰贴片与原字重影）；
+  - 内置 **410+ 漫画站点与 146 组专用选择器**，自动过滤首页封面网格与懒加载属性防还原；支持右侧贴边 `M` 按钮整章并发预加载（默认 10 并发，超长条漫自动降权至 4 路防限流）、任意网站右键「翻译图片 / 还原图片」、按住 `Alt` 瞬切原图对比与 403/401 防盗链 Referer 动态自愈；
+  - 支持 **一键清除最近 30 分钟双端缓存**（Popup 底部与设置页均可触发）与 **自动脱敏调试日志中心**（可选通过 Native Host 写入本地 `debug.log`，2MB 自动轮转）。
 - **视频双语字幕 + 按需 Whisper ASR**：
-  - 内置 YouTube / Bilibili / Netflix / Disney+ / Twitch / Coursera / Udemy 等主流平台原生字幕捕获；
-  - 针对无字幕 HTML5 `<video>` 站点提供悬浮「AI 字幕」按钮，按需唤醒本地 `native-asr`（0 常驻后台进程）调用 `ffmpeg` / `yt-dlp` + Groq/OpenAI Whisper 生成精准双语字幕，支持 `Alt+[` / `Alt+]` / `Alt+\` 实时调轴与 `Alt+Shift+D` 导出双语 `.srt`。
-- **完整生产力套件**：现代 Reddit (Shreddit) / X (Twitter) / GitHub / Bluesky / GitLab / AO3 等站点深度适配、PDF 双语阅读导出、划词/悬停/输入框翻译、侧边栏 AI 对话与写作。
+  - `document_start` 早注入防漏抓，内置 **38 个视频站字幕适配器**（YouTube / Bilibili / Netflix / Disney+ / Twitch / Crunchyroll / Coursera / Udemy / 巴哈姆特动画疯等），完整支持 WebVTT / SRT / ASS / TTML / JSON3 / XML；
+  - 无字幕 HTML5 `<video>` 与内嵌 iframe 播放器自动展示悬浮「AI 字幕」按钮，按需唤醒本地 `native-asr`（0 常驻后台进程）调用 `ffmpeg` / `yt-dlp` + Groq/OpenAI Whisper 生成双语字幕；
+  - `Alt+[` / `Alt+]` / `Alt+\` 无损实时调轴（不重调 LLM，原生字幕与 ASR 均可用），`Alt+Shift+D` 导出带 UTF-8 BOM 双语 `.srt`。
+- **完整阅读与生产力套件**：内置 **628 条网页站点适配规则**（Reddit / X / GitHub / Bluesky / GitLab / AO3 / Hacker News 等）、PDF 双语阅读与导出、本地字幕文件翻译、划词 / 悬停 / 输入框翻译、侧边栏 AI 对话与 AI 写作。
 
 ---
 
 ## 界面预览
 
-| 基本设置（护眼浅色） | 漫画 / 图片与调试日志（护眼深色） |
+| 基本设置（暖纸浅色） | 漫画 / 图片与调试日志（暖炭深色） |
 | :---: | :---: |
 | ![Options Basic Light](docs/images/options-basic-light.png) | ![Options Manga Dark](docs/images/options-manga-dark.png) |
 
@@ -51,9 +58,9 @@
 
 ### 方式一：直接下载 Release ZIP（推荐，无需编译）
 
-1. 前往 [Releases](https://github.com/RAMU324E/AzureTranslate-BYOK-v2/releases) 下载 `AzureTranslate-BYOK-v2.0.0.zip` 并解压到本地固定目录。
+1. 前往 [Releases](https://github.com/RAMU324E/AzureTranslate-BYOK-v2/releases) 下载 `AzureTranslate-BYOK-v2.2.0.zip` 并解压到本地固定目录。
 2. 打开 Chrome / Edge 扩展管理页（`chrome://extensions` 或 `edge://extensions`），开启右上角 **开发者模式**。
-3. 点击 **加载已解压的扩展程序**，选择解压后的 **`dist`** 目录即可。
+3. 点击 **加载已解压的扩展程序**，选择解压后的目录即可。
 
 ### 方式二：从源码构建
 
@@ -72,11 +79,13 @@ corepack pnpm build
 
 ## 常用配置入口
 
-详细图文教程请直接阅读 **[快速上手教程（docs/QUICKSTART.md）](docs/QUICKSTART.md)**：
+详细图文教程请阅读 **[快速上手教程（docs/QUICKSTART.md）](docs/QUICKSTART.md)**：
 
-- **配置 AI API Key**：`设置 → 翻译服务`（支持 OpenAI 兼容 / DeepSeek / Claude / Gemini / OpenRouter / Groq / Ollama）
-- **漫画字体、并发、自定义站点白名单、30 分钟清缓存、调试日志**：`设置 → 漫画 / 图片`
-- **视频字幕样式 & Whisper ASR 配置**：`设置 → 视频 / 交互 → 字幕样式`
+- **语言、主题、专家预设与译文样式**：`设置 → 基本`
+- **配置 AI API Key & 协议格式**：`设置 → 翻译服务`（OpenAI 兼容 / OpenAI Responses / Claude / Gemini / 自定义配置）
+- **漫画字体、并发、站点白名单、30 分钟清缓存、调试日志**：`设置 → 漫画 / 图片`
+- **视频字幕样式 & Whisper ASR 配置**：`设置 → 视频字幕`
+- **划词、输入框、PDF 与侧边栏**：`设置 → 交互与工具`
 - **无字幕视频本地音频抽取注册**：双击运行 `native-asr/install-native-host.bat`
 
 ---
@@ -85,7 +94,7 @@ corepack pnpm build
 
 ```bash
 corepack pnpm typecheck   # TypeScript 严格类型检查
-corepack pnpm test        # 全套 Vitest 单元测试（73 个测试文件 / 354+ 用例）
+corepack pnpm test        # 全套 Vitest 单元测试（85 个测试文件 / 466 项用例）
 corepack pnpm build       # Vite 8 + CRXJS 生产构建
 ```
 
