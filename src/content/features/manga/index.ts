@@ -22,10 +22,15 @@ import {
   type EdgeDockMangaSlotHandle,
   type EdgeDockMangaSlotState,
 } from "../float-ball";
+import { extractPrimaryImageFromHtml, findNextPageUrl } from "./lookahead";
 
 interface MangaPageHelperApi {
   LAZY_SRC_ATTRS?: readonly string[];
   isPlaceholderImageSrc?(src: string): boolean;
+  getComicLoomsShadowRoot?(): ShadowRoot | null;
+  isComicLoomsOpen?(): boolean;
+  isComicLoomsBigViewerOpen?(): boolean;
+  getComicLoomsBigImages?(): HTMLImageElement[];
   isBadMangaAncestor?(el: Element | null): boolean;
   isMultiColCoverGrid?(
     input: HTMLImageElement | readonly HTMLImageElement[],
@@ -93,8 +98,30 @@ const CHAPTER_ATTR_FILTER: string[] = [
 ];
 
 const imageRecords = new WeakMap<HTMLImageElement, ImageRecord>();
+const PAGE_URL_CACHE_MAX_ENTRIES = 48;
 const pageUrlCache = new Map<string, string>();
 let cacheGeneration = 0;
+
+function getPageUrlCache(url: string): string | undefined {
+  const val = pageUrlCache.get(url);
+  if (val !== undefined) {
+    pageUrlCache.delete(url);
+    pageUrlCache.set(url, val);
+  }
+  return val;
+}
+
+function setPageUrlCache(url: string, dataUrl: string): void {
+  if (pageUrlCache.has(url)) {
+    pageUrlCache.delete(url);
+  }
+  pageUrlCache.set(url, dataUrl);
+  while (pageUrlCache.size > PAGE_URL_CACHE_MAX_ENTRIES) {
+    const oldest = pageUrlCache.keys().next().value;
+    if (oldest === undefined) break;
+    pageUrlCache.delete(oldest);
+  }
+}
 
 const AUTO_FOLLOW_STORAGE_KEY = "byok:manga-auto-follow";
 const AUTO_FOLLOW_TTL_MS = 30 * 60 * 1000;
@@ -494,10 +521,18 @@ export function initManga(ctx: FeatureContext): () => void {
   const inFlightImgs = new WeakSet<HTMLImageElement>();
   let chapterObserver: IntersectionObserver | null = null;
   let chapterDomObserver: MutationObserver | null = null;
+  let comicLoomsObserver: MutationObserver | null = null;
+  let comicLoomsRootObserver: MutationObserver | null = null;
+  let observedComicLoomsTarget: Node | null = null;
+  let observedComicLoomsRoot: Element | null = null;
   let chapterRescanTimer: number | null = null;
   let chapterLoadListener: ((event: Event) => void) | null = null;
   let chapterRouteListener: (() => void) | null = null;
   let domObserver: MutationObserver | null = null;
+  let lookaheadAbort: AbortController | null = null;
+  let lookaheadTimer: number | null = null;
+  const prefetchedNextUrlMap = new Map<string, string | null>();
+  const prefetchedImageUrls = new Set<string>();
   let trackedImages: HTMLImageElement[] = [];
   let trackedSet = new WeakSet<HTMLImageElement>();
   let pendingObservedSet = new WeakSet<HTMLImageElement>();
@@ -597,7 +632,7 @@ export function initManga(ctx: FeatureContext): () => void {
       existing && existing.cacheGen === cacheGeneration
         ? existing.translatedUrl
         : "";
-    const cachedUrl = validExistingUrl || pageUrlCache.get(realUrl);
+    const cachedUrl = validExistingUrl || getPageUrlCache(realUrl);
     if (cachedUrl) {
       applyTranslatedImage(img, cachedUrl, realUrl, cacheGeneration);
       if (!options.isPriority && chapterActive && runId === chapterRunId) {
@@ -674,7 +709,7 @@ export function initManga(ctx: FeatureContext): () => void {
         res.translatedCount > 0 &&
         reqGen === cacheGeneration
       ) {
-        pageUrlCache.set(realUrl, res.dataUrl);
+        setPageUrlCache(realUrl, res.dataUrl);
       }
 
       if (!options.isPriority && (!chapterActive || runId !== chapterRunId)) {
@@ -758,6 +793,20 @@ export function initManga(ctx: FeatureContext): () => void {
     chapterObserver = null;
     chapterDomObserver?.disconnect();
     chapterDomObserver = null;
+    comicLoomsObserver?.disconnect();
+    comicLoomsObserver = null;
+    observedComicLoomsTarget = null;
+    comicLoomsRootObserver?.disconnect();
+    comicLoomsRootObserver = null;
+    observedComicLoomsRoot = null;
+    if (lookaheadTimer !== null) {
+      window.clearTimeout(lookaheadTimer);
+      lookaheadTimer = null;
+    }
+    lookaheadAbort?.abort();
+    lookaheadAbort = null;
+    prefetchedNextUrlMap.clear();
+    prefetchedImageUrls.clear();
     if (chapterLoadListener) {
       document.removeEventListener("load", chapterLoadListener, true);
       chapterLoadListener = null;
@@ -777,6 +826,7 @@ export function initManga(ctx: FeatureContext): () => void {
         restoreOriginalImage(img);
       }
     }
+    trackedImages = [];
     trackedSet = new WeakSet<HTMLImageElement>();
     pendingObservedSet = new WeakSet<HTMLImageElement>();
     trackedOrigUrlMap = new WeakMap<HTMLImageElement, string>();
@@ -849,6 +899,20 @@ export function initManga(ctx: FeatureContext): () => void {
     skippedCoverGrid: boolean;
   } => {
     const helper = getHelper();
+    const clShadow = helper?.getComicLoomsShadowRoot?.();
+    if (clShadow) {
+      if (helper?.isComicLoomsBigViewerOpen?.()) {
+        return {
+          images: helper.getComicLoomsBigImages?.() ?? [],
+          skippedCoverGrid: false,
+        };
+      }
+      const clRoot = clShadow.querySelector(".ehvp-root");
+      if (clRoot && !clRoot.classList.contains("ehvp-root-collapse")) {
+        // Comic Looms is open in thumbnail-grid view; do not translate hidden host images behind it
+        return { images: [], skippedCoverGrid: true };
+      }
+    }
     const siteDiscovery = discoverSiteSpecificImages();
     let images = siteDiscovery.images;
     let skippedCoverGrid = siteDiscovery.skippedCoverGrid;
@@ -922,6 +986,9 @@ export function initManga(ctx: FeatureContext): () => void {
       trackedOrigUrlMap.set(img, getRealImageUrl(img));
       const idx = nextPageOrder++;
       trackedImages.push(img);
+      if (trackedImages.length > 64) {
+        trackedImages = trackedImages.filter((item) => item.isConnected);
+      }
       chapterOrderMap.set(img, idx);
       totalCount += 1;
       if (scope === "all") {
@@ -933,6 +1000,9 @@ export function initManga(ctx: FeatureContext): () => void {
     }
     writeAutoFollowSession(true, nextPageOrder);
     updateButtonUi();
+    if (chapterActive && newImages.length > 0) {
+      scheduleSinglePageLookahead(chapterRunId);
+    }
   };
 
   const enqueueSwappedImages = (
@@ -982,6 +1052,291 @@ export function initManga(ctx: FeatureContext): () => void {
     if (enqueuedAny) {
       writeAutoFollowSession(true, nextPageOrder);
       updateButtonUi();
+      if (chapterActive) {
+        scheduleSinglePageLookahead(chapterRunId);
+      }
+    }
+  };
+
+  const resolveLookaheadCount = (): number => {
+    const shortSide = Math.min(
+      window.screen?.width || window.innerWidth || 1024,
+      window.screen?.height || window.innerHeight || 1024,
+    );
+    const isCoarse = Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+    const isMobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(
+      navigator.userAgent || "",
+    );
+    return isMobileUa || (isCoarse && shortSide <= 600) ? 2 : 3;
+  };
+
+  const isOwnMutationNode = (node: Node | null): boolean => {
+    if (!(node instanceof Element)) return false;
+    return Boolean(
+      node.hasAttribute("data-byok") ||
+        node.hasAttribute("data-byok-spinner") ||
+        node.hasAttribute("data-imt"),
+    );
+  };
+
+  const hasRelevantMangaMutation = (records: MutationRecord[]): boolean => {
+    for (const rec of records) {
+      if (rec.type === "attributes") {
+        const target = rec.target;
+        if (isOwnMutationNode(target)) continue;
+        if (target instanceof HTMLImageElement) {
+          if (
+            inFlightImgs.has(target) ||
+            peekingImg === target ||
+            (target.dataset.byokTranslated === "1" &&
+              (target.getAttribute("src") || "").startsWith("data:image/"))
+          ) {
+            continue;
+          }
+        }
+        return true;
+      }
+      if (rec.type === "childList") {
+        if (isOwnMutationNode(rec.target)) continue;
+        const added = Array.from(rec.addedNodes);
+        const removed = Array.from(rec.removedNodes);
+        if (
+          added.length + removed.length > 0 &&
+          added.every(isOwnMutationNode) &&
+          removed.every(isOwnMutationNode)
+        ) {
+          continue;
+        }
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const cancelSinglePageLookahead = (): void => {
+    if (lookaheadTimer !== null) {
+      window.clearTimeout(lookaheadTimer);
+      lookaheadTimer = null;
+    }
+    lookaheadAbort?.abort();
+    lookaheadAbort = null;
+  };
+
+  const prefetchSinglePageImage = async (
+    imageUrl: string,
+    pageUrl: string,
+    runId: number,
+    pageOrder: number,
+    slotOrder: number,
+    signal: AbortSignal,
+  ): Promise<void> => {
+    if (
+      disposed ||
+      signal.aborted ||
+      !chapterActive ||
+      runId !== chapterRunId ||
+      pageUrlCache.has(imageUrl) ||
+      prefetchedImageUrls.has(imageUrl)
+    ) {
+      return;
+    }
+    prefetchedImageUrls.add(imageUrl);
+    const helper = getHelper();
+    const concurrency = resolveRuntimeMangaConcurrency(
+      ctx.config.manga?.concurrency ?? 10,
+    );
+    const reqGen = cacheGeneration;
+    let releaseSlot: (() => void) | null = null;
+    try {
+      if (helper?.acquireMangaSlot) {
+        releaseSlot = await helper.acquireMangaSlot(
+          slotOrder,
+          concurrency,
+          false,
+          null,
+        );
+        if (
+          !releaseSlot ||
+          disposed ||
+          signal.aborted ||
+          !chapterActive ||
+          runId !== chapterRunId
+        ) {
+          prefetchedImageUrls.delete(imageUrl);
+          return;
+        }
+      }
+      const res = (await chrome.runtime.sendMessage({
+        type: "byok_translate_manga_image",
+        imageUrl,
+        imageDataUrl: "",
+        pageUrl,
+        pageOrder,
+      })) as
+        | { ok?: boolean; dataUrl?: string; translatedCount?: number }
+        | undefined;
+      if (!res?.ok) {
+        prefetchedImageUrls.delete(imageUrl);
+        return;
+      }
+      if (
+        !disposed &&
+        res.dataUrl &&
+        res.translatedCount &&
+        res.translatedCount > 0 &&
+        reqGen === cacheGeneration
+      ) {
+        setPageUrlCache(imageUrl, res.dataUrl);
+      }
+    } catch {
+      // Allow retry when the user actually navigates to this page
+      prefetchedImageUrls.delete(imageUrl);
+    } finally {
+      if (releaseSlot) {
+        try {
+          releaseSlot();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  };
+
+  const scheduleSinglePageLookahead = (runId: number): void => {
+    if (disposed || !chapterActive || runId !== chapterRunId) return;
+    const helper = getHelper();
+    // Mutually exclusive with Comic Looms: Comic Looms manages its own gallery fetching/rate-limiting
+    if (helper?.isComicLoomsOpen?.() || helper?.isComicLoomsBigViewerOpen?.()) {
+      cancelSinglePageLookahead();
+      return;
+    }
+    if (trackedImages.filter((im) => im.isConnected).length !== 1) return;
+
+    cancelSinglePageLookahead();
+    const controller = new AbortController();
+    lookaheadAbort = controller;
+
+    // Delay briefly so the active page claims slot #0 and any SPA history.pushState settles first
+    lookaheadTimer = window.setTimeout(() => {
+      lookaheadTimer = null;
+      void (async () => {
+        const isStopped = (): boolean =>
+          disposed ||
+          controller.signal.aborted ||
+          !chapterActive ||
+          runId !== chapterRunId ||
+          Boolean(
+            getHelper()?.isComicLoomsOpen?.() ||
+              getHelper()?.isComicLoomsBigViewerOpen?.(),
+          );
+        if (isStopped()) return;
+
+        const firstNextUrl = findNextPageUrl(document, window.location.href);
+        if (!firstNextUrl) return;
+
+        const maxAhead = resolveLookaheadCount();
+        const baseOrder = nextPageOrder;
+        let nextUrl: string | null = firstNextUrl;
+        const visited = new Set<string>([window.location.href]);
+        let fetchedCount = 0;
+
+        for (let step = 0; step < maxAhead && nextUrl; step++) {
+          if (isStopped()) return;
+          if (visited.has(nextUrl)) break;
+          visited.add(nextUrl);
+
+          // Already parsed this page earlier -> advance smoothly without sleeping or re-fetching HTML
+          if (prefetchedNextUrlMap.has(nextUrl)) {
+            nextUrl = prefetchedNextUrlMap.get(nextUrl) ?? null;
+            continue;
+          }
+
+          if (fetchedCount > 0) {
+            // Polite spacing between lookahead HTML fetches to respect single-page reader rate limits
+            await new Promise<void>((resolve) => {
+              const id = window.setTimeout(resolve, 450);
+              controller.signal.addEventListener(
+                "abort",
+                () => {
+                  window.clearTimeout(id);
+                  resolve();
+                },
+                { once: true },
+              );
+            });
+            if (isStopped()) return;
+          }
+
+          let html = "";
+          try {
+            const resp = await fetch(nextUrl, {
+              credentials: "include",
+              signal: controller.signal,
+            });
+            if (!resp.ok) break;
+            const ct = resp.headers.get("content-type") || "";
+            if (ct && !/html|xml|text/i.test(ct)) break;
+            html = await resp.text();
+          } catch {
+            break;
+          }
+
+          if (isStopped()) return;
+          fetchedCount += 1;
+
+          const { imageUrl, nextUrl: followingUrl } = extractPrimaryImageFromHtml(
+            html,
+            nextUrl,
+            siteSelectorRules,
+          );
+          prefetchedNextUrlMap.set(nextUrl, followingUrl);
+          if (imageUrl) {
+            void prefetchSinglePageImage(
+              imageUrl,
+              nextUrl,
+              runId,
+              baseOrder + step,
+              100000 + step,
+              controller.signal,
+            );
+          }
+          nextUrl = followingUrl;
+        }
+      })();
+    }, 350);
+  };
+
+  const attachComicLoomsObserver = (onMutation: () => void): void => {
+    const sr = getHelper()?.getComicLoomsShadowRoot?.();
+    if (!sr) return;
+    const target: Node = sr.querySelector("#big-img-frame") ?? sr;
+    if (!comicLoomsObserver || observedComicLoomsTarget !== target) {
+      comicLoomsObserver?.disconnect();
+      observedComicLoomsTarget = target;
+      comicLoomsObserver = new MutationObserver((records) => {
+        if (hasRelevantMangaMutation(records)) {
+          onMutation();
+        }
+      });
+      comicLoomsObserver.observe(target, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["src", "class"],
+      });
+    }
+    const clRoot = sr.querySelector(".ehvp-root");
+    if (clRoot && (!comicLoomsRootObserver || observedComicLoomsRoot !== clRoot)) {
+      comicLoomsRootObserver?.disconnect();
+      observedComicLoomsRoot = clRoot;
+      comicLoomsRootObserver = new MutationObserver(() => {
+        onMutation();
+      });
+      comicLoomsRootObserver.observe(clRoot, {
+        attributes: true,
+        attributeFilter: ["class"],
+        subtree: false,
+      });
     }
   };
 
@@ -990,9 +1345,10 @@ export function initManga(ctx: FeatureContext): () => void {
     initialSeq?: number;
   }): boolean => {
     const helper = getHelper();
+    const clBigOpen = Boolean(helper?.isComicLoomsBigViewerOpen?.());
     const { images, skippedCoverGrid } = discoverChapterImages();
 
-    if (!images.length) {
+    if (!images.length && !clBigOpen) {
       if (!opts?.silent) {
         showToast(
           siteDecision.matched || skippedCoverGrid
@@ -1046,14 +1402,22 @@ export function initManga(ctx: FeatureContext): () => void {
     enqueueChapterImages(images, scope);
 
     // Watch for dynamically mounted / lazy-populated / in-place src-swapped / route-switched chapter pages
-    // (e.g. React/Next.js virtualized readers, E-Hentai AJAX page swaps, MangaDex single-page mode, hash readers)
+    // (e.g. React/Next.js virtualized readers, E-Hentai AJAX page swaps, Comic Looms Shadow DOM, MangaDex single-page mode)
     const activeRunId = chapterRunId;
     const scheduleChapterRescan = (): void => {
       if (disposed || !chapterActive || activeRunId !== chapterRunId) return;
+      attachComicLoomsObserver(scheduleChapterRescan);
+      if (getHelper()?.isComicLoomsOpen?.()) {
+        cancelSinglePageLookahead();
+      }
       if (chapterRescanTimer !== null) return;
       chapterRescanTimer = window.setTimeout(() => {
         chapterRescanTimer = null;
         if (disposed || !chapterActive || activeRunId !== chapterRunId) return;
+        attachComicLoomsObserver(scheduleChapterRescan);
+        if (getHelper()?.isComicLoomsOpen?.()) {
+          cancelSinglePageLookahead();
+        }
         const { images: latest } = discoverChapterImages();
         const fresh = latest.filter((img) => !trackedSet.has(img));
         const swapped = latest.filter((img) => hasImageSwappedToNewSource(img));
@@ -1067,17 +1431,23 @@ export function initManga(ctx: FeatureContext): () => void {
     };
 
     chapterDomObserver?.disconnect();
-    if (document.body) {
-      chapterDomObserver = new MutationObserver(() => {
-        scheduleChapterRescan();
+    if (document.documentElement) {
+      chapterDomObserver = new MutationObserver((records) => {
+        if (hasRelevantMangaMutation(records)) {
+          scheduleChapterRescan();
+        }
       });
-      chapterDomObserver.observe(document.body, {
+      chapterDomObserver.observe(document.documentElement, {
         childList: true,
         subtree: true,
         attributes: true,
         attributeFilter: CHAPTER_ATTR_FILTER,
       });
     }
+    attachComicLoomsObserver(scheduleChapterRescan);
+
+    // Note: single-page lookahead is already triggered inside enqueueChapterImages()
+    // when images.length === 1 and Comic Looms is not open.
 
     if (chapterLoadListener) {
       document.removeEventListener("load", chapterLoadListener, true);
@@ -1413,8 +1783,11 @@ export function initManga(ctx: FeatureContext): () => void {
         if (autoCheckTimer !== null) window.clearTimeout(autoCheckTimer);
         autoCheckTimer = window.setTimeout(checkAutoManga, 450);
       });
-      if (document.body) {
-        domObserver.observe(document.body, { childList: true, subtree: true });
+      if (document.documentElement) {
+        domObserver.observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+        });
       }
     }
   }
@@ -1489,7 +1862,11 @@ export function initManga(ctx: FeatureContext): () => void {
         return node;
       }
     }
-    const stack = document.elementsFromPoint?.(x, y) ?? [];
+    const clShadow = getHelper()?.getComicLoomsShadowRoot?.();
+    const clStack = clShadow?.elementsFromPoint?.(x, y) ?? [];
+    const stack = clStack.length
+      ? [...clStack, ...(document.elementsFromPoint?.(x, y) ?? [])]
+      : (document.elementsFromPoint?.(x, y) ?? []);
     for (const el of stack) {
       if (el instanceof HTMLImageElement) {
         const r = el.getBoundingClientRect();
@@ -1531,10 +1908,14 @@ export function initManga(ctx: FeatureContext): () => void {
         }
       }
     }
-    // Fallback: hit-test visible <img> bounding boxes (handles transparent overlays / note containers)
+    // Fallback: hit-test visible <img> bounding boxes (handles transparent overlays / note containers / Comic Looms Shadow DOM)
     let bestImg: HTMLImageElement | null = null;
     let bestArea = Infinity;
-    for (const img of Array.from(document.querySelectorAll("img"))) {
+    const allCandidateImgs = [
+      ...(getHelper()?.getComicLoomsBigImages?.() ?? []),
+      ...Array.from(document.querySelectorAll("img")),
+    ];
+    for (const img of allCandidateImgs) {
       if (!img.isConnected) continue;
       const r = img.getBoundingClientRect();
       if (r.width < 40 || r.height < 40 || !isPointInRect(r, x, y)) continue;
@@ -1595,6 +1976,14 @@ export function initManga(ctx: FeatureContext): () => void {
     updatePickerOutline(null);
   };
 
+  const onPickerMouseBlock = (e: MouseEvent): void => {
+    if (!pickerActive) return;
+    if (isOwnUiEvent(e)) return;
+    // Prevent viewers like Comic Looms (#big-img-frame mouseup -> hidden) from closing on pick tap
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+  };
+
   const onPickerClick = (e: MouseEvent): void => {
     if (!pickerActive) return;
     if (isOwnUiEvent(e)) return;
@@ -1646,6 +2035,8 @@ export function initManga(ctx: FeatureContext): () => void {
     document.removeEventListener("pointerdown", onPickerPointerDown, true);
     document.removeEventListener("pointermove", onPickerPointerMove, true);
     document.removeEventListener("scroll", onPickerScroll, true);
+    document.removeEventListener("mousedown", onPickerMouseBlock, true);
+    document.removeEventListener("mouseup", onPickerMouseBlock, true);
     document.removeEventListener("click", onPickerClick, true);
     document.removeEventListener("keydown", onPickerKeyDown, true);
   };
@@ -1739,6 +2130,8 @@ export function initManga(ctx: FeatureContext): () => void {
     document.addEventListener("pointerdown", onPickerPointerDown, true);
     document.addEventListener("pointermove", onPickerPointerMove, true);
     document.addEventListener("scroll", onPickerScroll, true);
+    document.addEventListener("mousedown", onPickerMouseBlock, true);
+    document.addEventListener("mouseup", onPickerMouseBlock, true);
     document.addEventListener("click", onPickerClick, true);
     document.addEventListener("keydown", onPickerKeyDown, true);
   };
@@ -1788,6 +2181,8 @@ export function initManga(ctx: FeatureContext): () => void {
     if (data.type === "byok_manga_cache_purged") {
       cacheGeneration++;
       pageUrlCache.clear();
+      prefetchedNextUrlMap.clear();
+      prefetchedImageUrls.clear();
     }
   };
 
@@ -1843,7 +2238,11 @@ export function initManga(ctx: FeatureContext): () => void {
     if (e.key !== "Alt" || e.repeat || e.ctrlKey || e.metaKey || e.shiftKey) {
       return;
     }
-    const stack = document.elementsFromPoint?.(lastPointerX, lastPointerY) ?? [];
+    const clShadow = getHelper()?.getComicLoomsShadowRoot?.();
+    const clStack = clShadow?.elementsFromPoint?.(lastPointerX, lastPointerY) ?? [];
+    const stack = clStack.length
+      ? [...clStack, ...(document.elementsFromPoint?.(lastPointerX, lastPointerY) ?? [])]
+      : (document.elementsFromPoint?.(lastPointerX, lastPointerY) ?? []);
     for (const el of stack) {
       if (el instanceof HTMLImageElement) {
         const rec = imageRecords.get(el);
@@ -1873,8 +2272,23 @@ export function initManga(ctx: FeatureContext): () => void {
   let lastTouchTap: { time: number; x: number; y: number; img: HTMLImageElement } | null = null;
   let touchStartPos: { id: number; x: number; y: number } | null = null;
 
-  const findTranslatedMangaImgAt = (x: number, y: number): HTMLImageElement | null => {
-    const stack = document.elementsFromPoint?.(x, y) ?? [];
+  const findTranslatedMangaImgAt = (
+    x: number,
+    y: number,
+    event?: Event,
+  ): HTMLImageElement | null => {
+    const path =
+      typeof event?.composedPath === "function" ? event.composedPath() : [];
+    for (const node of path) {
+      if (node instanceof HTMLImageElement && imageRecords.has(node)) {
+        return node;
+      }
+    }
+    const clShadow = getHelper()?.getComicLoomsShadowRoot?.();
+    const clStack = clShadow?.elementsFromPoint?.(x, y) ?? [];
+    const stack = clStack.length
+      ? [...clStack, ...(document.elementsFromPoint?.(x, y) ?? [])]
+      : (document.elementsFromPoint?.(x, y) ?? []);
     for (const el of stack) {
       if (el instanceof HTMLImageElement && imageRecords.has(el)) {
         return el;
@@ -1895,7 +2309,7 @@ export function initManga(ctx: FeatureContext): () => void {
     if (!start || start.id !== e.pointerId) return;
     if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 16) return;
 
-    const img = findTranslatedMangaImgAt(e.clientX, e.clientY);
+    const img = findTranslatedMangaImgAt(e.clientX, e.clientY, e);
     if (!img) {
       lastTouchTap = null;
       return;

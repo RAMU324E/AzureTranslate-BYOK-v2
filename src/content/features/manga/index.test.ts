@@ -1016,4 +1016,235 @@ describe("manga pipeline P0/P1 fixes", () => {
       dispose();
     }
   });
+
+  it("integrates with Comic Looms open Shadow DOM (#ehvp-base) waterfall, handles virtualization cache hits, and blocks viewer mouseup in picker", async () => {
+    const calls: string[] = [];
+    const sendMessage = vi.fn(async (msg: { imageUrl?: string }) => {
+      calls.push(msg.imageUrl ?? "");
+      return {
+        ok: true,
+        dataUrl: `data:image/webp;base64,CL_${calls.length}`,
+        translatedCount: 1,
+      };
+    });
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: true,
+      blob: async () => new Blob([new Uint8Array([1, 2, 3, 4])], { type: "image/png" }),
+    } as unknown as Response);
+
+    // Host page has a hidden image + next link (must NOT be translated or lookahead-fetched when Comic Looms is open)
+    const hostImg = document.createElement("img");
+    hostImg.src = "https://host.test/hidden-bg.jpg";
+    mockRect(hostImg, { left: 0, top: 0, width: 900, height: 1200 });
+    const hostNext = document.createElement("a");
+    hostNext.id = "next";
+    hostNext.href = "/page-2";
+    document.body.append(hostImg, hostNext);
+
+    // Mount Comic Looms #ehvp-base sibling after document.body with open Shadow DOM
+    const ehvpBase = document.createElement("div");
+    ehvpBase.id = "ehvp-base";
+    document.body.after(ehvpBase);
+    const sr = ehvpBase.attachShadow({ mode: "open" });
+    const root = document.createElement("div");
+    root.className = "ehvp-root";
+
+    const grid = document.createElement("div");
+    grid.id = "full-view-grid";
+    const thumb = document.createElement("img");
+    thumb.src = "https://host.test/thumb-1.jpg";
+    grid.append(thumb);
+
+    const frame = document.createElement("div");
+    frame.id = "big-img-frame";
+    let frameClosedByMouseUp = false;
+    frame.addEventListener("mouseup", () => {
+      frameClosedByMouseUp = true;
+    });
+    const container = document.createElement("div");
+    container.className = "bifm-container bifm-container-vert";
+
+    const slot0 = document.createElement("div");
+    slot0.setAttribute("d-index", "0");
+    const clImg0 = document.createElement("img");
+    clImg0.src = "blob:https://localhost/cl-page-0";
+    Object.defineProperty(clImg0, "complete", { value: true });
+    Object.defineProperty(clImg0, "naturalWidth", { value: 900 });
+    Object.defineProperty(clImg0, "naturalHeight", { value: 1300 });
+    mockRect(clImg0, { left: 100, top: 0, width: 900, height: 1300 });
+    slot0.append(clImg0);
+
+    // Slot 1 initially has Comic Looms 1x1 gif placeholder
+    const slot1 = document.createElement("div");
+    slot1.setAttribute("d-index", "1");
+    const placeholder1 = document.createElement("img");
+    placeholder1.src =
+      "data:image/gif;base64,R0lGODlhAQABAIAAAMLCwgAAACH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==";
+    slot1.append(placeholder1);
+
+    container.append(slot0, slot1);
+    frame.append(container);
+    root.append(grid, frame);
+    sr.append(root);
+
+    const dispose = initManga(createMangaContext());
+    try {
+      // Turn on M -> translates ONLY Comic Looms big image 0 (ignores thumbnail & host bg & skips placeholder)
+      window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+      await vi.waitFor(() => {
+        expect(calls).toEqual(["blob:https://localhost/cl-page-0"]);
+        expect(clImg0.dataset.byokTranslated).toBe("1");
+      });
+
+      // Comic Looms finishes downloading page 1 and swaps placeholder -> real blob img
+      slot1.innerHTML = "";
+      const clImg1 = document.createElement("img");
+      clImg1.src = "blob:https://localhost/cl-page-1";
+      Object.defineProperty(clImg1, "complete", { value: true });
+      Object.defineProperty(clImg1, "naturalWidth", { value: 900 });
+      Object.defineProperty(clImg1, "naturalHeight", { value: 1300 });
+      mockRect(clImg1, { left: 100, top: 1320, width: 900, height: 1300 });
+      slot1.append(clImg1);
+
+      await vi.waitFor(() => {
+        expect(calls).toEqual([
+          "blob:https://localhost/cl-page-0",
+          "blob:https://localhost/cl-page-1",
+        ]);
+        expect(clImg1.dataset.byokTranslated).toBe("1");
+      });
+
+      // Virtual scroll unmounts slot 0 and later re-mounts a fresh <img> with the same blob URL -> instant cache hit, zero extra sendMessage
+      slot0.innerHTML = "";
+      const clImg0Remount = document.createElement("img");
+      clImg0Remount.src = "blob:https://localhost/cl-page-0";
+      Object.defineProperty(clImg0Remount, "complete", { value: true });
+      Object.defineProperty(clImg0Remount, "naturalWidth", { value: 900 });
+      Object.defineProperty(clImg0Remount, "naturalHeight", { value: 1300 });
+      mockRect(clImg0Remount, { left: 100, top: 0, width: 900, height: 1300 });
+      slot0.append(clImg0Remount);
+
+      await vi.waitFor(() => {
+        expect(clImg0Remount.dataset.byokTranslated).toBe("1");
+        expect(clImg0Remount.src).toBe("data:image/webp;base64,CL_1");
+      });
+      expect(calls).toHaveLength(2);
+
+      // Picker mode on Comic Looms big image must block mouseup so Comic Looms viewer does not close
+      window.dispatchEvent(new CustomEvent("byok:pick-manga-image"));
+      clImg0Remount.dispatchEvent(
+        new MouseEvent("mouseup", { bubbles: true, cancelable: true, composed: true, clientX: 200, clientY: 200 }),
+      );
+      expect(frameClosedByMouseUp).toBe(false);
+    } finally {
+      dispose();
+      ehvpBase.remove();
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("rolls single-page lookahead forward across AJAX DOM img replacement (pages 1..5) with monotonic pageOrder", async () => {
+    const calls: Array<{ url: string; order: number }> = [];
+    const sendMessage = vi.fn(
+      async (msg: { imageUrl?: string; pageOrder?: number }) => {
+        calls.push({ url: msg.imageUrl ?? "", order: msg.pageOrder ?? -99 });
+        return {
+          ok: true,
+          dataUrl: `data:image/webp;base64,ROLL_${calls.length}`,
+          translatedCount: 1,
+        };
+      },
+    );
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      const m = url.match(/\/roll-(\d+)/);
+      const n = m ? Number(m[1]) : 0;
+      if (n >= 2 && n <= 5) {
+        const nextAnchor = n < 5 ? `<a id="next" href="/roll-${n + 1}">Next</a>` : "";
+        return {
+          ok: true,
+          headers: new Headers({ "content-type": "text/html" }),
+          text: async () =>
+            `<html><body>${nextAnchor}<img id="img" src="https://rolling.test/p${n}.jpg" /></body></html>`,
+        } as unknown as Response;
+      }
+      return { ok: false, headers: new Headers(), text: async () => "" } as unknown as Response;
+    });
+
+    const origHref = window.location.href;
+    window.history.replaceState({}, "", "/roll-1");
+    const box = document.createElement("div");
+    box.id = "i3";
+    const nextLink = document.createElement("a");
+    nextLink.id = "next";
+    nextLink.href = "/roll-2";
+    const img1 = document.createElement("img");
+    img1.id = "img";
+    img1.src = "https://rolling.test/p1.jpg";
+    Object.defineProperty(img1, "complete", { value: true });
+    Object.defineProperty(img1, "naturalWidth", { value: 900 });
+    Object.defineProperty(img1, "naturalHeight", { value: 1300 });
+    mockRect(img1, { left: 100, top: 20, width: 900, height: 1300 });
+    box.append(img1);
+    document.body.append(nextLink, box);
+
+    const dispose = initManga(createMangaContext());
+    try {
+      window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+      // Page 1 triggers lookahead for pages 2, 3, 4 (all with non-negative monotonic pageOrder)
+      await vi.waitFor(
+        () => {
+          const urls = calls.map((c) => c.url);
+          expect(urls).toContain("https://rolling.test/p1.jpg");
+          expect(urls).toContain("https://rolling.test/p2.jpg");
+          expect(urls).toContain("https://rolling.test/p3.jpg");
+          expect(urls).toContain("https://rolling.test/p4.jpg");
+        },
+        { timeout: 4000 },
+      );
+      expect(calls.every((c) => c.order >= 0)).toBe(true);
+
+      // Simulate E-Hentai AJAX #i3 innerHTML DOM replacement to Page 2 (brand new <img> node)
+      window.history.replaceState({}, "", "/roll-2");
+      nextLink.href = "/roll-3";
+      box.innerHTML = "";
+      const img2 = document.createElement("img");
+      img2.id = "img";
+      img2.src = "https://rolling.test/p2.jpg";
+      Object.defineProperty(img2, "complete", { value: true });
+      Object.defineProperty(img2, "naturalWidth", { value: 900 });
+      Object.defineProperty(img2, "naturalHeight", { value: 1300 });
+      mockRect(img2, { left: 100, top: 20, width: 900, height: 1300 });
+      box.append(img2);
+
+      // Page 2 hits pageUrlCache immediately AND rolling lookahead advances past 3 & 4 to prefetch Page 5!
+      await vi.waitFor(
+        () => {
+          expect(img2.dataset.byokTranslated).toBe("1");
+          expect(calls.map((c) => c.url)).toContain("https://rolling.test/p5.jpg");
+        },
+        { timeout: 4000 },
+      );
+      // Page 2 was NOT translated a second time
+      expect(calls.filter((c) => c.url === "https://rolling.test/p2.jpg")).toHaveLength(1);
+    } finally {
+      dispose();
+      fetchSpy.mockRestore();
+      window.history.replaceState({}, "", origHref);
+    }
+  });
 });

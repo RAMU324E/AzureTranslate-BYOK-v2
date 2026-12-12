@@ -27,8 +27,120 @@ const OFFSCREEN_PATH = "src/offscreen/offscreen.html";
 const MANGA_CONTEXT_MENU_ID = "byok-translate-image";
 const DYNAMIC_DNR_MIN = 9501;
 const DYNAMIC_DNR_MAX = 9530;
+const BG_MANGA_CACHE_TTL_MS = 30 * 60 * 1000;
+const BG_MANGA_CACHE_MAX_ENTRIES = 24;
+const BG_MANGA_CACHE_MAX_CHARS = 24 * 1024 * 1024;
 let nextDynamicDnrId = DYNAMIC_DNR_MIN;
 const dynamicDnrHostMap = new Map<string, number>();
+
+interface BgMangaTranslateResult {
+  ok?: boolean;
+  dataUrl?: string;
+  error?: string;
+  translatedCount?: number;
+}
+
+interface BgMangaCacheEntry {
+  result: BgMangaTranslateResult;
+  ts: number;
+  size: number;
+}
+
+let bgMangaCacheGen = 0;
+let bgMangaCacheTotalChars = 0;
+const bgMangaResultCache = new Map<string, BgMangaCacheEntry>();
+const bgMangaInFlight = new Map<string, Promise<BgMangaTranslateResult>>();
+
+function buildBgMangaCacheKey(
+  imageUrl: string,
+  visionCfg: ResolvedVisionConfig,
+  renderOpts: {
+    dir: string;
+    fontFamily: string;
+    customFont: string;
+    fontScale: number;
+  },
+): string {
+  const normalizedUrl = imageUrl.trim();
+  if (!/^https?:\/\//i.test(normalizedUrl)) return "";
+  return JSON.stringify([
+    normalizedUrl,
+    visionCfg.providerKind,
+    visionCfg.apiUrl,
+    visionCfg.model,
+    visionCfg.targetLang,
+    visionCfg.reasoningEffort,
+    visionCfg.mangaGlossary,
+    renderOpts.dir,
+    renderOpts.fontFamily,
+    renderOpts.customFont,
+    renderOpts.fontScale,
+  ]);
+}
+
+function getBgMangaCachedResult(key: string): BgMangaTranslateResult | null {
+  if (!key) return null;
+  const entry = bgMangaResultCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.ts > BG_MANGA_CACHE_TTL_MS) {
+    bgMangaResultCache.delete(key);
+    bgMangaCacheTotalChars = Math.max(0, bgMangaCacheTotalChars - entry.size);
+    return null;
+  }
+  // Refresh LRU recency
+  bgMangaResultCache.delete(key);
+  bgMangaResultCache.set(key, entry);
+  return entry.result;
+}
+
+function setBgMangaCachedResult(
+  key: string,
+  result: BgMangaTranslateResult,
+  gen: number,
+): void {
+  if (!key || gen !== bgMangaCacheGen) return;
+  if (!result.ok || !result.dataUrl || !(result.translatedCount && result.translatedCount > 0)) {
+    return;
+  }
+  const size = result.dataUrl.length;
+  if (size > BG_MANGA_CACHE_MAX_CHARS) return;
+  const prev = bgMangaResultCache.get(key);
+  if (prev) {
+    bgMangaResultCache.delete(key);
+    bgMangaCacheTotalChars = Math.max(0, bgMangaCacheTotalChars - prev.size);
+  }
+  bgMangaResultCache.set(key, { result, ts: Date.now(), size });
+  bgMangaCacheTotalChars += size;
+  while (
+    bgMangaResultCache.size > BG_MANGA_CACHE_MAX_ENTRIES ||
+    bgMangaCacheTotalChars > BG_MANGA_CACHE_MAX_CHARS
+  ) {
+    const oldestKey = bgMangaResultCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldest = bgMangaResultCache.get(oldestKey);
+    bgMangaResultCache.delete(oldestKey);
+    if (oldest) {
+      bgMangaCacheTotalChars = Math.max(0, bgMangaCacheTotalChars - oldest.size);
+    }
+  }
+}
+
+export function purgeBgMangaMemoryCache(maxAgeMs = 0): void {
+  bgMangaCacheGen += 1;
+  bgMangaInFlight.clear();
+  if (!(maxAgeMs > 0)) {
+    bgMangaResultCache.clear();
+    bgMangaCacheTotalChars = 0;
+    return;
+  }
+  const cutoff = Date.now() - maxAgeMs;
+  for (const [k, entry] of bgMangaResultCache.entries()) {
+    if (entry.ts >= cutoff) {
+      bgMangaResultCache.delete(k);
+      bgMangaCacheTotalChars = Math.max(0, bgMangaCacheTotalChars - entry.size);
+    }
+  }
+}
 
 let offscreenCreating: Promise<void> | null = null;
 
@@ -451,35 +563,80 @@ export function registerMangaBackgroundHandlers(): void {
           const imageUrl = String(raw.imageUrl || "");
           const pageReferer =
             String(raw.pageUrl || "") || sender.tab?.url || "";
+          const renderOpts = {
+            dir: config.manga.direction || "vertical",
+            fontFamily: config.manga.fontFamily || "default",
+            customFont: config.manga.customFont || "",
+            fontScale: config.manga.fontScale ?? 1.0,
+          };
 
-          if (!imageDataUrl && imageUrl) {
-            imageDataUrl = await fetchImageWithAntiHotlink(
-              imageUrl,
-              pageReferer,
-            );
-          }
-          if (!imageDataUrl) {
-            return { ok: false, error: "缺少有效图片数据" };
+          const isIncognito = Boolean(
+            (sender.tab as { incognito?: boolean } | undefined)?.incognito,
+          );
+          const cacheKey = isIncognito
+            ? ""
+            : buildBgMangaCacheKey(imageUrl, visionCfg, renderOpts);
+          if (cacheKey) {
+            const cached = getBgMangaCachedResult(cacheKey);
+            if (cached) {
+              return cached;
+            }
+            const existingInFlight = bgMangaInFlight.get(cacheKey);
+            if (existingInFlight) {
+              try {
+                const joined = await existingInFlight;
+                if (joined.ok || !imageDataUrl) {
+                  return joined;
+                }
+              } catch (err) {
+                if (!imageDataUrl) throw err;
+              }
+            }
           }
 
-          await ensureOffscreenDocument();
-          const res = await chrome.runtime.sendMessage({
-            type: "byok_offscreen_translate_manga",
-            imageDataUrl,
-            visionCfg,
-            renderOpts: {
-              dir: config.manga.direction || "vertical",
-              fontFamily: config.manga.fontFamily || "default",
-              customFont: config.manga.customFont || "",
-              fontScale: config.manga.fontScale ?? 1.0,
-            },
-            meta: {
-              pageUrl: pageReferer,
-              pageOrder:
-                typeof raw.pageOrder === "number" ? raw.pageOrder : -1,
-            },
-          });
-          return res ?? { ok: false, error: "Offscreen returned empty response" };
+          const reqGen = bgMangaCacheGen;
+          const runTranslate = async (): Promise<BgMangaTranslateResult> => {
+            if (!imageDataUrl && imageUrl) {
+              imageDataUrl = await fetchImageWithAntiHotlink(
+                imageUrl,
+                pageReferer,
+              );
+            }
+            if (!imageDataUrl) {
+              return { ok: false, error: "缺少有效图片数据" };
+            }
+
+            await ensureOffscreenDocument();
+            const res = (await chrome.runtime.sendMessage({
+              type: "byok_offscreen_translate_manga",
+              imageDataUrl,
+              visionCfg,
+              renderOpts,
+              meta: {
+                pageUrl: pageReferer,
+                pageOrder:
+                  typeof raw.pageOrder === "number" ? raw.pageOrder : -1,
+              },
+            })) as BgMangaTranslateResult | undefined;
+            const finalRes =
+              res ?? { ok: false, error: "Offscreen returned empty response" };
+            if (cacheKey) {
+              setBgMangaCachedResult(cacheKey, finalRes, reqGen);
+            }
+            return finalRes;
+          };
+
+          if (cacheKey) {
+            const task = runTranslate().finally(() => {
+              if (bgMangaInFlight.get(cacheKey) === task) {
+                bgMangaInFlight.delete(cacheKey);
+              }
+            });
+            bgMangaInFlight.set(cacheKey, task);
+            return await task;
+          }
+
+          return await runTranslate();
         } catch (err) {
           const errMsg = err instanceof Error ? err.message : String(err);
           void appendByokLog("error", "manga:bg", `translate failed: ${errMsg}`);
@@ -492,6 +649,7 @@ export function registerMangaBackgroundHandlers(): void {
     if (type === "byok_purge_manga_cache") {
       const maxAgeMs =
         typeof raw.maxAgeMs === "number" && raw.maxAgeMs > 0 ? raw.maxAgeMs : 0;
+      purgeBgMangaMemoryCache(maxAgeMs);
       void (async () => {
         try {
           await ensureOffscreenDocument();

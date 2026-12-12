@@ -71,6 +71,14 @@
           }
           const path = typeof e.composedPath === "function" ? e.composedPath() : [e.target];
           let hit = path.find((el) => el instanceof HTMLImageElement);
+          if (!hit) {
+            const sr = getComicLoomsShadowRoot();
+            if (sr && typeof sr.elementsFromPoint === "function") {
+              hit = sr
+                .elementsFromPoint(e.clientX, e.clientY)
+                .find((el) => el instanceof HTMLImageElement);
+            }
+          }
           if (!hit && typeof document.elementsFromPoint === "function") {
             hit = document
               .elementsFromPoint(e.clientX, e.clientY)
@@ -97,6 +105,74 @@
 
   function isPlaceholderImageSrc(src) {
     return !src || src.startsWith("/") || PLACEHOLDER_SRC_RE.test(src);
+  }
+
+  function getComicLoomsShadowRoot() {
+    try {
+      const host = document.getElementById("ehvp-base");
+      return host?.shadowRoot || null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function isComicLoomsOpen() {
+    try {
+      const sr = getComicLoomsShadowRoot();
+      if (!sr) return false;
+      const root = sr.querySelector(".ehvp-root");
+      if (!root || root.classList.contains("ehvp-root-collapse")) return false;
+      if (typeof global.getComputedStyle === "function") {
+        if (global.getComputedStyle(root).display === "none") return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isComicLoomsBigViewerOpen() {
+    try {
+      if (!isComicLoomsOpen()) return false;
+      const sr = getComicLoomsShadowRoot();
+      if (!sr) return false;
+      const frame = sr.querySelector("#big-img-frame");
+      if (!frame || frame.classList.contains("big-img-frame-collapse")) return false;
+      if (typeof global.getComputedStyle === "function") {
+        if (global.getComputedStyle(frame).display === "none") return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function getComicLoomsBigImages() {
+    if (!isComicLoomsBigViewerOpen()) return [];
+    try {
+      const sr = getComicLoomsShadowRoot();
+      if (!sr) return [];
+      const container = sr.querySelector("#big-img-frame .bifm-container") || sr.querySelector("#big-img-frame");
+      if (!container) return [];
+      const imgs = Array.from(container.querySelectorAll("img:not(.imt-img)"));
+      return imgs.filter((img) => {
+        if (!(img instanceof HTMLImageElement) || !img.isConnected) return false;
+        const src = img.currentSrc || img.src || "";
+        if (!src || isPlaceholderImageSrc(src)) return false;
+        // Comic Looms temporarily mounts low-res data:image/ preview thumbnails (e.g. 200x280) before swapping to full-res blob: URLs
+        if (
+          src.startsWith("data:image/") &&
+          img.dataset?.byokTranslated !== "1" &&
+          ((img.naturalWidth > 0 && img.naturalWidth < 360) ||
+            (img.naturalHeight > 0 && img.naturalHeight < 360))
+        ) {
+          return false;
+        }
+        return true;
+      });
+    } catch (_) {
+      return [];
+    }
   }
 
   function isSmartTarget(el) {
@@ -336,6 +412,7 @@
   }
 
   function isAutoDetectedMangaPage(imgRule, invalidRegexFn = null) {
+    if (getComicLoomsShadowRoot()) return true;
     const href = global.location?.href || "";
     const now = Date.now();
     if (autoMangaCache.url === href && now - autoMangaCache.ts < 2000) {
@@ -507,7 +584,10 @@
       return fallbackDomImg;
     }
 
-    const imgs = Array.from(document.querySelectorAll("img"));
+    const shadowImgs = getComicLoomsBigImages();
+    const imgs = shadowImgs.length
+      ? [...shadowImgs, ...Array.from(document.querySelectorAll("img"))]
+      : Array.from(document.querySelectorAll("img"));
     const isVisible = (el) => {
       const r = el.getBoundingClientRect();
       return r.width > 20 && r.height > 20 && global.getComputedStyle(el).display !== "none";
@@ -544,9 +624,11 @@
         }
       }
       // Pass 4: 已译图片兜底（>15s 超时或超长 data:/blob: URL 截断时，按最后右键坐标或 srcUrl 前缀定位）
-      const translatedImgs = Array.from(
-        document.querySelectorAll('img[data-byok-translated="1"]')
-      );
+      const sr = getComicLoomsShadowRoot();
+      const translatedImgs = [
+        ...(sr ? Array.from(sr.querySelectorAll('img[data-byok-translated="1"]')) : []),
+        ...Array.from(document.querySelectorAll('img[data-byok-translated="1"]')),
+      ];
       if (translatedImgs.length) {
         if (lastContextX >= 0 && lastContextY >= 0) {
           for (const img of translatedImgs) {
@@ -588,7 +670,12 @@
     if (recent) return recent;
     if (fallbackDomImg && fallbackDomImg.isConnected) return fallbackDomImg;
     if (lastContextX >= 0 && lastContextY >= 0) {
-      for (const img of document.querySelectorAll('img[data-byok-translated="1"]')) {
+      const sr = getComicLoomsShadowRoot();
+      const translatedAll = [
+        ...(sr ? Array.from(sr.querySelectorAll('img[data-byok-translated="1"]')) : []),
+        ...Array.from(document.querySelectorAll('img[data-byok-translated="1"]')),
+      ];
+      for (const img of translatedAll) {
         const r = img.getBoundingClientRect();
         if (
           r.width > 0 &&
@@ -879,6 +966,10 @@
   global.BYOKMangaPageHelper = {
     LAZY_SRC_ATTRS,
     isPlaceholderImageSrc,
+    getComicLoomsShadowRoot,
+    isComicLoomsOpen,
+    isComicLoomsBigViewerOpen,
+    getComicLoomsBigImages,
     isSmartTarget,
     isBadMangaAncestor,
     isMultiColCoverGrid,
