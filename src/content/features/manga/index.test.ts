@@ -1247,4 +1247,202 @@ describe("manga pipeline P0/P1 fixes", () => {
       window.history.replaceState({}, "", origHref);
     }
   });
+
+  it("tracks translated Comic Looms virtualized pages across unmount and exports them as ZIP in d-index order", async () => {
+    const webpA = `data:image/webp;base64,${btoa("RIFF\x10\x00\x00\x00WEBPVP8 page0")}`;
+    const webpB = `data:image/webp;base64,${btoa("RIFF\x10\x00\x00\x00WEBPVP8 page1")}`;
+    const sendMessage = vi.fn(async (msg: { imageUrl?: string }) => ({
+      ok: true,
+      dataUrl: msg.imageUrl?.includes("p0") ? webpA : webpB,
+      translatedCount: 1,
+    }));
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    };
+
+    const clHost = document.createElement("div");
+    clHost.id = "ehvp-base";
+    const clShadow = clHost.attachShadow({ mode: "open" });
+    const clRoot = document.createElement("div");
+    clRoot.className = "ehvp-root";
+    const bigFrame = document.createElement("div");
+    bigFrame.id = "big-img-frame";
+    const container = document.createElement("div");
+    container.className = "bifm-container";
+
+    const img0 = document.createElement("img");
+    img0.setAttribute("d-index", "0");
+    img0.src = "https://cl-export.test/p0.jpg";
+    Object.defineProperty(img0, "complete", { value: true });
+    Object.defineProperty(img0, "naturalWidth", { value: 900 });
+    Object.defineProperty(img0, "naturalHeight", { value: 1200 });
+    container.append(img0);
+    bigFrame.append(container);
+    clRoot.append(bigFrame);
+    clShadow.append(clRoot);
+    document.body.append(clHost);
+
+    const exportCounts: number[] = [];
+    const onState = (e: Event) => {
+      exportCounts.push((e as CustomEvent<{ count: number }>).detail.count);
+    };
+    window.addEventListener("byok:manga-export-state", onState);
+
+    let capturedBlob: Blob | null = null;
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn((blob: Blob | MediaSource) => {
+      capturedBlob = blob as Blob;
+      return "blob:export-zip-test";
+    });
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    const dispose = initManga(createMangaContext());
+    try {
+      window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+      await vi.waitFor(() => {
+        expect(img0.dataset.byokTranslated).toBe("1");
+      });
+      expect(exportCounts.at(-1)).toBe(1);
+
+      // Virtualized scroll: unmount img0 and mount img1 (d-index="1")
+      img0.remove();
+      const img1 = document.createElement("img");
+      img1.setAttribute("d-index", "1");
+      img1.src = "https://cl-export.test/p1.jpg";
+      Object.defineProperty(img1, "complete", { value: true });
+      Object.defineProperty(img1, "naturalWidth", { value: 900 });
+      Object.defineProperty(img1, "naturalHeight", { value: 1200 });
+      container.append(img1);
+
+      await vi.waitFor(() => {
+        expect(img1.dataset.byokTranslated).toBe("1");
+      });
+      // Both unmounted page 0 and mounted page 1 remain exportable!
+      expect(exportCounts.at(-1)).toBe(2);
+
+      // Trigger ZIP export via float-ball custom event
+      window.dispatchEvent(
+        new CustomEvent("byok:export-manga", {
+          detail: { format: "zip" },
+          cancelable: true,
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(capturedBlob).not.toBeNull();
+      });
+      expect(capturedBlob!.type).toBe("application/zip");
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+
+      const zipBuf = await new Promise<Uint8Array>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(new Uint8Array(r.result as ArrayBuffer));
+        r.onerror = () => reject(r.error);
+        r.readAsArrayBuffer(capturedBlob!);
+      });
+      // Verify ZIP magic bytes and both filenames 001.webp + 002.webp
+      expect(zipBuf[0]).toBe(0x50);
+      expect(zipBuf[1]).toBe(0x4b);
+      const ascii = new TextDecoder("latin1").decode(zipBuf);
+      expect(ascii).toContain("001.webp");
+      expect(ascii).toContain("002.webp");
+      expect(ascii.indexOf("page0")).toBeLessThan(ascii.indexOf("page1"));
+    } finally {
+      dispose();
+      window.removeEventListener("byok:manga-export-state", onState);
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+      clickSpy.mockRestore();
+    }
+  });
+
+  it("does not collide normal-site [data-index] wrappers with Comic Looms keys and stops active picker before exporting", async () => {
+    const webp1 = `data:image/webp;base64,${btoa("RIFF\x10\x00\x00\x00WEBPVP8 norm1")}`;
+    const webp2 = `data:image/webp;base64,${btoa("RIFF\x10\x00\x00\x00WEBPVP8 norm2")}`;
+    const sendMessage = vi.fn(async (msg: { imageUrl?: string }) => ({
+      ok: true,
+      dataUrl: msg.imageUrl?.includes("n1") ? webp1 : webp2,
+      translatedCount: 1,
+    }));
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    };
+
+    // Normal site wrapper with data-index="0" containing two separate pages
+    const wrapper = document.createElement("div");
+    wrapper.setAttribute("data-index", "0");
+    const img1 = document.createElement("img");
+    img1.src = "https://normal-site.test/n1.jpg";
+    const img2 = document.createElement("img");
+    img2.src = "https://normal-site.test/n2.jpg";
+    for (const im of [img1, img2]) {
+      Object.defineProperty(im, "complete", { value: true });
+      Object.defineProperty(im, "naturalWidth", { value: 900 });
+      Object.defineProperty(im, "naturalHeight", { value: 1300 });
+      mockRect(im, { left: 20, top: 20, width: 900, height: 1300 });
+    }
+    wrapper.append(img1, img2);
+    document.body.append(wrapper);
+
+    let capturedBlob: Blob | null = null;
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn((blob: Blob | MediaSource) => {
+      capturedBlob = blob as Blob;
+      return "blob:normal-zip-test";
+    });
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    const dispose = initManga(createMangaContext());
+    try {
+      window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+      await vi.waitFor(() => {
+        expect(img1.dataset.byokTranslated).toBe("1");
+        expect(img2.dataset.byokTranslated).toBe("1");
+      });
+
+      // Enter image picker mode, then trigger export -> picker must close cleanly so download is not blocked
+      window.dispatchEvent(new CustomEvent("byok:pick-manga-image"));
+      expect(document.querySelector('[data-byok="manga-picker-banner"]')).not.toBeNull();
+
+      window.dispatchEvent(
+        new CustomEvent("byok:export-manga", {
+          detail: { format: "zip" },
+          cancelable: true,
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(capturedBlob).not.toBeNull();
+      });
+      expect(document.querySelector('[data-byok="manga-picker-banner"]')).toBeNull();
+      const zipBuf = await new Promise<Uint8Array>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(new Uint8Array(r.result as ArrayBuffer));
+        r.onerror = () => reject(r.error);
+        r.readAsArrayBuffer(capturedBlob!);
+      });
+      const ascii = new TextDecoder("latin1").decode(zipBuf);
+      expect(ascii).toContain("001.webp");
+      expect(ascii).toContain("002.webp");
+      expect(ascii).toContain("norm1");
+      expect(ascii).toContain("norm2");
+    } finally {
+      dispose();
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+      clickSpy.mockRestore();
+    }
+  });
 });

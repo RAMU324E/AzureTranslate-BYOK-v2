@@ -18,6 +18,8 @@ vi.mock("webextension-polyfill", () => ({ default: browserMock }));
 import { setUiLocaleOverride } from "../../ui/shared/i18n";
 import type { FeatureContext } from "./context";
 import {
+  FLOAT_BALL_EXPORT_MANGA_EVENT,
+  FLOAT_BALL_MANGA_EXPORT_STATE_EVENT,
   FLOAT_BALL_POSITION_KEY,
   FLOAT_BALL_TRANSLATE_MANGA_EVENT,
   FLOAT_DOCK_READY_EVENT,
@@ -61,6 +63,8 @@ afterEach(() => {
   setUiLocaleOverride("auto");
   vi.useRealTimers();
   resetHiddenDockPages();
+  delete (window as Window & { __byokMangaExportCount?: number })
+    .__byokMangaExportCount;
   document.body.replaceChildren();
   document.documentElement
     .querySelectorAll("[data-imt], [data-byok]")
@@ -421,6 +425,83 @@ describe("upgraded floating ball", () => {
     expect(toggleModeBtn.textContent).toBe("切换为双语对照");
     expect(alwaysBtn.getAttribute("aria-checked")).toBe("true");
 
+    dispose();
+  });
+
+  it("shows export PDF/ZIP buttons dynamically when translated manga count > 0 and dispatches export events", () => {
+    const { ctx } = createContext();
+    const dispose = init(ctx);
+
+    const host = document.querySelector<HTMLElement>('[data-imt="float-ball"]')!;
+    const pdfBtn = host.shadowRoot!.querySelector<HTMLButtonElement>(
+      '[data-action="export-manga-pdf"]',
+    )!;
+    const zipBtn = host.shadowRoot!.querySelector<HTMLButtonElement>(
+      '[data-action="export-manga-zip"]',
+    )!;
+
+    // Hidden on normal pages when no manga images are translated
+    expect(pdfBtn.hidden).toBe(true);
+    expect(zipBtn.hidden).toBe(true);
+
+    // Appears with live page count when manga engine reports translated pages
+    window.dispatchEvent(
+      new CustomEvent(FLOAT_BALL_MANGA_EXPORT_STATE_EVENT, {
+        detail: { count: 7 },
+      }),
+    );
+    expect(pdfBtn.hidden).toBe(false);
+    expect(zipBtn.hidden).toBe(false);
+    expect(pdfBtn.textContent).toBe("导出译图 PDF (7)");
+    expect(zipBtn.textContent).toBe("导出译图 ZIP (7)");
+
+    const receivedFormats: string[] = [];
+    const onExport = (e: Event) => {
+      e.preventDefault();
+      receivedFormats.push(
+        (e as CustomEvent<{ format: string }>).detail.format,
+      );
+    };
+    window.addEventListener(FLOAT_BALL_EXPORT_MANGA_EVENT, onExport);
+
+    pdfBtn.click();
+    zipBtn.click();
+    expect(receivedFormats).toEqual(["pdf", "zip"]);
+
+    // Hides again once count returns to 0
+    window.dispatchEvent(
+      new CustomEvent(FLOAT_BALL_MANGA_EXPORT_STATE_EVENT, {
+        detail: { count: 0 },
+      }),
+    );
+    expect(pdfBtn.hidden).toBe(true);
+    expect(zipBtn.hidden).toBe(true);
+
+    window.removeEventListener(FLOAT_BALL_EXPORT_MANGA_EVENT, onExport);
+    dispose();
+  });
+
+  it("reads pre-existing window.__byokMangaExportCount on mount and hides export items when manga is disabled", () => {
+    (window as Window & { __byokMangaExportCount?: number })
+      .__byokMangaExportCount = 4;
+    const { ctx } = createContext({
+      manga: { enabled: true } as FeatureContext["config"]["manga"],
+    });
+    const dispose = init(ctx);
+    const host = document.querySelector<HTMLElement>('[data-imt="float-ball"]')!;
+    const pdfBtn = host.shadowRoot!.querySelector<HTMLButtonElement>(
+      '[data-action="export-manga-pdf"]',
+    )!;
+    expect(pdfBtn.hidden).toBe(false);
+    expect(pdfBtn.textContent).toBe("导出译图 PDF (4)");
+
+    // Disabling manga hides export items on refresh
+    ctx.config = {
+      ...ctx.config,
+      manga: { enabled: false } as FeatureContext["config"]["manga"],
+    };
+    dispose.refresh?.();
+    expect(pdfBtn.hidden).toBe(true);
     dispose();
   });
 });

@@ -8,6 +8,8 @@ import type { FeatureContext } from "./context";
 export const FLOAT_BALL_POSITION_KEY = "floatBallPos";
 export const FLOAT_BALL_TRANSLATE_MANGA_EVENT = "byok:translate-manga";
 export const FLOAT_BALL_PICK_IMAGE_EVENT = "byok:pick-manga-image";
+export const FLOAT_BALL_EXPORT_MANGA_EVENT = "byok:export-manga";
+export const FLOAT_BALL_MANGA_EXPORT_STATE_EVENT = "byok:manga-export-state";
 export const FLOAT_DOCK_READY_EVENT = "byok:float-dock-ready";
 export const MENU_CLOSE_DELAY_MS = 220;
 
@@ -15,6 +17,7 @@ export interface EdgeDockMangaSlotState {
   active: boolean;
   busy: boolean;
   badge?: string;
+  translatedCount?: number;
 }
 
 export interface EdgeDockMangaSlotOptions {
@@ -41,6 +44,7 @@ interface FloatBallPosition {
 
 type DockWindow = Window & {
   __byokEdgeDock?: EdgeDockBridge;
+  __byokMangaExportCount?: number;
 };
 
 const hiddenDockPages = new Set<string>();
@@ -484,6 +488,8 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
         <button type="button" role="menuitem" data-action="toggle-mode">${t("floatBall.switchToTranslationOnly")}</button>
         <button type="button" role="menuitem" data-action="translate-manga">${t("floatBall.translateManga")}</button>
         <button type="button" role="menuitem" data-action="pick-image">${t("floatBall.pickImage")}</button>
+        <button type="button" role="menuitem" data-action="export-manga-pdf" hidden></button>
+        <button type="button" role="menuitem" data-action="export-manga-zip" hidden></button>
         <div class="divider" role="separator"></div>
         <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="always-site">${t("floatBall.alwaysSite")}</button>
         <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="never-site">${t("floatBall.neverSite")}</button>
@@ -508,6 +514,12 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
   const translateMangaBtn = menu.querySelector<HTMLButtonElement>(
     '[data-action="translate-manga"]',
   )!;
+  const exportMangaPdfBtn = menu.querySelector<HTMLButtonElement>(
+    '[data-action="export-manga-pdf"]',
+  )!;
+  const exportMangaZipBtn = menu.querySelector<HTMLButtonElement>(
+    '[data-action="export-manga-zip"]',
+  )!;
   const alwaysSiteBtn = menu.querySelector<HTMLButtonElement>(
     '[data-action="always-site"]',
   )!;
@@ -515,6 +527,7 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     '[data-action="never-site"]',
   )!;
 
+  let disposed = false;
   let lastSyncedConfig = ctx.config;
   let currentMode: TranslationMode = ctx.config.translationMode ?? "dual";
   let alwaysSites = [...(ctx.config.alwaysTranslateSites ?? [])];
@@ -524,6 +537,10 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
   let mangaMounted = false;
   let mangaActive = false;
   let mangaBusy = false;
+  let mangaTranslatedCount = Math.max(
+    0,
+    Math.floor((window as DockWindow).__byokMangaExportCount ?? 0),
+  );
   let mangaClickHandler: (() => void) | null = null;
 
   const syncDockActive = (): void => {
@@ -552,6 +569,19 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
       ? t("floatBall.cancelNeverSite")
       : t("floatBall.neverSite");
     neverSiteBtn.setAttribute("aria-checked", String(isNever));
+
+    const hasTranslatedManga =
+      mangaTranslatedCount > 0 && ctx.config.manga?.enabled !== false;
+    exportMangaPdfBtn.hidden = !hasTranslatedManga;
+    exportMangaZipBtn.hidden = !hasTranslatedManga;
+    if (hasTranslatedManga) {
+      exportMangaPdfBtn.textContent = t("floatBall.exportMangaPdf", {
+        count: mangaTranslatedCount,
+      });
+      exportMangaZipBtn.textContent = t("floatBall.exportMangaZip", {
+        count: mangaTranslatedCount,
+      });
+    }
   };
 
   const syncBallState = (busy = false): void => {
@@ -590,6 +620,10 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     } else {
       mangaBadge.textContent = "";
       mangaBadge.hidden = true;
+    }
+    if (typeof state.translatedCount === "number") {
+      mangaTranslatedCount = Math.max(0, Math.floor(state.translatedCount));
+      syncMenuLabels();
     }
     syncDockActive();
   };
@@ -659,7 +693,6 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     }),
   );
 
-  let disposed = false;
   let positionTouched = false;
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
   let busyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -914,6 +947,24 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     }
   };
 
+  const triggerExportManga = (format: "pdf" | "zip"): void => {
+    if (ctx.config.manga && !ctx.config.manga.enabled) {
+      showDockToast(t("floatBall.mangaDisabled"));
+      return;
+    }
+    const exportEvent = new CustomEvent<{ format: "pdf" | "zip" }>(
+      FLOAT_BALL_EXPORT_MANGA_EVENT,
+      {
+        detail: { format },
+        cancelable: true,
+      },
+    );
+    const notHandled = window.dispatchEvent(exportEvent);
+    if (notHandled) {
+      showDockToast(t("floatBall.mangaDisabled"));
+    }
+  };
+
   const onMenuClick = (event: Event): void => {
     const target = event.target;
     if (!(target instanceof HTMLButtonElement)) return;
@@ -945,6 +996,16 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
 
     if (action === "pick-image") {
       triggerPickImage();
+      return;
+    }
+
+    if (action === "export-manga-pdf") {
+      triggerExportManga("pdf");
+      return;
+    }
+
+    if (action === "export-manga-zip") {
+      triggerExportManga("zip");
       return;
     }
 
@@ -1019,6 +1080,16 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     if (!disposed) syncBallState(false);
   };
 
+  const onMangaExportState = (event: Event): void => {
+    if (disposed) return;
+    const count = (event as CustomEvent<{ count?: number } | undefined>).detail
+      ?.count;
+    if (typeof count === "number" && Number.isFinite(count)) {
+      mangaTranslatedCount = Math.max(0, Math.floor(count));
+      syncMenuLabels();
+    }
+  };
+
   button.addEventListener("pointerdown", onPointerDown);
   button.addEventListener("click", onClick);
   button.addEventListener("contextmenu", onContextMenu);
@@ -1034,6 +1105,10 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
   window.addEventListener("resize", onViewportResize, { passive: true });
   window.addEventListener("orientationchange", onViewportResize, { passive: true });
   window.addEventListener("imt:page-state-changed", onPageStateChanged);
+  window.addEventListener(
+    FLOAT_BALL_MANGA_EXPORT_STATE_EVENT,
+    onMangaExportState,
+  );
   document.addEventListener("pointerdown", onDocumentPointerDown);
   document.addEventListener("keydown", onKeyDown);
 
@@ -1061,6 +1136,10 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     window.removeEventListener("resize", onViewportResize);
     window.removeEventListener("orientationchange", onViewportResize);
     window.removeEventListener("imt:page-state-changed", onPageStateChanged);
+    window.removeEventListener(
+      FLOAT_BALL_MANGA_EXPORT_STATE_EVENT,
+      onMangaExportState,
+    );
     document.removeEventListener("pointerdown", onDocumentPointerDown);
     document.removeEventListener("keydown", onKeyDown);
     host.remove();

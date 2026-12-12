@@ -1,0 +1,180 @@
+import { PDFDocument } from "pdf-lib";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  buildPdfBytesFromJpegs,
+  buildTranslatedMangaPdf,
+  buildTranslatedMangaZip,
+  computeCrc32,
+  decodeDataUrlBytes,
+  sanitizeExportFilename,
+  triggerBlobDownload,
+} from "./exporter";
+
+// Minimal valid 1x1 JPEG (white pixel, standard JFIF baseline)
+const TINY_JPEG_BASE64 =
+  "/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=";
+const TINY_JPEG_DATA_URL = `data:image/jpeg;base64,${TINY_JPEG_BASE64}`;
+const TINY_WEBP_DATA_URL = `data:image/webp;base64,${btoa("RIFF\x14\x00\x00\x00WEBPVP8 \x08\x00\x00\x00fakewebp")}`;
+const TINY_PNG_DATA_URL = `data:image/png;base64,${btoa("\x89PNG\r\n\x1a\nfakepng")}`;
+
+async function readBlobBytes(blob: Blob): Promise<Uint8Array> {
+  if (typeof blob.arrayBuffer === "function") {
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+  return await new Promise<Uint8Array>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () =>
+      resolve(new Uint8Array(reader.result as ArrayBuffer));
+    reader.onerror = () => reject(reader.error ?? new Error("FileReader error"));
+    reader.readAsArrayBuffer(blob);
+  });
+}
+
+function parseStoreZipEntries(
+  buf: Uint8Array,
+): Array<{ name: string; crc: number; bytes: Uint8Array }> {
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const dec = new TextDecoder();
+
+  // Locate EOCD at end (no zip comment)
+  const eocdOffset = buf.length - 22;
+  expect(view.getUint32(eocdOffset, true)).toBe(0x06054b50);
+  const totalEntries = view.getUint16(eocdOffset + 10, true);
+  const centralOffset = view.getUint32(eocdOffset + 16, true);
+
+  const entries: Array<{ name: string; crc: number; bytes: Uint8Array }> = [];
+  let cdPos = centralOffset;
+  for (let i = 0; i < totalEntries; i++) {
+    expect(view.getUint32(cdPos, true)).toBe(0x02014b50);
+    const method = view.getUint16(cdPos + 10, true);
+    expect(method).toBe(0);
+    const crc = view.getUint32(cdPos + 16, true);
+    const size = view.getUint32(cdPos + 24, true);
+    const nameLen = view.getUint16(cdPos + 28, true);
+    const localOffset = view.getUint32(cdPos + 42, true);
+    const name = dec.decode(buf.subarray(cdPos + 46, cdPos + 46 + nameLen));
+
+    // Verify matching local file header
+    expect(view.getUint32(localOffset, true)).toBe(0x04034b50);
+    const localNameLen = view.getUint16(localOffset + 26, true);
+    const localExtraLen = view.getUint16(localOffset + 28, true);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    const bytes = buf.subarray(dataStart, dataStart + size);
+    expect(computeCrc32(bytes)).toBe(crc);
+
+    entries.push({ name, crc, bytes });
+    cdPos += 46 + nameLen;
+  }
+  return entries;
+}
+
+describe("manga exporter", () => {
+  it("sanitizes page titles into cross-platform filenames", () => {
+    expect(
+      sanitizeExportFilename('  [AYA-cis] Ch.01: "Test" / A*B?  ... ', "pdf"),
+    ).toBe("[AYA-cis] Ch.01 Test A B.pdf");
+    expect(sanitizeExportFilename("   ", "zip")).toBe("manga-translated.zip");
+    const longTitle = "漫".repeat(120);
+    const sanitized = sanitizeExportFilename(longTitle, "pdf");
+    expect(sanitized.endsWith(".pdf")).toBe(true);
+    expect(sanitized.length).toBeLessThanOrEqual(84);
+  });
+
+  it("computes standard IEEE 802.3 CRC-32", () => {
+    const checkBytes = new TextEncoder().encode("123456789");
+    expect(computeCrc32(checkBytes)).toBe(0xcbf43926);
+  });
+
+  it("builds a valid Store-mode ZIP preserving exact image bytes and zero-padded filenames", async () => {
+    const blob = buildTranslatedMangaZip([
+      { dataUrl: TINY_WEBP_DATA_URL },
+      { dataUrl: TINY_PNG_DATA_URL },
+      { dataUrl: TINY_JPEG_DATA_URL },
+    ]);
+    expect(blob.type).toBe("application/zip");
+    const buf = await readBlobBytes(blob);
+    const entries = parseStoreZipEntries(buf);
+
+    expect(entries.map((e) => e.name)).toEqual([
+      "001.webp",
+      "002.png",
+      "003.jpg",
+    ]);
+    expect(entries[0]!.bytes).toEqual(decodeDataUrlBytes(TINY_WEBP_DATA_URL).bytes);
+    expect(entries[1]!.bytes).toEqual(decodeDataUrlBytes(TINY_PNG_DATA_URL).bytes);
+    expect(entries[2]!.bytes).toEqual(decodeDataUrlBytes(TINY_JPEG_DATA_URL).bytes);
+  });
+
+  it("builds a standards-compliant PDF 1.4 parseable by pdf-lib with proportional page heights", async () => {
+    const { bytes: jpegBytes } = decodeDataUrlBytes(TINY_JPEG_DATA_URL);
+    const pdfBlob = await buildTranslatedMangaPdf(
+      [{ dataUrl: "p1" }, { dataUrl: "p2" }],
+      async (url) =>
+        url === "p1"
+          ? { jpegBytes, width: 1000, height: 1500 }
+          : { jpegBytes, width: 1200, height: 600 },
+    );
+
+    expect(pdfBlob.type).toBe("application/pdf");
+    const pdfBytes = await readBlobBytes(pdfBlob);
+    const header = new TextDecoder().decode(pdfBytes.subarray(0, 8));
+    expect(header).toBe("%PDF-1.4");
+
+    const doc = await PDFDocument.load(pdfBytes);
+    expect(doc.getPageCount()).toBe(2);
+    const p1 = doc.getPage(0).getSize();
+    const p2 = doc.getPage(1).getSize();
+    expect(p1.width).toBeCloseTo(595, 1);
+    expect(p1.height).toBeCloseTo(892.5, 1);
+    expect(p2.width).toBeCloseTo(595, 1);
+    expect(p2.height).toBeCloseTo(297.5, 1);
+  });
+
+  it("clamps ultra-tall stitched webtoon strips to the PDF 1.4 14400pt MediaBox ceiling preserving aspect ratio", async () => {
+    const { bytes: jpegBytes } = decodeDataUrlBytes(TINY_JPEG_DATA_URL);
+    const pdfBlob = await buildTranslatedMangaPdf([{ dataUrl: "tall" }], async () => ({
+      jpegBytes,
+      width: 800,
+      height: 32000,
+    }));
+    const pdfBytes = await readBlobBytes(pdfBlob);
+    const doc = await PDFDocument.load(pdfBytes);
+    const size = doc.getPage(0).getSize();
+    expect(size.height).toBeLessThanOrEqual(14400);
+    expect(size.height).toBeCloseTo(14400, 1);
+    expect(size.width).toBeCloseTo(360, 1);
+  });
+
+  it("throws when asked to build empty archives", async () => {
+    expect(() => buildTranslatedMangaZip([])).toThrow();
+    expect(() => buildPdfBytesFromJpegs([])).toThrow();
+    await expect(buildTranslatedMangaPdf([])).rejects.toThrow();
+  });
+
+  it("triggers anchor download and revokes object URL", () => {
+    vi.useFakeTimers();
+    const createSpy = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:mock-url");
+    const revokeSpy = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => undefined);
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    try {
+      triggerBlobDownload(new Blob(["ok"]), "chapter.pdf");
+      expect(createSpy).toHaveBeenCalledTimes(1);
+      expect(clickSpy).toHaveBeenCalledTimes(1);
+      vi.advanceTimersByTime(30_000);
+      expect(revokeSpy).toHaveBeenCalledWith("blob:mock-url");
+    } finally {
+      createSpy.mockRestore();
+      revokeSpy.mockRestore();
+      clickSpy.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+});
