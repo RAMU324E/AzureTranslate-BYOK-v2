@@ -7,7 +7,11 @@
  */
 
 import { loadConfig } from "../shared/config";
-import { appendByokLog, BYOK_NATIVE_HOST_NAME } from "../shared/byok-debug";
+import {
+  appendByokLog,
+  BYOK_NATIVE_HOST_NAME,
+  checkNativeMessagingAccess,
+} from "../shared/byok-debug";
 
 const ASR_DB_NAME = "imt_byok_asr_cache";
 const ASR_DB_STORE = "tracks";
@@ -228,13 +232,22 @@ async function setCachedAsr(
   });
 }
 
-function sendNativeAsrRequest(
+export async function sendNativeAsrRequest(
   payload: Record<string, unknown>,
   timeoutMs = NATIVE_ASR_TIMEOUT_MS,
 ): Promise<unknown> {
+  const access = await checkNativeMessagingAccess();
+  if (!access.ok) {
+    if (access.reason === "permission_denied") {
+      throw new Error(
+        "尚未授权本地 Native Messaging 权限，请先在「设置 → 视频字幕」中点击「授权本地音频工具」（Options → Video Subtitles）",
+      );
+    }
+    throw new Error("当前浏览器不支持 Native Messaging");
+  }
   return new Promise((resolve, reject) => {
     if (!chrome.runtime?.sendNativeMessage) {
-      reject(new Error("浏览器不支持 Native Messaging"));
+      reject(new Error("当前浏览器不支持 Native Messaging"));
       return;
     }
     let settled = false;

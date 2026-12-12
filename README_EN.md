@@ -16,6 +16,7 @@
 <p align="center">
   <a href="docs/QUICKSTART.md">📖 Quickstart Guide (ZH)</a> ·
   <a href="https://github.com/RAMU324E/byok-translate/releases">📦 Download Prebuilt Release ZIP</a> ·
+  <a href="PRIVACY.md">🔒 Privacy Policy</a> ·
   <a href="LICENSE">📄 MIT License</a>
 </p>
 

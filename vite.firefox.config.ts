@@ -109,6 +109,16 @@ export function transformFirefoxManifest(
       (permission) => permission !== "sidePanel" && permission !== "offscreen",
     );
   }
+  if (Array.isArray(rest.optional_permissions)) {
+    const filteredOptional = rest.optional_permissions.filter(
+      (permission) => permission !== "sidePanel" && permission !== "offscreen",
+    );
+    if (filteredOptional.length > 0) {
+      rest.optional_permissions = filteredOptional;
+    } else {
+      delete rest.optional_permissions;
+    }
+  }
   const currentSettings = isRecord(browserSpecificSettings)
     ? browserSpecificSettings
     : {};

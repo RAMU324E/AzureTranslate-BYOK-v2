@@ -1,6 +1,10 @@
 import { useEffect, useState } from "preact/hooks";
 import browser from "webextension-polyfill";
 
+import {
+  requestNativeMessagingPermission,
+  subscribeNativeMessagingPermission,
+} from "../../shared/byok-debug";
 import type { KConfig } from "../../shared/k-types";
 import type { MangaConfig } from "../../shared/types";
 import { Button, Card, Field, Select, Toggle } from "../shared/components";
@@ -39,7 +43,10 @@ export function MangaPanel({
   } | null>(null);
   const [logText, setLogText] = useState<string>("");
   const [fileSinkEnabled, setFileSinkEnabled] = useState<boolean>(false);
-  const [fileSinkStatus, setFileSinkStatus] = useState<string>("");
+  const [fileSinkStatus, setFileSinkStatus] = useState<{
+    text: string;
+    kind: "info" | "success" | "error";
+  } | null>(null);
   const [copyStatus, setCopyStatus] = useState<string>("");
 
   const updateManga = (patch: Partial<MangaConfig>): void => {
@@ -91,6 +98,11 @@ export function MangaPanel({
 
   useEffect(() => {
     void loadDebugLogs();
+    return subscribeNativeMessagingPermission((granted) => {
+      if (!granted) {
+        setFileSinkEnabled(false);
+      }
+    });
   }, []);
 
   const fontPresetOptions = [
@@ -161,7 +173,32 @@ export function MangaPanel({
   };
 
   const toggleFileSink = async (enabled: boolean): Promise<void> => {
-    setFileSinkStatus(t("manga.fileSinkChecking"));
+    if (enabled) {
+      // Request optional permission synchronously inside the user click/change gesture.
+      const permPromise = requestNativeMessagingPermission();
+      setFileSinkStatus({ text: t("manga.fileSinkChecking"), kind: "info" });
+      const perm = await permPromise;
+      if (!perm.supported) {
+        setFileSinkEnabled(false);
+        updateManga({ debugFileLog: false });
+        setFileSinkStatus({
+          text: t("manga.fileSinkPermissionUnsupported"),
+          kind: "error",
+        });
+        return;
+      }
+      if (!perm.granted) {
+        setFileSinkEnabled(false);
+        updateManga({ debugFileLog: false });
+        setFileSinkStatus({
+          text: t("manga.fileSinkPermissionDenied"),
+          kind: "error",
+        });
+        return;
+      }
+    } else {
+      setFileSinkStatus({ text: t("manga.fileSinkChecking"), kind: "info" });
+    }
     try {
       const res = (await browser.runtime.sendMessage({
         type: "byok_debug_file_toggle",
@@ -177,19 +214,21 @@ export function MangaPanel({
       setFileSinkEnabled(Boolean(res?.fileSinkEnabled));
       updateManga({ debugFileLog: Boolean(res?.fileSinkEnabled) });
       if (!enabled) {
-        setFileSinkStatus(t("manga.fileSinkOff"));
+        setFileSinkStatus({ text: t("manga.fileSinkOff"), kind: "info" });
       } else if (res?.ok) {
-        setFileSinkStatus(
-          t("manga.fileSinkOn", { path: res.logPath || "debug.log" }),
-        );
+        setFileSinkStatus({
+          text: t("manga.fileSinkOn", { path: res.logPath || "debug.log" }),
+          kind: "success",
+        });
       } else {
-        setFileSinkStatus(
-          t("manga.fileSinkMissing", { detail: res?.error || "" }),
-        );
+        setFileSinkStatus({
+          text: t("manga.fileSinkMissing", { detail: res?.error || "" }),
+          kind: "error",
+        });
       }
     } catch {
       setFileSinkEnabled(false);
-      setFileSinkStatus(t("manga.fileSinkFailed"));
+      setFileSinkStatus({ text: t("manga.fileSinkFailed"), kind: "error" });
     }
   };
 
@@ -467,7 +506,20 @@ export function MangaPanel({
                 label={t("manga.fileSinkToggle")}
                 onChange={(checked) => void toggleFileSink(checked)}
               />
-              {fileSinkStatus && <p class="ui-status">{fileSinkStatus}</p>}
+              {fileSinkStatus && (
+                <p
+                  role={fileSinkStatus.kind === "error" ? "alert" : "status"}
+                  class={
+                    fileSinkStatus.kind === "error"
+                      ? "ui-status ui-status-error"
+                      : fileSinkStatus.kind === "success"
+                        ? "ui-status ui-status-success"
+                        : "ui-status"
+                  }
+                >
+                  {fileSinkStatus.text}
+                </p>
+              )}
             </div>
           </details>
         </div>

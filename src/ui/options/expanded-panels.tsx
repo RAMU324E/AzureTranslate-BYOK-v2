@@ -1,6 +1,13 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import browser from "webextension-polyfill";
 
+import {
+  canRequestNativeMessagingPermission,
+  hasNativeMessagingApi,
+  queryNativeMessagingPermission,
+  requestNativeMessagingPermission,
+  subscribeNativeMessagingPermission,
+} from "../../shared/byok-debug";
 import type {
   KConfig,
   PatternModeConfig,
@@ -65,6 +72,67 @@ export function VideoSubtitlePanel({
   const asrModelField = useDebouncedField(sub.asrModel, (asrModel) =>
     patchSubtitle(onPatch, { asrModel }),
   );
+
+  const [nativePermSupported, setNativePermSupported] = useState<boolean>(() =>
+    canRequestNativeMessagingPermission(),
+  );
+  const [nativePermGranted, setNativePermGranted] = useState<boolean>(false);
+  const [nativePermBusy, setNativePermBusy] = useState<boolean>(false);
+  const [nativePermFeedback, setNativePermFeedback] = useState<{
+    text: string;
+    kind: "success" | "error";
+  } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    const supported = canRequestNativeMessagingPermission();
+    setNativePermSupported(supported);
+    if (!supported && !hasNativeMessagingApi()) {
+      setNativePermGranted(false);
+      return;
+    }
+    void queryNativeMessagingPermission().then((granted) => {
+      if (active) setNativePermGranted(granted);
+    });
+    const unsubscribe = subscribeNativeMessagingPermission((granted) => {
+      if (!active) return;
+      setNativePermGranted(granted);
+      if (granted) {
+        setNativePermFeedback((prev) => (prev?.kind === "error" ? null : prev));
+      }
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  const handleAuthorizeNativeMessaging = async (): Promise<void> => {
+    // Must invoke chrome.permissions.request synchronously inside the click gesture.
+    const permPromise = requestNativeMessagingPermission();
+    setNativePermBusy(true);
+    setNativePermFeedback(null);
+    try {
+      const res = await permPromise;
+      if (!res.supported) {
+        setNativePermSupported(false);
+        setNativePermGranted(false);
+        setNativePermFeedback({
+          text: t("video.asrNativePermUnsupported"),
+          kind: "error",
+        });
+        return;
+      }
+      setNativePermGranted(res.granted);
+      setNativePermFeedback(
+        res.granted
+          ? { text: t("video.asrNativePermGrantedHint"), kind: "success" }
+          : { text: t("video.asrNativePermDenied"), kind: "error" },
+      );
+    } finally {
+      setNativePermBusy(false);
+    }
+  };
 
   return (
     <div class="options-stack">
@@ -318,7 +386,50 @@ export function VideoSubtitlePanel({
               />
             </div>
           </div>
+          {nativePermSupported ? (
+            <div class="setting-row">
+              <div class="setting-row-label">
+                <span>{t("video.asrNativePermLabel")}</span>
+                <small>
+                  {nativePermGranted
+                    ? t("video.asrNativePermGrantedDesc")
+                    : t("video.asrNativePermDesc")}
+                </small>
+              </div>
+              <div class="setting-row-control-compact">
+                <Button
+                  variant={nativePermGranted ? "secondary" : "primary"}
+                  disabled={nativePermBusy || nativePermGranted}
+                  onClick={() => void handleAuthorizeNativeMessaging()}
+                >
+                  {nativePermGranted
+                    ? t("video.asrNativePermGrantedBtn")
+                    : t("video.asrNativePermRequestBtn")}
+                </Button>
+              </div>
+            </div>
+          ) : !nativePermGranted ? (
+            <div class="setting-row">
+              <div class="setting-row-label">
+                <span>{t("video.asrNativePermLabel")}</span>
+                <small>{t("video.asrNativePermUnsupported")}</small>
+              </div>
+            </div>
+          ) : null}
         </div>
+        {nativePermFeedback && (
+          <p
+            role={nativePermFeedback.kind === "error" ? "alert" : "status"}
+            class={
+              nativePermFeedback.kind === "error"
+                ? "ui-status ui-status-error"
+                : "ui-status ui-status-success"
+            }
+            style={{ margin: "6px 0 4px" }}
+          >
+            {nativePermFeedback.text}
+          </p>
+        )}
 
         <div class="inline-actions" style={{ margin: "10px 0 12px" }}>
           <Button

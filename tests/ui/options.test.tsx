@@ -593,4 +593,104 @@ describe("Options", () => {
       expect(stored.services[customId]).toBeUndefined();
     });
   });
+
+  it("requests optional nativeMessaging permission on click in Video Subtitles and Debug Log Center", async () => {
+    const originalChrome = (globalThis as { chrome?: unknown }).chrome;
+    const contains = vi.fn().mockResolvedValue(false);
+    const request = vi.fn();
+    (globalThis as { chrome?: unknown }).chrome = {
+      permissions: { contains, request },
+    };
+
+    try {
+      browserMock.runtime.sendMessage.mockImplementation(
+        async (message: { type?: string; enabled?: boolean }) => {
+          if (message.type === "byok_debug_get") {
+            return { ok: true, text: "", fileSinkEnabled: false };
+          }
+          if (message.type === "byok_debug_file_toggle") {
+            return {
+              ok: true,
+              fileSinkEnabled: Boolean(message.enabled),
+              logPath: "C:\\logs\\debug.log",
+            };
+          }
+          return undefined;
+        },
+      );
+
+      render(<Options />);
+      await screen.findByRole("heading", { name: "基本", level: 2 });
+
+      // 1. Video Subtitles Whisper ASR nativeMessaging authorization flow (deny -> grant)
+      fireEvent.click(screen.getByRole("tab", { name: "视频字幕" }));
+      const authBtn = (await screen.findByRole("button", {
+        name: "授权本地音频工具",
+      })) as HTMLButtonElement;
+
+      request.mockResolvedValueOnce(false);
+      fireEvent.click(authBtn);
+      await waitFor(() =>
+        expect(request).toHaveBeenCalledWith({
+          permissions: ["nativeMessaging"],
+        }),
+      );
+      expect((await screen.findByRole("alert")).textContent).toContain(
+        "未授予 Native Messaging 权限",
+      );
+      expect(authBtn.disabled).toBe(false);
+
+      // Transient rejection keeps the Authorize button visible & clickable
+      request.mockRejectedValueOnce(new Error("User gesture expired"));
+      fireEvent.click(authBtn);
+      await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+      expect(
+        screen.getByRole("button", { name: "授权本地音频工具" }),
+      ).toBeTruthy();
+      expect(authBtn.disabled).toBe(false);
+
+      request.mockResolvedValueOnce(true);
+      fireEvent.click(authBtn);
+      const grantedBtn = (await screen.findByRole("button", {
+        name: "已授权本地音频工具",
+      })) as HTMLButtonElement;
+      expect(grantedBtn.disabled).toBe(true);
+      expect(screen.getByRole("status").textContent).toContain(
+        "已授权本地 Native Messaging 权限",
+      );
+
+      // 2. Manga / Debug Log Center local debug.log toggle requests permission first
+      fireEvent.click(screen.getByRole("tab", { name: "漫画 / 图片" }));
+      const fileSinkCheckbox = (await screen.findByRole("checkbox", {
+        name: /同步写入本地 debug\.log 文件/,
+      })) as HTMLInputElement;
+
+      request.mockResolvedValueOnce(false);
+      browserMock.runtime.sendMessage.mockClear();
+      fireEvent.click(fileSinkCheckbox);
+      await waitFor(() => expect(request).toHaveBeenCalledTimes(4));
+      expect((await screen.findByRole("alert")).textContent).toContain(
+        "未授予本地 Native Messaging 权限",
+      );
+      expect(fileSinkCheckbox.checked).toBe(false);
+      expect(browserMock.runtime.sendMessage).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: "byok_debug_file_toggle" }),
+      );
+
+      request.mockResolvedValueOnce(true);
+      fireEvent.click(fileSinkCheckbox);
+      await waitFor(() =>
+        expect(browserMock.runtime.sendMessage).toHaveBeenCalledWith({
+          type: "byok_debug_file_toggle",
+          enabled: true,
+        }),
+      );
+      await waitFor(() => expect(fileSinkCheckbox.checked).toBe(true));
+      expect(screen.getByRole("status").textContent).toContain(
+        "C:\\logs\\debug.log",
+      );
+    } finally {
+      (globalThis as { chrome?: unknown }).chrome = originalChrome;
+    }
+  });
 });

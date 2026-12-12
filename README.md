@@ -16,6 +16,7 @@
 <p align="center">
   <a href="docs/QUICKSTART.md">📖 快速上手教程</a> ·
   <a href="https://github.com/RAMU324E/byok-translate/releases">📦 下载免构建 Release ZIP</a> ·
+  <a href="PRIVACY.md">🔒 隐私政策</a> ·
   <a href="LICENSE">📄 MIT License</a>
 </p>
 

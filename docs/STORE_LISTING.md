@@ -1,0 +1,245 @@
+# Store Submission Pack — Chrome Web Store & Microsoft Edge Add-ons
+
+Copy-paste-ready metadata, single-purpose statement, permission justifications, privacy practice answers, reviewer test guide, and pre-submission compliance checklist for **BYOK Translate (`byok-translate`)**.
+
+---
+
+## 1. Store Metadata & Listing Copy
+
+### Extension Name
+- **English (`en`)**: `BYOK Translate`
+- **简体中文 (`zh_CN`)**: `译 BYOK`
+
+### Short Summary (Chrome Web Store limit: ≤ 132 characters)
+- **English** *(117 chars)*:
+  ```text
+  Open-source BYOK bilingual translator for web pages, manga/images, videos, PDFs, and EPUBs with your own AI API keys.
+  ```
+- **简体中文** *(72 chars)*:
+  ```text
+  开源 BYOK 双语翻译扩展：支持网页、漫画/图片（本地 RT-DETR）、视频字幕、PDF 与 EPUB，自带 API Key，无账号无遥测。
+  ```
+
+### Suggested Store Categories & Links
+- **Primary Category**: `Productivity` (CWS) / `Productivity` (Edge Add-ons)
+- **Homepage / Website URL**: `https://github.com/RAMU324E/byok-translate`
+- **Support URL**: `https://github.com/RAMU324E/byok-translate/issues`
+- **Privacy Policy URL**: `https://github.com/RAMU324E/byok-translate/blob/main/PRIVACY.md`
+- **Languages**: `English`, `Chinese (Simplified)`
+
+### Detailed Store Description — English (Copy-Paste Ready)
+
+```text
+BYOK Translate is an open-source, Bring-Your-Own-Key (BYOK) bilingual translation extension built for reading web pages, technical documentation, academic papers, illustrated pages/comics, videos, PDFs, and EPUB ebooks.
+
+All settings and API keys stay strictly inside your local browser storage. There are no accounts, no subscriptions, no developer servers, and no remote telemetry.
+
+KEY FEATURES
+
+1. Bilingual Web Page & Academic Paper Translation
+- Translate main content (Alt+A) or the entire page (Alt+W) and switch instantly between bilingual and translation-only modes (Alt+T).
+- Preserves code blocks, formulas, and page layouts with built-in site rules for technical documentation, forums, news sites, and academic papers (including one-click arXiv bilingual HTML/PDF reading).
+- Includes streaming text selection dictionary (phonetics, bilingual examples, speech read-aloud), input box quick translation, and a native Side Panel for quick text translation and writing assistance.
+
+2. Local On-Device Detection + Multimodal Image & Comic Translation
+- Bundled ONNX Runtime Web (RT-DETR v4-s INT8) runs locally in your browser to detect speech bubbles and borderless text regions, paired with your configured multimodal vision model for translation and clean typesetting.
+- Right-click any web image to translate, restore, or force re-translate (bypassing cache), or hold Alt to peek at the original image.
+- Built-in Local Manga / Scanned PDF Studio: import local .cbz, .zip, scanned .pdf, or image folders, edit translated bubbles locally with zero extra API calls, and export to .pdf, .cbz, or .zip.
+
+3. Video Bilingual Subtitles & Local Subtitle Files
+- Automatic bilingual subtitle overlays on major video platforms and online course players (supporting WebVTT, SRT, ASS, TTML, JSON3, and XML) plus live meeting captions.
+- Real-time subtitle offset tuning (Alt+[ / Alt+] / Alt+\) and one-click bilingual .srt export (Alt+Shift+D).
+- Optional on-demand local audio extraction helper (native-asr) for captionless videos using your own Whisper API key.
+
+4. Local EPUB & PDF Bilingual Readers
+- Local EPUB bilingual translator parses and rebuilds .epub archives on-device (skipping DRM-protected files and preserving inline formatting and vertical layouts) and exports bilingual or translation-only .epub files.
+- Built-in bilingual PDF reader for both web and local PDF files.
+
+5. Native BYOK Protocols & Zero-Key Fallback
+- Works out of the box with zero-key Google and Microsoft translation services.
+- Native support for OpenAI Compatible (/chat/completions), OpenAI Responses (/v1/responses), Anthropic Claude, Google Gemini, local self-hosted models (such as Ollama / LM Studio), and unlimited custom profiles.
+- Local 30-day token usage and prompt cache hit-rate dashboard (Options → Cache / import and export).
+
+PRIVACY FIRST
+- Zero developer data collection, zero analytics, zero ad tracking.
+- Requests are sent directly from your browser to the translation endpoint you configure, only when you trigger translation.
+- Full source code and privacy policy: https://github.com/RAMU324E/byok-translate
+```
+
+### Detailed Store Description — 简体中文 (Copy-Paste Ready)
+
+```text
+译 BYOK（BYOK Translate）是一款开源的自带密钥（Bring Your Own Key）双语翻译浏览器扩展，覆盖网页阅读、技术文档、学术论文、图文/漫画、视频字幕、PDF 与 EPUB 电子书翻译场景。
+
+所有配置与 API 密钥仅保存在本地浏览器，无账号体系、无会员订阅、无开发者中转服务器、无远程遥测。
+
+核心功能
+
+1. 网页与学术论文双语翻译
+- 一键翻译页面主内容（Alt+A）或整页（Alt+W），随时切换双语对照 / 仅译文（Alt+T）。
+- 内置海量站点适配规则，保留代码块与数学公式排版，支持 arXiv 论文一键双语 HTML / PDF 阅读。
+- 支持流式划词词典（双语例句与朗读）、输入框中英互译，以及浏览器原生侧边栏快译与写作辅助。
+
+2. 本地端侧检出 + 多模态图文 / 漫画翻译
+- 内置本地 ONNX Runtime Web（RT-DETR v4-s INT8）端侧气泡与无框文字检测模型，结合用户自配多模态视觉模型完成译文嵌字，保留原图横竖排布局。
+- 支持任意网页图片右键「翻译 / 还原图片」与「强制重翻此图」，悬停按住 Alt 瞬切原图对比。
+- 内置本地漫画 / 扫描版 PDF 工作台：支持导入本地 .cbz / .zip / 扫描 .pdf / 图片文件夹，支持零 API 本地气泡精修嵌字与整本导出 .pdf / .cbz / .zip。
+
+3. 视频双语字幕与本地字幕翻译
+- 支持主流视频网站、在线课程平台与实时会议双语字幕（兼容 WebVTT / SRT / ASS / TTML / JSON3 / XML）。
+- 支持无损实时调轴（Alt+[ / Alt+] / Alt+\）与一键导出双语 .srt（Alt+Shift+D）。
+- 支持本地字幕文件翻译，并可选配合本地 native-asr 辅助工具与自备 Whisper API Key 为无字幕视频按需生成双语字幕。
+
+4. 本地 EPUB 与 PDF 双语阅读
+- 本地 EPUB 双语电子书翻译器在浏览器端纯本地解析与回包，保留行内格式与竖排样式，支持导出双语对照或仅译文 .epub。
+- 内置在线与本地 PDF 双语阅读器。
+
+5. 多协议 BYOK 与免 Key 开箱即用
+- 默认内置免 Key 的 Google / 微软翻译，安装即可使用。
+- 原生支持 OpenAI 兼容（/chat/completions）、OpenAI Responses（/v1/responses）、Claude (Anthropic)、Gemini (Google)、本地 Ollama / LM Studio 及无限自定义接口配置。
+- 内置本地 30 天 Token 用量与 Prompt 缓存命中率统计面板（设置 → 缓存 / 导入导出）。
+
+隐私保护
+- 开发者零数据收集、无遥测统计、无广告追踪。
+- 仅在用户主动触发翻译时，由浏览器直连用户自行配置的翻译接口。
+- 完整开源代码与隐私政策：https://github.com/RAMU324E/byok-translate
+```
+
+---
+
+## 2. Single-Purpose Statement (Chrome Web Store Mandatory Field)
+
+- **English (Copy-Paste into CWS "Single purpose description")**:
+  ```text
+  All-in-one BYOK bilingual translation for web pages, manga/images, videos, PDFs, and EPUBs using user-supplied translation or AI API endpoints.
+  ```
+- **简体中文（Edge Add-ons 备注参考）**:
+  ```text
+  使用用户自备翻译或 AI 接口，提供一体化的网页、漫画/图片、视频字幕、PDF 与 EPUB 双语翻译功能。
+  ```
+
+---
+
+## 3. Exact Permission Justification Table (CWS & Edge Add-ons)
+
+Copy-paste the **Justification (EN)** directly into the Chrome Web Store **Privacy Practices → Permission justifications** fields or the Edge Add-ons **Notes for certification**.
+
+| Permission | Scope | Justification (EN — Copy-Paste Ready) | 权限用途说明（中文对照） |
+| :--- | :--- | :--- | :--- |
+| `storage` | Required | Stores user settings, BYOK API keys, custom endpoints, site adaptation rules, glossaries, local rolling 30-day token usage counters, and cached optional JSON rule feeds strictly in `chrome.storage.local`, plus an ephemeral local ring buffer (up to 200 redacted debug log entries) in `chrome.storage.session` (no cloud sync, no developer servers). | 仅在 `chrome.storage.local` 本地保存用户配置、API 密钥、站点规则、术语表、30 天本地用量统计与可选远程规则缓存，并在 `chrome.storage.session` 临时保存最多 200 条脱敏调试日志（无云同步、无开发者服务器）。 |
+| `alarms` | Required | Schedules a daily background alarm (`imt:remote-rules`) to check for user-configured plain JSON site-rule subscriptions; it performs zero network requests unless the user has manually added and enabled a remote rule URL. | 按 24 小时周期调度后台闹钟（`imt:remote-rules`）检查用户是否配置了远程 JSON 规则订阅；除非用户手动添加并启用了远程规则 URL，否则不会发起任何网络请求。 |
+| `activeTab` | Required | Accesses the currently active tab on explicit user action (clicking the toolbar popup, floating dock, context menu, or keyboard shortcuts) to translate the active page, selection, input box, or images. | 在用户点击图标、菜单或快捷键时访问当前活动标签页以执行翻译与还原。 |
+| `contextMenus` | Required | Registers 4 right-click context menu items: Translate page / Show original (`page`, `imt-translate-page`), Translate selected text (`selection`, `imt-translate-selection`), Translate / Restore image (`image`, `byok-translate-image`), and Force re-translate image (bypass cache) (`image`, `byok_force_retranslate_manga_image`). | 注册 4 项右键菜单：翻译网页 / 显示原文（`imt-translate-page`）、翻译选中文本（`imt-translate-selection`）、翻译 / 还原图片（`byok-translate-image`）与强制重翻此图（跳过缓存，`byok_force_retranslate_manga_image`）。 |
+| `scripting` | Required | Injects the translation content script on demand into tabs that were already open before the extension was installed, updated, or reloaded so user-triggered translation works immediately without requiring a page refresh. | 按需向安装/更新扩展前已打开的标签页补注入内容脚本，避免用户必须刷新页面才能翻译。 |
+| `tabs` | Required | Queries the active tab to route popup/shortcut/context-menu commands, cleans up per-tab translation state when tabs close (`tabs.onRemoved`), redirects intercepted PDF tabs to the built-in bilingual PDF reader when enabled, and opens local extension tool pages (Options, Local Manga Studio, Local EPUB/PDF/Subtitle translators, or Side Panel fallback tab on browsers without Side Panel support). | 查询当前标签页路由命令、标签关闭时清理状态、按需打开内置 PDF 阅读器与本地工具页（漫画工作台/EPUB/PDF/字幕及移动端侧边栏回退页）。 |
+| `webNavigation` | Required | Listens to `onCommitted` and `onHistoryStateUpdated` on the top frame to reset translation badges on full navigations and notify the content script of Single-Page Application (SPA) route changes so auto-translation rules and subtitle/image observers stay synchronized. | 监听顶层页面跳转与 SPA 路由变化，及时重置角标并同步自动翻译及字幕/图片观察器状态。 |
+| `webRequest` | Required | Uses a read-only `webRequest.onHeadersReceived` listener on `main_frame` responses to detect `Content-Type: application/pdf` (including extensionless PDF URLs such as academic paper links) only when the user enables automatic bilingual PDF viewer interception. Does not block or modify general web requests. | 仅在用户开启自动 PDF 双语阅读拦截时，只读检测主文档 `application/pdf` 响应头（兼容无 `.pdf` 后缀的论文链接），不修改普通网页流量。 |
+| `sidePanel` | Required | Opens and manages the browser's native Side Panel (`src/ui/sidepanel/index.html`) for quick text translation, AI chat, and writing assistance alongside the active web page. | 打开并管理浏览器原生侧边栏，提供对照快译、AI 对话与写作辅助。 |
+| `declarativeNetRequest` | Required | Applies (1) bundled static anti-hotlink `Referer` rules (`public/dnr-rules.json`, IDs `9001–9028`) plus dynamic extension-initiated session-only `Referer` rules (IDs `9501–9530`, scoped to `initiatorDomains: [extId]`) so cross-origin web images the user explicitly translates can be fetched without HTTP 401/403 hotlink rejections, and (2) extension-initiated session-only `Origin` header rules for local self-hosted LLM servers on ports `:11434` / `:1234` (e.g., Ollama / LM Studio) so local AI endpoints work without CORS errors. | 用于两项用途：(1) 内置静态防盗链 `Referer` 规则（`public/dnr-rules.json`，ID `9001–9028`）与仅限扩展自身发起（`initiatorDomains: [extId]`）的会话级动态 `Referer` 规则（ID `9501–9530`），用于用户主动翻译跨域图片时避免 401/403 拒访；(2) 仅针对扩展自身发起的本地 LLM（`:11434` / `:1234` 端口）请求修正 `Origin` 头以解决本地 CORS 拦截。 |
+| `offscreen` | Required | Creates a single-instance MV3 Offscreen Document (reasons: `DOM_PARSER`, `BLOBS`; automatically closed after 3 minutes idle) to execute the bundled local ONNX Runtime Web (`RT-DETR v4-s INT8` WASM) text-region detector and HTML5 Canvas image typesetting, which require DOM/Canvas APIs unavailable in MV3 Service Workers. | 创建单实例 MV3 Offscreen 文档（空闲 3 分钟自动关闭），用于运行内置本地 ONNX Runtime Web WASM 文本检测与 Canvas 译图排版渲染。 |
+| `<all_urls>` | Host Permission | Required so users can translate arbitrary web pages, images, subtitles, and PDFs on any website they choose to visit, and so the background service worker can send direct client-side translation requests to any user-configured BYOK API endpoint (official providers, self-hosted Ollama, or custom compatible endpoints) without CORS failures. | 允许用户在任意浏览的网站上执行网页/图片/字幕/PDF 翻译，并允许后台直连用户自配的任意 BYOK 翻译或本地模型接口。 |
+| `nativeMessaging` | **Optional Permission** *(requested only on explicit user click in Options)* | Optional and never requested at install time. Requested only when the user voluntarily installs the local `native-asr` host (`com.immersive.byok.asr`) and clicks to grant permission in Options, strictly for: (1) on-demand local audio extraction via `ffmpeg`/`yt-dlp` when the user clicks "AI Sub" on a captionless video, or (2) optionally writing redacted local diagnostic logs to a rotating `debug.log` file. | **可选权限**（安装时不申请，仅在设置页由用户主动点击授权后启用），仅用于连接用户自行安装的本地 `native-asr` 宿主执行按需无字幕视频音频抽取或可选本地脱敏日志轮转。 |
+
+---
+
+## 4. Chrome Web Store "Privacy Practices" Form Answers
+
+### 4.1 Are you using remote code?
+- **Answer**: **No, I am not using remote code.**
+- **Supporting Explanation (if prompted)**:
+  ```text
+  All JavaScript, HTML, CSS, ONNX Runtime Web WASM binaries, and the RT-DETR v4-s INT8 detection model are bundled inside the extension package and executed locally under CSP "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';". Optional user-configured remote rule subscriptions fetch plain JSON selector data only (1 MB cap, credentials omitted, schema-validated with CSS/style fields stripped) and never load or execute remote code.
+  ```
+
+### 4.2 Data Usage Disclosures (Honest BYOK Guidance)
+
+Chrome Web Store defines "data collection" broadly to include transmitting webpage content off the user's device, even when sent directly to a user-configured third-party API. To pass review cleanly without misrepresentation:
+
+- **Developer collection**: **None** (no developer backend, no analytics, no telemetry).
+- **Recommended CWS Data Usage Checkboxes**:
+  - `[x]` **Website content** *(e.g., text, images, sounds, videos, or hyperlinks)* — **Recommended to declare transparently** because, when the user triggers translation, visible webpage text, subtitle tracks, or cropped image regions are sent directly from the user's browser to the user-selected translation/AI endpoint (Google, Microsoft, OpenAI, Anthropic, Gemini, or user-specified custom endpoint).
+  - `[ ]` Personally identifiable information — **Unchecked**
+  - `[ ]` Health information — **Unchecked**
+  - `[ ]` Financial and payment information — **Unchecked**
+  - `[ ]` Authentication information — **Unchecked** *(User BYOK API keys are stored strictly in `chrome.storage.local` and sent only in authorization headers directly to the user's chosen API provider—never collected by the developer.)*
+  - `[ ]` Personal communications — **Unchecked**
+  - `[ ]` Location — **Unchecked**
+  - `[ ]` Web history — **Unchecked**
+  - `[ ]` User activity — **Unchecked**
+- **Mandatory Limited Use Certifications (Check all 3)**:
+  - `[x]` I do not sell or transfer user data to third parties, outside of the approved use cases.
+  - `[x]` I do not use or transfer user data for purposes that are unrelated to the item's single purpose.
+  - `[x]` I do not use or transfer user data to determine creditworthiness or for lending purposes.
+- **Privacy Policy URL**:
+  ```text
+  https://github.com/RAMU324E/byok-translate/blob/main/PRIVACY.md
+  ```
+
+---
+
+## 5. Reviewer Test Guide (No Paid API Key Required)
+
+Copy-paste into **Chrome Web Store → Testing instructions** or **Edge Add-ons → Notes for certification**:
+
+```text
+No paid API key or account is required to test the core features of BYOK Translate. Zero-key Google and Microsoft translation services are built in out of the box.
+
+1. Bilingual Web Page Translation (Zero-Key):
+   - Open any public English or Chinese article (e.g., https://en.wikipedia.org/wiki/Translation or https://arxiv.org/).
+   - Click the "BYOK Translate" toolbar icon and click "Translate Page" (or press Alt+A).
+   - Verify bilingual paragraphs appear cleanly below the original text.
+   - Press Alt+T (or toggle display mode in the popup) to switch between bilingual and translation-only mode, then press Alt+A to restore the original page.
+
+2. Selection Translation & Side Panel (Zero-Key):
+   - Highlight a word or sentence on any webpage and use the floating selection popup or right-click → "Translate selected text".
+   - Click the "BYOK Translate" toolbar icon → click the "Text" / Side Panel button in the popup (or "More → Open side panel") to verify quick text translation in the native browser Side Panel.
+
+3. Local Document & Manga Studio Tools (No External Account Needed):
+   - Click the toolbar icon → click "More" at the bottom-left of the popup.
+   - Open "Local EPUB Translator", "Local PDF Reader", "Local Subtitle Translator", or "Local Manga / Scanned PDF Studio" to verify local file loading and UI workflows.
+   - In Local Manga Studio, import any local image/CBZ/PDF to verify on-device preview and zero-API bubble editing/export UI.
+
+4. Settings, Language Toggle & Local Usage Dashboard:
+   - Open Extension Options (toolbar popup → gear icon).
+   - Click the "中 / EN" toggle in the top header to verify instant bilingual UI switching.
+   - Open "Options → Services" to inspect BYOK provider configuration (OpenAI Compatible, OpenAI Responses, Claude, Gemini, Custom Providers, and zero-key Google/Microsoft).
+   - Open "Options → Cache / import and export" to verify the local 30-day usage dashboard, cache purge / usage stats reset controls, and settings export/import.
+
+5. Optional `nativeMessaging` Permission:
+   - `nativeMessaging` is declared under `optional_permissions` and is NOT requested during installation or standard translation. It is only prompted if a user explicitly clicks to authorize the optional local native-asr helper under Options.
+```
+
+---
+
+## 6. Pre-Submission Asset & Compliance Checklist
+
+### 6.1 Store Visual Assets & Copyright Safety
+- [ ] **Store Icon**: `128×128` PNG (`public/icons/icon-128.png`) — transparent/clean edges, matches manifest icon.
+- [ ] **Screenshots (`1280×800` PNG/JPEG, 2–5 images)**:
+  - **CRITICAL COPYRIGHT & POLICY WARNING**: Do **NOT** use screenshots containing copyrighted commercial manga/anime pages, scanlation/aggregator domains, brand logos you do not own, or any adult/NSFW websites! Both Chrome Web Store and Microsoft Edge Add-ons actively reject listings for third-party copyright infringement or adult content in store assets.
+  - **Safe screenshot subjects**:
+    1. Bilingual web article on Wikipedia / GitHub open-source README / arXiv open-access paper (`1280×800`).
+    2. Original, self-drawn, or public-domain / CC0 comic panel demonstrating before/after local RT-DETR bubble translation (`1280×800`).
+    3. Clean Options page (`Options → Services` or `Options → General` showing Warm Paper / Warm Charcoal themes and `中 / EN` toggle) + Popup (`1280×800`).
+    4. Local EPUB Bilingual Translator or Local Manga Studio with public-domain / synthetic sample artwork (`1280×800`).
+    5. Local 30-day Token Usage & Prompt Cache dashboard (`Options → Cache / import and export`, `1280×800`).
+- [ ] **Promo Tiles**:
+  - Small promo tile: `440×280` PNG (required by CWS & Edge).
+  - Marquee promo tile (optional): `1400×560` PNG.
+
+### 6.2 Technical & Policy Pre-Flight
+- [ ] Verify `PRIVACY.md` is committed and live on the `main` branch at `https://github.com/RAMU324E/byok-translate/blob/main/PRIVACY.md` before submitting.
+- [ ] Verify `manifest.json` in the release ZIP has `manifest_version: 3`, `"nativeMessaging"` under `optional_permissions` (not `permissions`), and zero unused permissions.
+- [ ] Verify build ZIP uses POSIX `/` paths and excludes `.git`, `node_modules`, source maps (if unwanted), and local test artifacts.
+- [ ] Confirm `_locales/en/messages.json` and `_locales/zh_CN/messages.json` match the store listing names and summaries (`extDesc` ≤ 132 chars).
+- [ ] Verify there are no references to copyrighted titles, scanlation sites, or adult domains in the store description, screenshots, or promotional copy.
+
+### 6.3 Platform Comparison: Microsoft Edge Add-ons vs. Chrome Web Store
+
+| Item | Microsoft Edge Add-ons | Chrome Web Store |
+| :--- | :--- | :--- |
+| **Developer Registration Fee** | **`$0` (Free)** | **`$5` one-time fee** |
+| **Desktop Compatibility** | Microsoft Edge (Windows / macOS / Linux) | Google Chrome & Chromium browsers |
+| **Android Mobile Benefit** | **Unlocks official Extension ID install & automatic updates in Microsoft Edge for Android** (no manual `.crx` sideloading required once approved) | Desktop Chrome Web Store only (Android Chrome does not support extensions) |
+| **Review Strictness & Speed** | Generally faster review; checks manifest permissions, privacy policy, and screenshot compliance | Stricter manual review for `<all_urls>`, `webRequest`, `declarativeNetRequest`, and `offscreen`; expects clear Single-Purpose & permission justifications |
+| **Recommended Submission Order** | **Submit first** (free, faster feedback loop, immediate Android Edge benefit) | Submit immediately after verifying all CWS justifications, screenshots, and `PRIVACY.md` URL |

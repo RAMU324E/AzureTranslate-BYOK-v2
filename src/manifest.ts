@@ -24,8 +24,8 @@ export default defineManifest({
     "sidePanel",
     "declarativeNetRequest",
     "offscreen",
-    "nativeMessaging",
   ],
+  optional_permissions: ["nativeMessaging"],
   declarative_net_request: {
     rule_resources: [
       {

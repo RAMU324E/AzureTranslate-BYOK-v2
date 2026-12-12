@@ -13,9 +13,183 @@ export interface ByokLogEntry {
 }
 
 export const BYOK_NATIVE_HOST_NAME = "com.immersive.byok.asr";
+export const NATIVE_MESSAGING_PERMISSION = "nativeMessaging";
 const SESSION_LOG_KEY = "byok_debug_logs_v2";
 const FILE_SINK_STORAGE_KEY = "byok_debug_file_sink_enabled";
 const MAX_LOGS = 200;
+
+const UNSUPPORTED_PERMISSION_ERROR_RE =
+  /unsupported|unknown|invalid|cannot contain|not listed/i;
+
+interface ChromePermissionsEventLike {
+  addListener?: (
+    cb: (permissions: { permissions?: string[]; origins?: string[] }) => void,
+  ) => void;
+  removeListener?: (
+    cb: (permissions: { permissions?: string[]; origins?: string[] }) => void,
+  ) => void;
+}
+
+interface ChromePermissionsLike {
+  contains?: (permissions: {
+    permissions?: string[];
+    origins?: string[];
+  }) => Promise<boolean> | boolean;
+  request?: (permissions: {
+    permissions?: string[];
+    origins?: string[];
+  }) => Promise<boolean> | boolean;
+  onAdded?: ChromePermissionsEventLike;
+  onRemoved?: ChromePermissionsEventLike;
+}
+
+export type NativeMessagingAccess =
+  | { ok: true }
+  | { ok: false; reason: "permission_denied" | "unavailable" };
+
+function getPermissionsApi(): ChromePermissionsLike | undefined {
+  try {
+    const g = globalThis as {
+      chrome?: { permissions?: ChromePermissionsLike };
+      browser?: { permissions?: ChromePermissionsLike };
+    };
+    return g.chrome?.permissions ?? g.browser?.permissions;
+  } catch {
+    return undefined;
+  }
+}
+
+export function hasNativeMessagingApi(): boolean {
+  try {
+    const g = globalThis as {
+      chrome?: { runtime?: { sendNativeMessage?: unknown } };
+    };
+    return typeof g.chrome?.runtime?.sendNativeMessage === "function";
+  } catch {
+    return false;
+  }
+}
+
+export function canRequestNativeMessagingPermission(): boolean {
+  return typeof getPermissionsApi()?.request === "function";
+}
+
+export async function checkNativeMessagingAccess(): Promise<NativeMessagingAccess> {
+  const perms = getPermissionsApi();
+  if (typeof perms?.contains === "function") {
+    let granted = false;
+    try {
+      granted = Boolean(
+        await perms.contains({ permissions: [NATIVE_MESSAGING_PERMISSION] }),
+      );
+    } catch {
+      return { ok: false, reason: "unavailable" };
+    }
+    if (!granted) {
+      return { ok: false, reason: "permission_denied" };
+    }
+  }
+  if (!hasNativeMessagingApi()) {
+    return { ok: false, reason: "unavailable" };
+  }
+  return { ok: true };
+}
+
+export async function hasNativeMessagingPermission(): Promise<boolean> {
+  return (await checkNativeMessagingAccess()).ok;
+}
+
+export async function queryNativeMessagingPermission(): Promise<boolean> {
+  const perms = getPermissionsApi();
+  if (typeof perms?.contains === "function") {
+    try {
+      return Boolean(
+        await perms.contains({ permissions: [NATIVE_MESSAGING_PERMISSION] }),
+      );
+    } catch {
+      return false;
+    }
+  }
+  return hasNativeMessagingApi();
+}
+
+/**
+ * Request optional `nativeMessaging` permission synchronously inside a user gesture.
+ * Do NOT await anything before invoking this from a click/change handler.
+ */
+export async function requestNativeMessagingPermission(): Promise<{
+  granted: boolean;
+  supported: boolean;
+  error?: string;
+}> {
+  const perms = getPermissionsApi();
+  if (typeof perms?.request !== "function") {
+    if (hasNativeMessagingApi()) {
+      return { granted: true, supported: true };
+    }
+    return { granted: false, supported: false };
+  }
+  try {
+    const granted = Boolean(
+      await perms.request({ permissions: [NATIVE_MESSAGING_PERMISSION] }),
+    );
+    return { granted, supported: true };
+  } catch (e) {
+    const error = e instanceof Error ? e.message : String(e);
+    const unsupported = UNSUPPORTED_PERMISSION_ERROR_RE.test(error);
+    return {
+      granted: false,
+      supported: !unsupported,
+      error,
+    };
+  }
+}
+
+export function subscribeNativeMessagingPermission(
+  cb: (granted: boolean) => void,
+): () => void {
+  const perms = getPermissionsApi();
+  const onAddedApi = perms?.onAdded;
+  const onRemovedApi = perms?.onRemoved;
+  if (
+    typeof onAddedApi?.addListener !== "function" &&
+    typeof onRemovedApi?.addListener !== "function"
+  ) {
+    return () => {};
+  }
+  const handleAdded = (changed?: { permissions?: string[] }): void => {
+    if (changed?.permissions?.includes(NATIVE_MESSAGING_PERMISSION)) {
+      cb(true);
+    }
+  };
+  const handleRemoved = (changed?: { permissions?: string[] }): void => {
+    if (changed?.permissions?.includes(NATIVE_MESSAGING_PERMISSION)) {
+      cb(false);
+    }
+  };
+  try {
+    onAddedApi?.addListener?.(handleAdded);
+  } catch {
+    // ignore unavailable event
+  }
+  try {
+    onRemovedApi?.addListener?.(handleRemoved);
+  } catch {
+    // ignore unavailable event
+  }
+  return () => {
+    try {
+      onAddedApi?.removeListener?.(handleAdded);
+    } catch {
+      // ignore
+    }
+    try {
+      onRemovedApi?.removeListener?.(handleRemoved);
+    } catch {
+      // ignore
+    }
+  };
+}
 
 let ringBuffer: ByokLogEntry[] = [];
 let hydratePromise: Promise<void> | null = null;
@@ -77,15 +251,18 @@ function ensureHydrated(): Promise<void> {
 }
 
 async function ensureFileSinkState(): Promise<boolean> {
-  if (fileSinkInit) return fileSinkEnabled;
-  fileSinkInit = true;
-  try {
-    const res = await chrome.storage?.local?.get?.(FILE_SINK_STORAGE_KEY);
-    fileSinkEnabled = res?.[FILE_SINK_STORAGE_KEY] === true;
-  } catch {
-    fileSinkEnabled = false;
+  if (!fileSinkInit) {
+    fileSinkInit = true;
+    try {
+      const res = await chrome.storage?.local?.get?.(FILE_SINK_STORAGE_KEY);
+      fileSinkEnabled = res?.[FILE_SINK_STORAGE_KEY] === true;
+    } catch {
+      fileSinkEnabled = false;
+    }
   }
-  return fileSinkEnabled;
+  if (!fileSinkEnabled) return false;
+  const access = await checkNativeMessagingAccess();
+  return access.ok;
 }
 
 function scheduleFileFlush(): void {
@@ -94,20 +271,27 @@ function scheduleFileFlush(): void {
     flushTimer = null;
     if (!fileSinkEnabled || !pendingLines.length) return;
     const lines = pendingLines.splice(0, 60);
-    try {
-      chrome.runtime?.sendNativeMessage?.(
-        BYOK_NATIVE_HOST_NAME,
-        { action: "debug_log_append", lines },
-        () => {
-          void chrome.runtime?.lastError;
-        },
-      );
-    } catch {
-      // ignore if native host not installed
-    }
-    if (pendingLines.length > 0) {
-      scheduleFileFlush();
-    }
+    void (async () => {
+      const access = await checkNativeMessagingAccess();
+      if (!access.ok) {
+        pendingLines = [];
+        return;
+      }
+      try {
+        chrome.runtime?.sendNativeMessage?.(
+          BYOK_NATIVE_HOST_NAME,
+          { action: "debug_log_append", lines },
+          () => {
+            void chrome.runtime?.lastError;
+          },
+        );
+      } catch {
+        // ignore if native host not installed
+      }
+      if (pendingLines.length > 0) {
+        scheduleFileFlush();
+      }
+    })();
   }, 500);
 }
 
@@ -166,9 +350,9 @@ export async function clearByokLogs(): Promise<void> {
   } catch {
     // ignore
   }
-  if ((await ensureFileSinkState()) && chrome.runtime?.sendNativeMessage) {
+  if (await ensureFileSinkState()) {
     try {
-      chrome.runtime.sendNativeMessage(
+      chrome.runtime?.sendNativeMessage?.(
         BYOK_NATIVE_HOST_NAME,
         { action: "debug_log_clear" },
         () => {
@@ -222,8 +406,15 @@ export async function probeByokFileSink(): Promise<{
   logPath?: string;
   error?: string;
 }> {
-  if (!chrome.runtime?.sendNativeMessage) {
-    return { ok: false, error: "nativeMessaging unavailable" };
+  const access = await checkNativeMessagingAccess();
+  if (!access.ok) {
+    return {
+      ok: false,
+      error:
+        access.reason === "permission_denied"
+          ? "nativeMessaging permission not granted"
+          : "nativeMessaging unavailable",
+    };
   }
   return new Promise((resolve) => {
     try {
