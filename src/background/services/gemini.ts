@@ -4,6 +4,7 @@ import type {
   RateLimit,
   ReasoningEffort,
   TranslateRequest,
+  TranslationUsage,
 } from "../../shared/types";
 import type { AssistantRequest } from "../../shared/k-assistant";
 import {
@@ -52,6 +53,12 @@ export interface GeminiServiceOptions {
   rateLimit?: Partial<RateLimit>;
 }
 
+interface GeminiUsageMetadata {
+  promptTokenCount?: number;
+  cachedContentTokenCount?: number;
+  candidatesTokenCount?: number;
+}
+
 interface GeminiResponse {
   error?: {
     code?: number;
@@ -66,9 +73,63 @@ interface GeminiResponse {
     content?: { parts?: Array<{ text?: unknown; thought?: unknown }> };
     finishReason?: string;
   }>;
-  usageMetadata?: {
-    promptTokenCount?: number;
-    candidatesTokenCount?: number;
+  usageMetadata?: GeminiUsageMetadata;
+}
+
+function finiteNonNegInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : undefined;
+}
+
+function mergeGeminiUsage(
+  target: GeminiUsageMetadata,
+  source?: GeminiUsageMetadata,
+): void {
+  if (!source) return;
+  const prompt = finiteNonNegInt(source.promptTokenCount);
+  if (prompt !== undefined) {
+    target.promptTokenCount = Math.max(target.promptTokenCount ?? 0, prompt);
+  }
+  const cached = finiteNonNegInt(source.cachedContentTokenCount);
+  if (cached !== undefined) {
+    target.cachedContentTokenCount = Math.max(
+      target.cachedContentTokenCount ?? 0,
+      cached,
+    );
+  }
+  const candidates = finiteNonNegInt(source.candidatesTokenCount);
+  if (candidates !== undefined) {
+    target.candidatesTokenCount = Math.max(
+      target.candidatesTokenCount ?? 0,
+      candidates,
+    );
+  }
+}
+
+function extractGeminiUsage(
+  meta?: GeminiUsageMetadata,
+): TranslationUsage | undefined {
+  if (!meta) return undefined;
+  const rawInput = finiteNonNegInt(meta.promptTokenCount);
+  const rawCached = finiteNonNegInt(meta.cachedContentTokenCount);
+  const outputTokens = finiteNonNegInt(meta.candidatesTokenCount);
+  if (
+    rawInput === undefined &&
+    rawCached === undefined &&
+    outputTokens === undefined
+  ) {
+    return undefined;
+  }
+  const inputTokens = rawInput ?? rawCached;
+  const cachedTokens =
+    rawCached !== undefined && inputTokens !== undefined
+      ? Math.min(rawCached, inputTokens)
+      : undefined;
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
   };
 }
 
@@ -235,6 +296,10 @@ export class GeminiService extends BaseService {
   private readonly refusalPatterns: RegExp[];
   private readonly timeoutMs: number;
   private readonly reasoningEffort?: ReasoningEffort;
+  private readonly assistantUsage = new WeakMap<
+    AssistantRequest,
+    TranslationUsage
+  >();
   readonly onPartial?: (
     request: AssistantRequest,
     emitCumulativeText: (text: string) => void,
@@ -281,6 +346,14 @@ export class GeminiService extends BaseService {
     return this.runAssistant(request, signal);
   }
 
+  consumeAssistantUsage(
+    request: AssistantRequest,
+  ): TranslationUsage | undefined {
+    const usage = this.assistantUsage.get(request);
+    if (usage) this.assistantUsage.delete(request);
+    return usage;
+  }
+
   private endpointUrl(method: string, query: string): string {
     const normalizedBase = this.baseUrl
       .replace(/\/+$/, "")
@@ -307,6 +380,7 @@ export class GeminiService extends BaseService {
     signal: AbortSignal,
     options?: TranslationStreamOptions,
   ): Promise<string> {
+    this.assistantUsage.delete(request);
     const useStream = Boolean(options?.onPartial || this.stream);
     const method = useStream ? "streamGenerateContent" : "generateContent";
     const params = new URLSearchParams();
@@ -372,38 +446,44 @@ export class GeminiService extends BaseService {
     }
     if (!response.ok) throw await responseError(response, this.id);
 
-    const content = useStream
-      ? await readSse(
-          response,
-          this.id,
-          (event) => {
-            try {
-              const parsed = JSON.parse(event) as GeminiResponse;
-              checkGeminiResponse(parsed, this.id);
-              return responseText(parsed);
-            } catch (error) {
-              if (error instanceof TranslateError) throw error;
-              throw new TranslateError(
-                "parse",
-                "Gemini stream returned invalid JSON.",
-                { serviceId: this.id, retryable: false, cause: error },
-              );
+    let usageMeta: GeminiUsageMetadata | undefined;
+    let finalContent: string | undefined;
+    if (useStream) {
+      const streamUsage: GeminiUsageMetadata = {};
+      finalContent = await readSse(
+        response,
+        this.id,
+        (event) => {
+          try {
+            const parsed = JSON.parse(event) as GeminiResponse;
+            checkGeminiResponse(parsed, this.id);
+            if (parsed.usageMetadata) {
+              mergeGeminiUsage(streamUsage, parsed.usageMetadata);
             }
-          },
-          { ...options, signal, idleTimeoutMs: this.timeoutMs },
-        )
-      : (() => {
-          return undefined;
-        })();
-    let finalContent = content;
-    if (!useStream) {
+            return responseText(parsed);
+          } catch (error) {
+            if (error instanceof TranslateError) throw error;
+            throw new TranslateError(
+              "parse",
+              "Gemini stream returned invalid JSON.",
+              { serviceId: this.id, retryable: false, cause: error },
+            );
+          }
+        },
+        { ...options, signal, idleTimeoutMs: this.timeoutMs },
+      );
+      usageMeta = streamUsage;
+    } else {
       const parsed = (await parseJsonResponse(
         response,
         this.id,
       )) as GeminiResponse;
       checkGeminiResponse(parsed, this.id);
+      usageMeta = parsed.usageMetadata;
       finalContent = responseText(parsed);
     }
+    const usage = extractGeminiUsage(usageMeta);
+    if (usage) this.assistantUsage.set(request, usage);
     if (!finalContent) {
       throw new TranslateError(
         "parse",
@@ -514,6 +594,7 @@ export class GeminiService extends BaseService {
     let data: GeminiResponse = {};
     let content: string | undefined;
     if (this.stream) {
+      const streamUsage: GeminiUsageMetadata = {};
       content = await readSse(
         response,
         this.id,
@@ -521,6 +602,9 @@ export class GeminiService extends BaseService {
           try {
             const parsed = JSON.parse(event) as GeminiResponse;
             checkGeminiResponse(parsed, this.id);
+            if (parsed.usageMetadata) {
+              mergeGeminiUsage(streamUsage, parsed.usageMetadata);
+            }
             return responseText(parsed);
           } catch (error) {
             if (error instanceof TranslateError) throw error;
@@ -537,6 +621,7 @@ export class GeminiService extends BaseService {
         },
         { ...options, signal, idleTimeoutMs: this.timeoutMs },
       );
+      data.usageMetadata = streamUsage;
     } else {
       data = (await parseJsonResponse(response, this.id)) as GeminiResponse;
       checkGeminiResponse(data, this.id);
@@ -582,17 +667,11 @@ export class GeminiService extends BaseService {
           : undefined,
       );
     }
+    const usage = extractGeminiUsage(data.usageMetadata);
     return {
       texts,
       ...(errors.some(Boolean) ? { errors } : {}),
-      ...(data.usageMetadata
-        ? {
-            usage: {
-              inputTokens: data.usageMetadata.promptTokenCount,
-              outputTokens: data.usageMetadata.candidatesTokenCount,
-            },
-          }
-        : {}),
+      ...(usage ? { usage } : {}),
     };
   }
 }

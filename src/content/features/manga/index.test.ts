@@ -1617,4 +1617,414 @@ describe("manga pipeline P0/P1 fixes", () => {
     dispose2();
     clHost.remove();
   });
+
+  it("force re-translates an already-translated image via context menu and picker bypass toggle using realOrigSrc with empty imageDataUrl for HTTP(S)", async () => {
+    let runtimeListener: ((msg: unknown) => void) | undefined;
+    const sentMsgs: Array<Record<string, unknown>> = [];
+    let callNum = 0;
+    const sendMessage = vi.fn(async (msg: Record<string, unknown>) => {
+      sentMsgs.push(msg);
+      callNum += 1;
+      return {
+        ok: true,
+        dataUrl: `data:image/webp;base64,FORCE_TRANS_V${callNum}`,
+        translatedCount: 2,
+      };
+    });
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: {
+          addListener: (fn: (msg: unknown) => void) => {
+            runtimeListener = fn;
+          },
+          removeListener: () => {
+            runtimeListener = undefined;
+          },
+        },
+      },
+    };
+
+    const origUrl = `${window.location.origin}/chapter-force/page-1.jpg`;
+    const img = document.createElement("img");
+    img.src = origUrl;
+    Object.defineProperty(img, "complete", { value: true });
+    Object.defineProperty(img, "naturalWidth", { value: 800 });
+    Object.defineProperty(img, "naturalHeight", { value: 1200 });
+    mockRect(img, { left: 100, top: 40, width: 800, height: 1200 });
+    document.body.append(img);
+
+    const dispose = initManga(createMangaContext());
+    try {
+      // 1. Initial normal translation via context menu
+      img.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, clientX: 200, clientY: 200 }),
+      );
+      runtimeListener!({
+        type: "byok_context_translate_image",
+        srcUrl: origUrl,
+      });
+      await vi.waitFor(() => {
+        expect(img.dataset.byokTranslated).toBe("1");
+        expect(img.src).toBe("data:image/webp;base64,FORCE_TRANS_V1");
+      });
+      expect(sentMsgs).toHaveLength(1);
+      expect(sentMsgs[0]!.bypassCache).toBeUndefined();
+
+      // 2. Context-menu force re-translate on ALREADY translated image (src is data:image/webp)
+      img.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, clientX: 200, clientY: 200 }),
+      );
+      runtimeListener!({
+        type: "byok_context_translate_image",
+        srcUrl: img.src,
+        bypassCache: true,
+      });
+      await vi.waitFor(() => {
+        expect(img.src).toBe("data:image/webp;base64,FORCE_TRANS_V2");
+      });
+      expect(sentMsgs).toHaveLength(2);
+      expect(sentMsgs[1]).toMatchObject({
+        type: "byok_translate_manga_image",
+        imageUrl: origUrl,
+        imageDataUrl: "",
+        bypassCache: true,
+      });
+
+      // 3. Picker mode with bypassCache toggle ON re-translates ALREADY translated image instead of restoring
+      window.dispatchEvent(new CustomEvent("byok:pick-manga-image"));
+      const banner = document.querySelector<HTMLElement>(
+        '[data-byok="manga-picker-banner"]',
+      );
+      expect(banner).not.toBeNull();
+      const bypassBtn = banner!.querySelector<HTMLButtonElement>(
+        '[data-byok-picker-bypass="1"]',
+      );
+      expect(bypassBtn).not.toBeNull();
+      expect(bypassBtn!.getAttribute("aria-pressed")).toBe("false");
+
+      bypassBtn!.click();
+      expect(bypassBtn!.getAttribute("aria-pressed")).toBe("true");
+      // Banner must stay open when toggling bypass
+      expect(
+        document.querySelector('[data-byok="manga-picker-banner"]'),
+      ).not.toBeNull();
+
+      img.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }),
+      );
+      await vi.waitFor(() => {
+        expect(img.src).toBe("data:image/webp;base64,FORCE_TRANS_V3");
+      });
+      expect(sentMsgs).toHaveLength(3);
+      expect(sentMsgs[2]).toMatchObject({
+        type: "byok_translate_manga_image",
+        imageUrl: origUrl,
+        imageDataUrl: "",
+        bypassCache: true,
+      });
+
+      // 4. Re-opening picker resets toggle to false, and tapping translated image restores original
+      window.dispatchEvent(new CustomEvent("byok:pick-manga-image"));
+      const bypassBtn2 = document.querySelector<HTMLButtonElement>(
+        '[data-byok-picker-bypass="1"]',
+      );
+      expect(bypassBtn2?.getAttribute("aria-pressed")).toBe("false");
+      img.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }),
+      );
+      expect(img.dataset.byokTranslated).toBeUndefined();
+      expect(img.src).toBe(origUrl);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("includes wordless chapter pages (e.g. cover) in chapter export order while keeping export count 0 when a chapter has only wordless pages", async () => {
+    const webpCover = `data:image/webp;base64,${btoa("RIFF\x10\x00\x00\x00WEBPVP8 cover0")}`;
+    const webpPage1 = `data:image/webp;base64,${btoa("RIFF\x10\x00\x00\x00WEBPVP8 page1t")}`;
+    const webpOnly0 = `data:image/webp;base64,${btoa("RIFF\x10\x00\x00\x00WEBPVP8 only0w")}`;
+    const webpOnly1 = `data:image/webp;base64,${btoa("RIFF\x10\x00\x00\x00WEBPVP8 only1w")}`;
+
+    let mode: "only-wordless" | "mixed" = "only-wordless";
+    const sendMessage = vi.fn(async (msg: { imageUrl?: string }) => {
+      if (mode === "only-wordless") {
+        return {
+          ok: true,
+          dataUrl: msg.imageUrl?.includes("w0") ? webpOnly0 : webpOnly1,
+          translatedCount: 0,
+        };
+      }
+      if (msg.imageUrl?.includes("cover")) {
+        return { ok: true, dataUrl: webpCover, translatedCount: 0 };
+      }
+      return { ok: true, dataUrl: webpPage1, translatedCount: 2 };
+    });
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    };
+
+    const exportCounts: number[] = [];
+    const onState = (e: Event) => {
+      exportCounts.push((e as CustomEvent<{ count: number }>).detail.count);
+    };
+    window.addEventListener("byok:manga-export-state", onState);
+
+    let capturedBlob: Blob | null = null;
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn((blob: Blob | MediaSource) => {
+      capturedBlob = blob as Blob;
+      return "blob:wordless-export-test";
+    });
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    const makeImg = (src: string, top: number) => {
+      const im = document.createElement("img");
+      im.src = src;
+      Object.defineProperty(im, "complete", { value: true });
+      Object.defineProperty(im, "naturalWidth", { value: 800 });
+      Object.defineProperty(im, "naturalHeight", { value: 1200 });
+      mockRect(im, { left: 40, top, width: 800, height: 1200 });
+      return im;
+    };
+
+    // Part 1: Chapter with ONLY wordless pages -> export count stays 0 and export does not download
+    const wrapWordless = document.createElement("div");
+    wrapWordless.append(
+      makeImg("https://wordless-only.test/w0.jpg", 0),
+      makeImg("https://wordless-only.test/w1.jpg", 1220),
+    );
+    document.body.append(wrapWordless);
+
+    const dispose1 = initManga(createMangaContext());
+    try {
+      window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+      await vi.waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(2));
+      await new Promise((r) => setTimeout(r, 20));
+      expect(
+        (window as Window & { __byokMangaExportCount?: number })
+          .__byokMangaExportCount,
+      ).toBe(0);
+
+      window.dispatchEvent(
+        new CustomEvent("byok:export-manga", {
+          detail: { format: "zip" },
+          cancelable: true,
+        }),
+      );
+      expect(capturedBlob).toBeNull();
+      expect(clickSpy).not.toHaveBeenCalled();
+    } finally {
+      dispose1();
+      wrapWordless.remove();
+      window.sessionStorage.clear();
+    }
+
+    // Part 2: Chapter with page 0 wordless cover (translatedCount: 0) + page 1 translated (translatedCount: 2)
+    mode = "mixed";
+    sendMessage.mockClear();
+    const wrapMixed = document.createElement("div");
+    const coverImg = makeImg("https://mixed-chapter.test/cover.jpg", 0);
+    const page1Img = makeImg("https://mixed-chapter.test/page1.jpg", 1220);
+    wrapMixed.append(coverImg, page1Img);
+    document.body.append(wrapMixed);
+
+    const dispose2 = initManga(createMangaContext());
+    try {
+      window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+      await vi.waitFor(() => {
+        expect(sendMessage).toHaveBeenCalledTimes(2);
+        expect(page1Img.dataset.byokTranslated).toBe("1");
+      });
+      expect(coverImg.dataset.byokTranslated).toBeUndefined();
+      expect(
+        (window as Window & { __byokMangaExportCount?: number })
+          .__byokMangaExportCount,
+      ).toBe(2);
+      expect(exportCounts.at(-1)).toBe(2);
+
+      window.dispatchEvent(
+        new CustomEvent("byok:export-manga", {
+          detail: { format: "zip" },
+          cancelable: true,
+        }),
+      );
+      await vi.waitFor(() => expect(capturedBlob).not.toBeNull());
+      const zipBuf = await new Promise<Uint8Array>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(new Uint8Array(r.result as ArrayBuffer));
+        r.onerror = () => reject(r.error);
+        r.readAsArrayBuffer(capturedBlob!);
+      });
+      const ascii = new TextDecoder("latin1").decode(zipBuf);
+      expect(ascii).toContain("001.webp");
+      expect(ascii).toContain("002.webp");
+      expect(ascii.indexOf("cover0")).toBeGreaterThan(-1);
+      expect(ascii.indexOf("page1t")).toBeGreaterThan(-1);
+      expect(ascii.indexOf("cover0")).toBeLessThan(ascii.indexOf("page1t"));
+
+      // Restoring chapter clears both wordless and translated export records
+      window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+      expect(
+        (window as Window & { __byokMangaExportCount?: number })
+          .__byokMangaExportCount,
+      ).toBe(0);
+    } finally {
+      dispose2();
+      wrapMixed.remove();
+      window.removeEventListener("byok:manga-export-state", onState);
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+      clickSpy.mockRestore();
+    }
+  });
+
+  it("never evicts a translated export page for an incoming wordless page at capacity and blocks orphaned data-byok-translated data URLs from VLM re-entry", async () => {
+    const mkWebp = (tag: string) =>
+      `data:image/webp;base64,${btoa(`RIFF\x10\x00\x00\x00WEBPVP8 ${tag}`)}`;
+
+    let runtimeListener: ((msg: unknown) => void) | undefined;
+    let resolveWordless!: (val: unknown) => void;
+    const sendMessage = vi.fn(async (msg: { imageUrl?: string }) => {
+      const m = msg.imageUrl?.match(/trans-(\d+)\.jpg$/);
+      if (m) {
+        return {
+          ok: true,
+          dataUrl: mkWebp(`TP${m[1]}`),
+          translatedCount: 1,
+        };
+      }
+      return await new Promise((resolve) => {
+        resolveWordless = resolve;
+      });
+    });
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: {
+          addListener: (fn: (msg: unknown) => void) => {
+            runtimeListener = fn;
+          },
+          removeListener: () => {
+            runtimeListener = undefined;
+          },
+        },
+      },
+    };
+
+    const wrap = document.createElement("div");
+    const transImgs: HTMLImageElement[] = [];
+    for (let i = 0; i < 160; i++) {
+      const im = document.createElement("img");
+      im.src = `https://evict-guard.test/trans-${i}.jpg`;
+      Object.defineProperty(im, "complete", { value: true });
+      Object.defineProperty(im, "naturalWidth", { value: 800 });
+      Object.defineProperty(im, "naturalHeight", { value: 1200 });
+      mockRect(im, { left: 20, top: i * 1220, width: 800, height: 1200 });
+      wrap.append(im);
+      transImgs.push(im);
+    }
+    const wordlessImg = document.createElement("img");
+    wordlessImg.src = "https://evict-guard.test/wordless-160.jpg";
+    Object.defineProperty(wordlessImg, "complete", { value: true });
+    Object.defineProperty(wordlessImg, "naturalWidth", { value: 800 });
+    Object.defineProperty(wordlessImg, "naturalHeight", { value: 1200 });
+    mockRect(wordlessImg, { left: 20, top: 160 * 1220, width: 800, height: 1200 });
+    wrap.append(wordlessImg);
+    document.body.append(wrap);
+
+    let capturedBlob: Blob | null = null;
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+    URL.createObjectURL = vi.fn((blob: Blob | MediaSource) => {
+      capturedBlob = blob as Blob;
+      return "blob:evict-guard-zip";
+    });
+    URL.revokeObjectURL = vi.fn();
+    const clickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+
+    const ctx = createMangaContext();
+    ctx.config.manga.concurrency = 200;
+    const dispose = initManga(ctx);
+    try {
+      window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+      await vi.waitFor(
+        () => {
+          expect(
+            (window as Window & { __byokMangaExportCount?: number })
+              .__byokMangaExportCount,
+          ).toBe(160);
+          expect(typeof resolveWordless).toBe("function");
+        },
+        { timeout: 4000 },
+      );
+
+      // Incoming 161st wordless page must be skipped instead of evicting trans-0
+      resolveWordless({
+        ok: true,
+        dataUrl: mkWebp("WL_EXTRA"),
+        translatedCount: 0,
+      });
+      await new Promise((r) => setTimeout(r, 30));
+      expect(
+        (window as Window & { __byokMangaExportCount?: number })
+          .__byokMangaExportCount,
+      ).toBe(160);
+
+      window.dispatchEvent(
+        new CustomEvent("byok:export-manga", {
+          detail: { format: "zip" },
+          cancelable: true,
+        }),
+      );
+      await vi.waitFor(() => expect(capturedBlob).not.toBeNull());
+      const zipBuf = await new Promise<Uint8Array>((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(new Uint8Array(r.result as ArrayBuffer));
+        r.onerror = () => reject(r.error);
+        r.readAsArrayBuffer(capturedBlob!);
+      });
+      const ascii = new TextDecoder("latin1").decode(zipBuf);
+      expect(ascii).toContain("TP0");
+      expect(ascii).toContain("TP159");
+      expect(ascii).not.toContain("WL_EXTRA");
+
+      // Orphaned data-byok-translated="1" (not in imageRecords) with data:image/ src must never re-enter VLM
+      const orphanImg = document.createElement("img");
+      orphanImg.dataset.byokTranslated = "1";
+      orphanImg.src = "data:image/webp;base64,ORPHAN_TRANSLATED_PIXELS";
+      Object.defineProperty(orphanImg, "complete", { value: true });
+      Object.defineProperty(orphanImg, "naturalWidth", { value: 800 });
+      Object.defineProperty(orphanImg, "naturalHeight", { value: 1200 });
+      mockRect(orphanImg, { left: 20, top: 200000, width: 800, height: 1200 });
+      document.body.append(orphanImg);
+
+      sendMessage.mockClear();
+      orphanImg.dispatchEvent(
+        new MouseEvent("contextmenu", { bubbles: true, clientX: 100, clientY: 200100 }),
+      );
+      runtimeListener?.({
+        type: "byok_context_translate_image",
+        srcUrl: orphanImg.src,
+        bypassCache: true,
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(sendMessage).not.toHaveBeenCalled();
+    } finally {
+      dispose();
+      wrap.remove();
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+      clickSpy.mockRestore();
+    }
+  });
 });

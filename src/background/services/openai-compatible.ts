@@ -1,4 +1,9 @@
-import type { RateLimit, ReasoningEffort, TranslateRequest } from "../../shared/types";
+import type {
+  RateLimit,
+  ReasoningEffort,
+  TranslateRequest,
+  TranslationUsage,
+} from "../../shared/types";
 import type { AssistantRequest } from "../../shared/k-assistant";
 import {
   BaseService,
@@ -49,9 +54,83 @@ export interface OpenAICompatibleServiceOptions {
   rateLimit?: Partial<RateLimit>;
 }
 
+interface OpenAIUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  prompt_tokens_details?: {
+    cached_tokens?: number;
+  };
+  prompt_cache_hit_tokens?: number;
+}
+
 interface OpenAIResponse {
   choices?: Array<{ message?: { content?: unknown } }>;
-  usage?: { prompt_tokens?: number; completion_tokens?: number };
+  usage?: OpenAIUsage;
+}
+
+function finiteNonNegInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : undefined;
+}
+
+function mergeOpenAIUsage(target: OpenAIUsage, source?: OpenAIUsage): void {
+  if (!source) return;
+  const prompt = finiteNonNegInt(source.prompt_tokens);
+  if (prompt !== undefined) {
+    target.prompt_tokens = Math.max(target.prompt_tokens ?? 0, prompt);
+  }
+  const completion = finiteNonNegInt(source.completion_tokens);
+  if (completion !== undefined) {
+    target.completion_tokens = Math.max(
+      target.completion_tokens ?? 0,
+      completion,
+    );
+  }
+  const cachedDetails = finiteNonNegInt(
+    source.prompt_tokens_details?.cached_tokens,
+  );
+  if (cachedDetails !== undefined) {
+    target.prompt_tokens_details = {
+      cached_tokens: Math.max(
+        target.prompt_tokens_details?.cached_tokens ?? 0,
+        cachedDetails,
+      ),
+    };
+  }
+  const cacheHit = finiteNonNegInt(source.prompt_cache_hit_tokens);
+  if (cacheHit !== undefined) {
+    target.prompt_cache_hit_tokens = Math.max(
+      target.prompt_cache_hit_tokens ?? 0,
+      cacheHit,
+    );
+  }
+}
+
+function extractOpenAIUsage(raw?: OpenAIUsage): TranslationUsage | undefined {
+  if (!raw) return undefined;
+  const rawInput = finiteNonNegInt(raw.prompt_tokens);
+  const outputTokens = finiteNonNegInt(raw.completion_tokens);
+  const rawCached =
+    finiteNonNegInt(raw.prompt_tokens_details?.cached_tokens) ??
+    finiteNonNegInt(raw.prompt_cache_hit_tokens);
+  if (
+    rawInput === undefined &&
+    outputTokens === undefined &&
+    rawCached === undefined
+  ) {
+    return undefined;
+  }
+  const inputTokens = rawInput ?? rawCached;
+  const cachedTokens =
+    rawCached !== undefined && inputTokens !== undefined
+      ? Math.min(rawCached, inputTokens)
+      : undefined;
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
+  };
 }
 
 function compileRegex(pattern: string): RegExp {
@@ -291,6 +370,10 @@ export class OpenAICompatibleService extends BaseService {
   private readonly timeoutMs: number;
   private readonly stream: boolean;
   private readonly reasoningEffort?: ReasoningEffort;
+  private readonly assistantUsage = new WeakMap<
+    AssistantRequest,
+    TranslationUsage
+  >();
   readonly onPartial?: (
     request: AssistantRequest,
     emitCumulativeText: (text: string) => void,
@@ -333,19 +416,32 @@ export class OpenAICompatibleService extends BaseService {
     return this.runAssistant(request, signal);
   }
 
+  consumeAssistantUsage(
+    request: AssistantRequest,
+  ): TranslationUsage | undefined {
+    const usage = this.assistantUsage.get(request);
+    if (usage) this.assistantUsage.delete(request);
+    return usage;
+  }
+
   private buildChatBody(
     messages: Array<{ role: string; content: string }>,
     useStream: boolean,
+    url: string,
   ): Record<string, unknown> {
     const isReasoning = isOpenAiReasoningModel(this.model);
     const allowTemperature =
       this.temperature !== undefined &&
       (!isReasoning || this.temperature === 1);
     const mappedEffort = mapOpenAiReasoningEffort(this.reasoningEffort);
+    const includeStreamUsage = useStream && isOfficialOpenAiUrl(url);
     return {
       model: this.model,
       messages,
       ...(useStream ? { stream: true } : {}),
+      ...(includeStreamUsage
+        ? { stream_options: { include_usage: true } }
+        : {}),
       ...(allowTemperature ? { temperature: this.temperature } : {}),
       ...(this.maxTokens !== undefined
         ? isReasoning
@@ -406,20 +502,22 @@ export class OpenAICompatibleService extends BaseService {
     signal: AbortSignal,
     options?: TranslationStreamOptions,
   ): Promise<string> {
+    this.assistantUsage.delete(request);
     const useStream = Boolean(options?.onPartial || this.stream);
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
       ...this.headers,
     };
+    const url = joinUrl(this.baseUrl, this.apiPath);
     const body = this.buildChatBody(
       [
         { role: "system", content: assistantInstruction(request) },
         ...assistantConversation(request),
       ],
       useStream,
+      url,
     );
-    const url = joinUrl(this.baseUrl, this.apiPath);
     const response = await this.postChatWithFallback(
       url,
       headers,
@@ -427,38 +525,52 @@ export class OpenAICompatibleService extends BaseService {
       signal,
     );
 
-    const content = useStream
-      ? await readSse(
-          response,
-          this.id,
-          (event) => {
-            try {
-              const chunk = JSON.parse(event) as {
-                error?: { message?: string };
-                choices?: Array<{ delta?: { content?: unknown } }>;
-              };
-              if (chunk.error) {
-                throw new TranslateError(
-                  "network",
-                  chunk.error.message || "OpenAI stream returned an error.",
-                  { serviceId: this.id, retryable: false },
-                );
-              }
-              const delta = chunk.choices?.[0]?.delta?.content;
-              return typeof delta === "string" ? delta : undefined;
-            } catch (error) {
-              if (error instanceof TranslateError) throw error;
+    let rawUsage: OpenAIUsage | undefined;
+    let content: unknown;
+    if (useStream) {
+      const streamUsage: OpenAIUsage = {};
+      content = await readSse(
+        response,
+        this.id,
+        (event) => {
+          try {
+            const chunk = JSON.parse(event) as {
+              error?: { message?: string };
+              choices?: Array<{ delta?: { content?: unknown } }>;
+              usage?: OpenAIUsage;
+            };
+            if (chunk.error) {
               throw new TranslateError(
-                "parse",
-                "OpenAI stream returned invalid JSON.",
-                { serviceId: this.id, retryable: false, cause: error },
+                "network",
+                chunk.error.message || "OpenAI stream returned an error.",
+                { serviceId: this.id, retryable: false },
               );
             }
-          },
-          { ...options, signal, idleTimeoutMs: this.timeoutMs },
-        )
-      : ((await parseJsonResponse(response, this.id)) as OpenAIResponse)
-          .choices?.[0]?.message?.content;
+            if (chunk.usage) mergeOpenAIUsage(streamUsage, chunk.usage);
+            const delta = chunk.choices?.[0]?.delta?.content;
+            return typeof delta === "string" ? delta : undefined;
+          } catch (error) {
+            if (error instanceof TranslateError) throw error;
+            throw new TranslateError(
+              "parse",
+              "OpenAI stream returned invalid JSON.",
+              { serviceId: this.id, retryable: false, cause: error },
+            );
+          }
+        },
+        { ...options, signal, idleTimeoutMs: this.timeoutMs },
+      );
+      rawUsage = streamUsage;
+    } else {
+      const data = (await parseJsonResponse(
+        response,
+        this.id,
+      )) as OpenAIResponse;
+      rawUsage = data.usage;
+      content = data.choices?.[0]?.message?.content;
+    }
+    const usage = extractOpenAIUsage(rawUsage);
+    if (usage) this.assistantUsage.set(request, usage);
     if (typeof content !== "string") {
       throw new TranslateError(
         "parse",
@@ -491,6 +603,7 @@ export class OpenAICompatibleService extends BaseService {
     const batch = buildYamlBatch(request.texts);
     const variant = requestPromptVariant(request);
     const templates = DEFAULT_PROMPTS[variant];
+    const url = joinUrl(this.baseUrl, this.apiPath);
     const body = this.buildChatBody(
       [
         {
@@ -511,8 +624,8 @@ export class OpenAICompatibleService extends BaseService {
         },
       ],
       this.stream,
+      url,
     );
-    const url = joinUrl(this.baseUrl, this.apiPath);
     const response = await this.postChatWithFallback(
       url,
       headers,
@@ -523,6 +636,7 @@ export class OpenAICompatibleService extends BaseService {
     let data: OpenAIResponse = {};
     let content: unknown;
     if (this.stream) {
+      const streamUsage: OpenAIUsage = {};
       content = await readSse(
         response,
         this.id,
@@ -531,6 +645,7 @@ export class OpenAICompatibleService extends BaseService {
             const chunk = JSON.parse(event) as {
               error?: { message?: string };
               choices?: Array<{ delta?: { content?: unknown } }>;
+              usage?: OpenAIUsage;
             };
             if (chunk.error) {
               throw new TranslateError(
@@ -539,6 +654,7 @@ export class OpenAICompatibleService extends BaseService {
                 { serviceId: this.id, retryable: false },
               );
             }
+            if (chunk.usage) mergeOpenAIUsage(streamUsage, chunk.usage);
             const delta = chunk.choices?.[0]?.delta?.content;
             return typeof delta === "string" ? delta : undefined;
           } catch (error) {
@@ -556,6 +672,7 @@ export class OpenAICompatibleService extends BaseService {
         },
         { ...options, signal, idleTimeoutMs: this.timeoutMs },
       );
+      data.usage = streamUsage;
     } else {
       data = (await parseJsonResponse(response, this.id)) as OpenAIResponse;
       content = data.choices?.[0]?.message?.content;
@@ -599,17 +716,12 @@ export class OpenAICompatibleService extends BaseService {
       }
     }
 
+    const usage = extractOpenAIUsage(data.usage);
+
     return {
       texts,
       ...(errors.some(Boolean) ? { errors } : {}),
-      ...(data.usage
-        ? {
-            usage: {
-              inputTokens: data.usage.prompt_tokens,
-              outputTokens: data.usage.completion_tokens,
-            },
-          }
-        : {}),
+      ...(usage ? { usage } : {}),
     };
   }
 }

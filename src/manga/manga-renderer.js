@@ -2836,12 +2836,19 @@
             (bw > pageW * 0.35 && (bw * bh) / Math.max(1, pageW * pageH) > 0.025 && cleanLen <= 22) ||
             (bh >= 42 && bw >= bh * 2.2 && cleanLen <= 14)));
 
+      const boxFontScale =
+        typeof e.box.fontScale === "number" &&
+        Number.isFinite(e.box.fontScale) &&
+        e.box.fontScale > 0
+          ? Math.max(0.4, Math.min(2.5, e.box.fontScale))
+          : fontScale;
+
       if (e.isWideProse) {
-        maxFontSize = Math.max(MIN_FONT_SIZE, Math.round(Math.min(e.naturalSz, 22) * fontScale));
+        maxFontSize = Math.max(MIN_FONT_SIZE, Math.round(Math.min(e.naturalSz, 22) * boxFontScale));
       } else if (pageBaseSz > 0) {
-        const scaledBase = pageBaseSz * fontScale;
+        const scaledBase = pageBaseSz * boxFontScale;
         if (isBigSplashTitle) {
-          maxFontSize = Math.max(MIN_FONT_SIZE, Math.round(e.naturalSz * fontScale));
+          maxFontSize = Math.max(MIN_FONT_SIZE, Math.round(e.naturalSz * boxFontScale));
         } else if (!e.box.isExtra) {
           maxFontSize =
             cleanLen <= 3
@@ -2850,8 +2857,8 @@
         } else {
           maxFontSize = Math.max(MIN_FONT_SIZE, Math.round(scaledBase * 1.25));
         }
-      } else if (fontScale !== 1) {
-        maxFontSize = Math.max(MIN_FONT_SIZE, Math.round(e.naturalSz * fontScale));
+      } else if (boxFontScale !== 1) {
+        maxFontSize = Math.max(MIN_FONT_SIZE, Math.round(e.naturalSz * boxFontScale));
       }
 
       const sharesProseLeft =

@@ -44,6 +44,9 @@
   "ctxTranslateImage": {
     "message": "翻译图片 / 还原图片"
   },
+  "ctxForceRetranslateImage": {
+    "message": "强制重翻此图（跳过缓存）"
+  },
   "ctxOptions": {
     "message": "扩展设置"
   }

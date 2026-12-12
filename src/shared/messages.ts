@@ -1,6 +1,6 @@
 import browser from "webextension-polyfill";
 
-import type { PageCommandId } from "./j-types";
+import type { PageCommandId, UsageScene, UsageStatsMap } from "./j-types";
 import type { AssistantRequest } from "./k-assistant";
 import type {
   ConcretePromptPresetId,
@@ -37,6 +37,7 @@ export interface TranslateMessage {
   context?: TranslationContext;
   promptPreset?: ConcretePromptPresetId;
   priority?: "normal" | "viewport" | "interactive";
+  scene?: UsageScene;
 }
 
 /** One streamed paragraph result. */
@@ -137,6 +138,19 @@ export interface CacheStatsResult {
 
 export interface ClearCacheResult {
   cleared: number;
+}
+
+/** Read and clear persisted BYOK token usage and prompt cache stats. */
+export interface GetUsageStatsMessage {
+  type: "getUsageStats";
+}
+
+export interface ClearUsageStatsMessage {
+  type: "clearUsageStats";
+}
+
+export interface ClearUsageStatsResult {
+  cleared: boolean;
 }
 
 /** Validate one site-rule object or JSON string. */
@@ -260,6 +274,8 @@ export type Msg =
   | TestServiceMessage
   | GetCacheStatsMessage
   | ClearCacheMessage
+  | GetUsageStatsMessage
+  | ClearUsageStatsMessage
   | ValidateRuleMessage
   | OpenOptionsMessage
   | AssistantRequestMessage
@@ -287,6 +303,8 @@ export type BackgroundRequest =
   | TestServiceMessage
   | GetCacheStatsMessage
   | ClearCacheMessage
+  | GetUsageStatsMessage
+  | ClearUsageStatsMessage
   | ValidateRuleMessage
   | OpenOptionsMessage
   | AssistantRequestMessage
@@ -325,7 +343,11 @@ export type BackgroundResponse<T extends BackgroundRequest> =
                   ? CacheStatsResult
                   : T extends ClearCacheMessage
                     ? ClearCacheResult
-                    : T extends ValidateRuleMessage
+                    : T extends GetUsageStatsMessage
+                      ? UsageStatsMap
+                      : T extends ClearUsageStatsMessage
+                        ? ClearUsageStatsResult
+                        : T extends ValidateRuleMessage
                       ? RuleValidationResult
                       : T extends OpenOptionsMessage
                         ? OpenOptionsResult

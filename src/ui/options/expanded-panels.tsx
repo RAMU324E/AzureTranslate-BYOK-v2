@@ -759,15 +759,26 @@ export function ExpandedFeatureCards({
       <Card
         title={t("features.toolsTitle")}
         actions={
-          <Button
-            onClick={() =>
-              void browser.tabs.create({
-                url: browser.runtime.getURL("src/pdf/index.html"),
-              })
-            }
-          >
-            {t("features.openPdfReader")}
-          </Button>
+          <div class="button-row">
+            <Button
+              onClick={() =>
+                void browser.tabs.create({
+                  url: browser.runtime.getURL("src/pdf/index.html"),
+                })
+              }
+            >
+              {t("features.openPdfReader")}
+            </Button>
+            <Button
+              onClick={() =>
+                void browser.tabs.create({
+                  url: browser.runtime.getURL("src/epub/index.html"),
+                })
+              }
+            >
+              {t("features.openEpubReader")}
+            </Button>
+          </div>
         }
       >
         <div class="setting-rows">

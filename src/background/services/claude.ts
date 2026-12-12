@@ -2,6 +2,7 @@ import type {
   RateLimit,
   ReasoningEffort,
   TranslateRequest,
+  TranslationUsage,
 } from "../../shared/types";
 import type { AssistantRequest } from "../../shared/k-assistant";
 import {
@@ -49,13 +50,75 @@ export interface ClaudeServiceOptions {
   rateLimit?: Partial<RateLimit>;
 }
 
+interface ClaudeUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_creation_input_tokens?: number;
+  cache_read_input_tokens?: number;
+}
+
 interface ClaudeResponse {
   content?: Array<{ type?: string; text?: unknown }>;
-  usage?: {
-    input_tokens?: number;
-    output_tokens?: number;
-    cache_creation_input_tokens?: number;
-    cache_read_input_tokens?: number;
+  usage?: ClaudeUsage;
+}
+
+function finiteNonNegInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : undefined;
+}
+
+function mergeClaudeUsage(target: ClaudeUsage, source?: ClaudeUsage): void {
+  if (!source) return;
+  const input = finiteNonNegInt(source.input_tokens);
+  if (input !== undefined) {
+    target.input_tokens = Math.max(target.input_tokens ?? 0, input);
+  }
+  const output = finiteNonNegInt(source.output_tokens);
+  if (output !== undefined) {
+    target.output_tokens = Math.max(target.output_tokens ?? 0, output);
+  }
+  const cacheCreation = finiteNonNegInt(source.cache_creation_input_tokens);
+  if (cacheCreation !== undefined) {
+    target.cache_creation_input_tokens = Math.max(
+      target.cache_creation_input_tokens ?? 0,
+      cacheCreation,
+    );
+  }
+  const cacheRead = finiteNonNegInt(source.cache_read_input_tokens);
+  if (cacheRead !== undefined) {
+    target.cache_read_input_tokens = Math.max(
+      target.cache_read_input_tokens ?? 0,
+      cacheRead,
+    );
+  }
+}
+
+function extractClaudeUsage(raw?: ClaudeUsage): TranslationUsage | undefined {
+  if (!raw) return undefined;
+  const baseInput = finiteNonNegInt(raw.input_tokens);
+  const cacheCreation = finiteNonNegInt(raw.cache_creation_input_tokens);
+  const cacheRead = finiteNonNegInt(raw.cache_read_input_tokens);
+  const outputTokens = finiteNonNegInt(raw.output_tokens);
+
+  const hasInputTokens =
+    baseInput !== undefined ||
+    cacheCreation !== undefined ||
+    cacheRead !== undefined;
+  if (!hasInputTokens && outputTokens === undefined) return undefined;
+
+  const inputTokens = hasInputTokens
+    ? (baseInput ?? 0) + (cacheCreation ?? 0) + (cacheRead ?? 0)
+    : undefined;
+  const cachedTokens =
+    cacheRead !== undefined && inputTokens !== undefined
+      ? Math.min(cacheRead, inputTokens)
+      : undefined;
+
+  return {
+    ...(inputTokens !== undefined ? { inputTokens } : {}),
+    ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+    ...(outputTokens !== undefined ? { outputTokens } : {}),
   };
 }
 
@@ -99,12 +162,15 @@ function shouldRetryClaude400(bodyText: string): boolean {
 function parseClaudeSseChunk(
   event: string,
   serviceId: string,
+  usageAcc?: ClaudeUsage,
 ): string | undefined {
   try {
     const chunk = JSON.parse(event) as {
       type?: string;
       delta?: { type?: string; text?: unknown };
       error?: { type?: string; message?: string };
+      message?: { usage?: ClaudeUsage };
+      usage?: ClaudeUsage;
     };
     if (chunk.type === "error") {
       const errType = chunk.error?.type ?? "";
@@ -121,6 +187,13 @@ function parseClaudeSseChunk(
         errType === "overloaded_error" ||
         errType === "api_error";
       throw new TranslateError(kind, errMsg, { serviceId, retryable });
+    }
+    if (usageAcc) {
+      if (chunk.type === "message_start" && chunk.message?.usage) {
+        mergeClaudeUsage(usageAcc, chunk.message.usage);
+      } else if (chunk.type === "message_delta" && chunk.usage) {
+        mergeClaudeUsage(usageAcc, chunk.usage);
+      }
     }
     return chunk.type === "content_block_delta" &&
       chunk.delta?.type === "text_delta" &&
@@ -152,6 +225,10 @@ export class ClaudeService extends BaseService {
   private readonly timeoutMs: number;
   private readonly stream: boolean;
   private readonly reasoningEffort?: ReasoningEffort;
+  private readonly assistantUsage = new WeakMap<
+    AssistantRequest,
+    TranslationUsage
+  >();
   readonly onPartial?: (
     request: AssistantRequest,
     emitCumulativeText: (text: string) => void,
@@ -320,11 +397,20 @@ export class ClaudeService extends BaseService {
     return this.runAssistant(request, signal);
   }
 
+  consumeAssistantUsage(
+    request: AssistantRequest,
+  ): TranslationUsage | undefined {
+    const usage = this.assistantUsage.get(request);
+    if (usage) this.assistantUsage.delete(request);
+    return usage;
+  }
+
   private async runAssistant(
     request: AssistantRequest,
     signal: AbortSignal,
     options?: TranslationStreamOptions,
   ): Promise<string> {
+    this.assistantUsage.delete(request);
     const useStream = Boolean(options?.onPartial || this.stream);
     const response = await this.postMessagesWithFallback(
       {
@@ -335,19 +421,32 @@ export class ClaudeService extends BaseService {
       signal,
     );
 
-    const content = useStream
-      ? await readSse(
-          response,
-          this.id,
-          (event) => parseClaudeSseChunk(event, this.id),
-          { ...options, signal, idleTimeoutMs: this.timeoutMs },
+    const streamUsage: ClaudeUsage = {};
+    let content: string | undefined;
+    let rawUsage: ClaudeUsage | undefined;
+    if (useStream) {
+      content = await readSse(
+        response,
+        this.id,
+        (event) => parseClaudeSseChunk(event, this.id, streamUsage),
+        { ...options, signal, idleTimeoutMs: this.timeoutMs },
+      );
+      rawUsage = streamUsage;
+    } else {
+      const data = (await parseJsonResponse(
+        response,
+        this.id,
+      )) as ClaudeResponse;
+      rawUsage = data.usage;
+      content = data.content
+        ?.filter(
+          (block) => block.type === "text" && typeof block.text === "string",
         )
-      : ((await parseJsonResponse(response, this.id)) as ClaudeResponse).content
-          ?.filter(
-            (block) => block.type === "text" && typeof block.text === "string",
-          )
-          .map((block) => block.text as string)
-          .join("\n");
+        .map((block) => block.text as string)
+        .join("\n");
+    }
+    const usage = extractClaudeUsage(rawUsage);
+    if (usage) this.assistantUsage.set(request, usage);
     if (!content) {
       throw new TranslateError(
         "parse",
@@ -396,12 +495,14 @@ export class ClaudeService extends BaseService {
     let data: ClaudeResponse = {};
     let content: string | undefined;
     if (this.stream) {
+      const streamUsage: ClaudeUsage = {};
       content = await readSse(
         response,
         this.id,
-        (event) => parseClaudeSseChunk(event, this.id),
+        (event) => parseClaudeSseChunk(event, this.id, streamUsage),
         { ...options, signal, idleTimeoutMs: this.timeoutMs },
       );
+      data.usage = streamUsage;
     } else {
       data = (await parseJsonResponse(response, this.id)) as ClaudeResponse;
       content = data.content
@@ -450,26 +551,12 @@ export class ClaudeService extends BaseService {
       }
     }
 
-    const hasInputTokens =
-      data.usage?.input_tokens !== undefined ||
-      data.usage?.cache_creation_input_tokens !== undefined ||
-      data.usage?.cache_read_input_tokens !== undefined;
+    const usage = extractClaudeUsage(data.usage);
 
     return {
       texts,
       ...(errors.some(Boolean) ? { errors } : {}),
-      ...(data.usage
-        ? {
-            usage: {
-              inputTokens: hasInputTokens
-                ? (data.usage.input_tokens ?? 0) +
-                  (data.usage.cache_creation_input_tokens ?? 0) +
-                  (data.usage.cache_read_input_tokens ?? 0)
-                : undefined,
-              outputTokens: data.usage.output_tokens,
-            },
-          }
-        : {}),
+      ...(usage ? { usage } : {}),
     };
   }
 }

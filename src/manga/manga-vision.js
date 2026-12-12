@@ -275,14 +275,13 @@
   }
 
   function openVisionCacheDb() {
+    if (typeof indexedDB === "undefined") {
+      visionDbPromise = null;
+      return Promise.resolve(null);
+    }
     if (visionDbPromise) return visionDbPromise;
     visionDbPromise = new Promise((resolve) => {
       try {
-        if (typeof indexedDB === "undefined") {
-          visionDbPromise = null;
-          resolve(null);
-          return;
-        }
         const req = indexedDB.open(IDB_NAME, 1);
         req.onupgradeneeded = () => {
           const db = req.result;
@@ -1160,6 +1159,74 @@
             errMsg = `Vision API refusal: ${msgObj.refusal.trim().slice(0, 120)}`;
           }
         }
+        const extractVisionUsage = () => {
+          const toInt = (v) =>
+            typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : null;
+          let inputTokens = null;
+          let cachedTokens = 0;
+          let outputTokens = null;
+          if (providerKind === "claude") {
+            const u = json?.usage;
+            if (u && typeof u === "object") {
+              const baseIn = toInt(u.input_tokens);
+              const cacheCreate = toInt(u.cache_creation_input_tokens) ?? 0;
+              const cacheRead = toInt(u.cache_read_input_tokens) ?? 0;
+              const outTok = toInt(u.output_tokens);
+              if (baseIn !== null || cacheCreate > 0 || cacheRead > 0 || outTok !== null) {
+                inputTokens = (baseIn ?? 0) + cacheCreate + cacheRead;
+                cachedTokens = Math.min(inputTokens, cacheRead);
+                outputTokens = outTok ?? 0;
+              }
+            }
+          } else if (providerKind === "gemini") {
+            const u = json?.usageMetadata;
+            if (u && typeof u === "object") {
+              const inTok = toInt(u.promptTokenCount);
+              const outTok = toInt(u.candidatesTokenCount);
+              const cached = toInt(u.cachedContentTokenCount) ?? 0;
+              if (inTok !== null || outTok !== null || cached > 0) {
+                inputTokens = Math.max(inTok ?? 0, cached);
+                cachedTokens = Math.min(inputTokens, cached);
+                outputTokens = outTok ?? 0;
+              }
+            }
+          } else if (providerKind === "openai-responses") {
+            const u = json?.usage;
+            if (u && typeof u === "object") {
+              const inTok = toInt(u.input_tokens);
+              const outTok = toInt(u.output_tokens);
+              const cached = toInt(u.input_tokens_details?.cached_tokens) ?? 0;
+              if (inTok !== null || outTok !== null || cached > 0) {
+                inputTokens = Math.max(inTok ?? 0, cached);
+                cachedTokens = Math.min(inputTokens, cached);
+                outputTokens = outTok ?? 0;
+              }
+            }
+          } else {
+            const u = json?.usage;
+            if (u && typeof u === "object") {
+              const inTok = toInt(u.prompt_tokens);
+              const outTok = toInt(u.completion_tokens);
+              const cached =
+                toInt(u.prompt_tokens_details?.cached_tokens) ??
+                toInt(u.prompt_cache_hit_tokens) ??
+                0;
+              if (inTok !== null || outTok !== null || cached > 0) {
+                inputTokens = Math.max(inTok ?? 0, cached);
+                cachedTokens = Math.min(inputTokens, cached);
+                outputTokens = outTok ?? 0;
+              }
+            }
+          }
+          if (inputTokens === null && outputTokens === null) return null;
+          return {
+            requests: 1,
+            inputTokens: inputTokens ?? 0,
+            cachedTokens: Math.min(inputTokens ?? 0, cachedTokens),
+            outputTokens: outputTokens ?? 0,
+          };
+        };
+        const usage = extractVisionUsage();
         return {
           ok: txt.length > 0,
           status: 200,
@@ -1169,6 +1236,7 @@
           nonRetryable,
           elapsedMs,
           errMsg: txt.length > 0 ? "" : errMsg || "Vision API returned empty content",
+          ...(usage ? { usage } : {}),
         };
       } catch (err) {
         return {
@@ -1278,7 +1346,8 @@
 
     const batchOut = [];
     const batchExtras = [];
-    if (!content) return { batchOut, batchExtras, failed: true, error: batchError };
+    const batchUsage = dRes.usage || null;
+    if (!content) return { batchOut, batchExtras, failed: true, error: batchError, usage: batchUsage };
 
     const parseOrientTag = (raw) => {
       const c = String(raw || "").trim().toUpperCase();
@@ -1367,7 +1436,7 @@
       }
     }
 
-    return { batchOut, batchExtras, failed: false, error: "" };
+    return { batchOut, batchExtras, failed: false, error: "", usage: batchUsage };
   }
 
   async function recognizeSingleRegion(regionCtx, regionBoxes, reqCtx, overlapCheck, isWebtoonSlice = false) {
@@ -1399,6 +1468,7 @@
         hadFailedBatch: !!res.failed,
         allFailed: !!res.failed,
         error: res.failed ? res.error || "Vision API request failed" : "",
+        usage: res.usage || null,
       };
     }
 
@@ -1437,12 +1507,19 @@
     let hadFailedBatch = false;
     let failedCount = 0;
     let lastError = "";
+    const sumUsage = { requests: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0 };
     for (const r of batchResults) {
       if (!r) {
         hadFailedBatch = true;
         failedCount++;
         lastError = lastError || "Vision API batch failed";
         continue;
+      }
+      if (r.usage) {
+        sumUsage.requests += r.usage.requests || 0;
+        sumUsage.inputTokens += r.usage.inputTokens || 0;
+        sumUsage.cachedTokens += r.usage.cachedTokens || 0;
+        sumUsage.outputTokens += r.usage.outputTokens || 0;
       }
       if (r.failed) {
         hadFailedBatch = true;
@@ -1480,6 +1557,7 @@
       hadFailedBatch,
       allFailed: batches.length > 0 && failedCount === batches.length,
       error: lastError,
+      usage: sumUsage.requests > 0 ? sumUsage : null,
     };
   }
 
@@ -1498,12 +1576,13 @@
 
       const visionModel = model;
 
-      // 优先查持久化缓存，命中直接返回零消耗
+      // 优先查持久化缓存，命中直接返回零消耗（强制重翻 bypassCache 时跳过读取，成功后覆写）
+      const bypassCache = Boolean(meta?.bypassCache);
       const cacheKey = computeCanvasCacheKey(ctx, boxList, visionModel, targetLang, effort, glossaryRaw);
-      const cached = await getCachedVisionResult(cacheKey);
+      const cached = bypassCache ? null : await getCachedVisionResult(cacheKey);
       if (cached) {
         pushPageMemory((cached.items || []).filter(Boolean), meta);
-        return cached;
+        return { ...cached, fromCache: true };
       }
 
       const cw = ctx.canvas.width;
@@ -1516,6 +1595,14 @@
       let hadFailedBatch = false;
       let allBatchesFailed = false;
       let lastError = "";
+      const pageUsage = { requests: 0, inputTokens: 0, cachedTokens: 0, outputTokens: 0 };
+      const addUsage = (u) => {
+        if (!u) return;
+        pageUsage.requests += u.requests || 0;
+        pageUsage.inputTokens += u.inputTokens || 0;
+        pageUsage.cachedTokens += u.cachedTokens || 0;
+        pageUsage.outputTokens += u.outputTokens || 0;
+      };
 
       // 超长条漫自动纵向分段识别（ch > cw * 2.3 && ch > 2000），防止全景压成细丝或漏翻
       if (ch > cw * 2.3 && ch > 2000) {
@@ -1644,6 +1731,7 @@
           if (res.hadFailedBatch) hadFailedBatch = true;
           if (res.allFailed) failedSliceCount++;
           if (res.error) lastError = res.error;
+          addUsage(res.usage);
           for (let k = 0; k < res.out.length; k++) {
             if (res.out[k]) out[task.origIndices[k]] = res.out[k];
           }
@@ -1671,6 +1759,7 @@
         if (res.hadFailedBatch) hadFailedBatch = true;
         if (res.allFailed) allBatchesFailed = true;
         if (res.error) lastError = res.error;
+        addUsage(res.usage);
       }
 
       const validTranslatedCount = out.filter(
@@ -1687,7 +1776,7 @@
 
       if (shouldCache) {
         pushPageMemory(cacheItems.filter(Boolean), meta);
-        setCachedVisionResult(cacheKey, cacheItems, extras).catch(() => {});
+        await setCachedVisionResult(cacheKey, cacheItems, extras).catch(() => {});
       }
       const pTag = meta && typeof meta.pageOrder === "number" && meta.pageOrder >= 0 ? `p${Math.floor(meta.pageOrder) + 1}` : "single";
       emitByokLog(
@@ -1696,16 +1785,18 @@
         `${pTag} ${cw}x${ch} boxes=${boxList.length} translated=${validTranslatedCount} extras=${extras.length} cached=${shouldCache}${hadFailedBatch ? " PARTIAL_FAIL" : ""}`
       );
 
+      const usageOut = pageUsage.requests > 0 ? pageUsage : undefined;
       if (allBatchesFailed || (hadFailedBatch && validTranslatedCount === 0 && extras.length === 0)) {
         return {
           hasKey: true,
           items: cacheItems,
           extras,
           error: lastError || "Vision API request failed",
+          ...(usageOut ? { usage: usageOut } : {}),
         };
       }
 
-      return { hasKey: true, items: cacheItems, extras };
+      return { hasKey: true, items: cacheItems, extras, ...(usageOut ? { usage: usageOut } : {}) };
     } catch (err) {
       return {
         hasKey: true,
@@ -1777,6 +1868,8 @@
       ocrTime: performance.now() - startTime,
       boxesWithText,
       ...(visionRes && visionRes.error ? { error: visionRes.error } : {}),
+      ...(visionRes && visionRes.usage ? { usage: visionRes.usage } : {}),
+      ...(visionRes && visionRes.fromCache ? { fromCache: true } : {}),
     };
   }
 

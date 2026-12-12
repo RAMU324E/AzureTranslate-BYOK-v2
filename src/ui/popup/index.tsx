@@ -609,10 +609,24 @@ export function Popup(): preact.JSX.Element {
                   />
                 )}
                 <MenuButton
+                  label={t("popup.mangaStudio")}
+                  onClick={() => {
+                    closeMoreMenu();
+                    void openExtensionPage("src/manga-studio/index.html");
+                  }}
+                />
+                <MenuButton
                   label={t("popup.translatePdf")}
                   onClick={() => {
                     closeMoreMenu();
                     void openExtensionPage("src/pdf/index.html");
+                  }}
+                />
+                <MenuButton
+                  label={t("popup.translateEpub")}
+                  onClick={() => {
+                    closeMoreMenu();
+                    void openExtensionPage("src/epub/index.html");
                   }}
                 />
                 <MenuButton

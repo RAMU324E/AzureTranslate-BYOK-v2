@@ -17,6 +17,11 @@ import { loadConfig } from "../shared/config";
 import { translationCache, type TranslationCacheKey } from "./cache";
 import type { TranslationCache } from "./cache";
 import {
+  recordLocalCacheHit,
+  recordUsage,
+  type UsageScene,
+} from "./usage-stats";
+import {
   TranslateError,
   serializeTranslateError,
   type ServiceTranslateResult,
@@ -62,6 +67,7 @@ export interface TranslateParagraphsRequest {
   glossary?: GlossaryEntry[];
   context?: TranslationContext;
   promptPreset?: ConcretePromptPresetId;
+  scene?: UsageScene;
   onPartial?(serviceId: string, text: string): void | Promise<void>;
   onResult(batchResults: ParagraphTranslationResult[]): void | Promise<void>;
   signal?: AbortSignal;
@@ -106,6 +112,20 @@ function isCacheableTranslation(
     return false;
   }
   return true;
+}
+
+function inferUsageScene(
+  scene?: UsageScene,
+  requestId?: string,
+): UsageScene {
+  if (scene) return scene;
+  if (requestId) {
+    if (/^pdf[-:]/i.test(requestId)) return "pdf";
+    if (/^epub[-:]/i.test(requestId)) return "epub";
+    if (/^(?:sub|subtitle)[-:]/i.test(requestId)) return "subtitle";
+    if (/^manga[-:]/i.test(requestId)) return "manga";
+  }
+  return "web";
 }
 
 function cancellationError(serviceId?: string): TranslateError {
@@ -390,6 +410,7 @@ export class TranslationScheduler {
         glossary: request.glossary,
         context: request.context,
         promptPreset: request.promptPreset,
+        scene: request.scene,
         onResult: (results) => {
           for (const result of results) delivered.add(result.id);
           emit({
@@ -523,7 +544,15 @@ export class TranslationScheduler {
           misses.push(item);
         }
       });
-      if (hits.length) await request.onResult(hits);
+      const usageScene = inferUsageScene(request.scene, request.requestId);
+      if (hits.length) {
+        recordLocalCacheHit({
+          serviceId: primary.id,
+          scene: usageScene,
+          count: hits.length,
+        });
+        await request.onResult(hits);
+      }
 
       const orderedMisses = misses
         .map((item, index) => ({ item, index }))
@@ -727,11 +756,19 @@ export class TranslationScheduler {
     texts: string[],
     request: Pick<
       TranslateParagraphsRequest,
-      "from" | "to" | "glossary" | "context" | "promptPreset" | "onPartial"
+      | "from"
+      | "to"
+      | "glossary"
+      | "context"
+      | "promptPreset"
+      | "onPartial"
+      | "scene"
+      | "requestId"
     >,
     priority: boolean,
     signal: AbortSignal,
   ): Promise<BatchValue[]> {
+    const usageScene = inferUsageScene(request.scene, request.requestId);
     const call = async (callTexts: string[]): Promise<BatchValue[]> => {
       // Deduplicate identical strings within one batch so each unique text is translated once.
       const uniqueTexts: string[] = [];
@@ -771,6 +808,16 @@ export class TranslationScheduler {
           priority,
           signal,
         );
+        if (result.usage) {
+          recordUsage({
+            serviceId: service.id,
+            scene: usageScene,
+            inputTokens: result.usage.inputTokens,
+            cachedTokens: result.usage.cachedTokens,
+            outputTokens: result.usage.outputTokens,
+            requests: 1,
+          });
+        }
         if (signal.aborted) throw cancellationError(service.id);
         const unpacked = unpackResult(result, uniqueTexts.length, service.id);
         return mapping.map((uniqueIndex) => unpacked[uniqueIndex]!);

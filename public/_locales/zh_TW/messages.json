@@ -1,0 +1,53 @@
+{
+  "extName": {
+    "message": "譯 BYOK"
+  },
+  "extDesc": {
+    "message": "開源 BYOK 雙語網頁、漫畫/圖片、PDF 與影片字幕翻譯外掛"
+  },
+  "cmdToggleTranslatePage": {
+    "message": "翻譯 / 還原目前頁面"
+  },
+  "cmdToggleTranslateWholePage": {
+    "message": "翻譯 / 還原整個頁面"
+  },
+  "cmdToggleOnlyTranslation": {
+    "message": "切換雙語 / 僅譯文"
+  },
+  "cmdToggleMangaChapter": {
+    "message": "翻譯 / 還原目前漫畫章節"
+  },
+  "cmdTranslateInputBox": {
+    "message": "翻譯目前輸入框"
+  },
+  "cmdToggleSidePanel": {
+    "message": "開啟側邊欄翻譯"
+  },
+  "cmdToggleHoverDirect": {
+    "message": "切換滑鼠懸停直接翻譯"
+  },
+  "cmdOpenAiWriting": {
+    "message": "開啟 AI 寫作助手"
+  },
+  "ctxTogglePage": {
+    "message": "翻譯網頁 / 顯示原文"
+  },
+  "ctxTranslateSelection": {
+    "message": "翻譯選取文字"
+  },
+  "ctxTranslateInput": {
+    "message": "翻譯目前輸入框"
+  },
+  "ctxOpenSidePanel": {
+    "message": "開啟側邊欄翻譯"
+  },
+  "ctxTranslateImage": {
+    "message": "翻譯圖片 / 還原圖片"
+  },
+  "ctxForceRetranslateImage": {
+    "message": "強制重譯此圖（跳過快取）"
+  },
+  "ctxOptions": {
+    "message": "擴充功能設定"
+  }
+}

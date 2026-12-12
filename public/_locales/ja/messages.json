@@ -1,0 +1,53 @@
+{
+  "extName": {
+    "message": "訳 BYOK"
+  },
+  "extDesc": {
+    "message": "オープンソース BYOK 対訳ウェブ・漫画/画像・PDF・動画字幕翻訳拡張機能"
+  },
+  "cmdToggleTranslatePage": {
+    "message": "現在のページを翻訳 / 原文に戻す"
+  },
+  "cmdToggleTranslateWholePage": {
+    "message": "ページ全体を翻訳 / 原文に戻す"
+  },
+  "cmdToggleOnlyTranslation": {
+    "message": "対訳 / 訳文のみを切り替え"
+  },
+  "cmdToggleMangaChapter": {
+    "message": "現在の漫画チャプターを翻訳 / 原文に戻す"
+  },
+  "cmdTranslateInputBox": {
+    "message": "アクティブな入力欄を翻訳"
+  },
+  "cmdToggleSidePanel": {
+    "message": "サイドパネル翻訳を開く"
+  },
+  "cmdToggleHoverDirect": {
+    "message": "ホバー直接翻訳を切り替え"
+  },
+  "cmdOpenAiWriting": {
+    "message": "AI ライティングを開く"
+  },
+  "ctxTogglePage": {
+    "message": "ページを翻訳 / 原文を表示"
+  },
+  "ctxTranslateSelection": {
+    "message": "選択テキストを翻訳"
+  },
+  "ctxTranslateInput": {
+    "message": "アクティブな入力欄を翻訳"
+  },
+  "ctxOpenSidePanel": {
+    "message": "サイドパネル翻訳を開く"
+  },
+  "ctxTranslateImage": {
+    "message": "画像を翻訳 / 原文に戻す"
+  },
+  "ctxForceRetranslateImage": {
+    "message": "この画像を強制再翻訳（キャッシュ無視）"
+  },
+  "ctxOptions": {
+    "message": "拡張機能の設定"
+  }
+}

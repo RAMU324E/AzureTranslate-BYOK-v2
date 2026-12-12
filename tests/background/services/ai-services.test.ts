@@ -427,7 +427,11 @@ describe("phase-3 AI services", () => {
       new AbortController().signal,
     );
     expect(res1.texts).toEqual(["你好"]);
-    expect(res1.usage).toEqual({ inputTokens: 412, outputTokens: 8 });
+    expect(res1.usage).toEqual({
+      inputTokens: 412,
+      cachedTokens: 400,
+      outputTokens: 8,
+    });
     expect(calls[0]).toMatchObject({
       model: "claude-sonnet-4-6",
       max_tokens: 6144,

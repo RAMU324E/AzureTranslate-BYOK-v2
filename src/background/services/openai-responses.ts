@@ -3,6 +3,7 @@ import type {
   RateLimit,
   ReasoningEffort,
   TranslateRequest,
+  TranslationUsage,
 } from "../../shared/types";
 import { assistantConversation, assistantInstruction } from "./assistant";
 import {
@@ -61,13 +62,75 @@ interface ResponsesOutputItem {
   content?: ResponsesOutputPart[];
 }
 
+interface ResponsesUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  input_tokens_details?: {
+    cached_tokens?: number;
+  };
+}
+
 interface ResponsesApiPayload {
   status?: string;
   error?: { code?: string; message?: string } | null;
   incomplete_details?: { reason?: string } | null;
   output_text?: unknown;
   output?: ResponsesOutputItem[];
-  usage?: { input_tokens?: number; output_tokens?: number };
+  usage?: ResponsesUsage;
+}
+
+function finiteNonNegInt(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : undefined;
+}
+
+function mergeResponsesUsage(
+  target: ResponsesUsage,
+  source?: ResponsesUsage,
+): void {
+  if (!source) return;
+  const input = finiteNonNegInt(source.input_tokens);
+  if (input !== undefined) {
+    target.input_tokens = Math.max(target.input_tokens ?? 0, input);
+  }
+  const output = finiteNonNegInt(source.output_tokens);
+  if (output !== undefined) {
+    target.output_tokens = Math.max(target.output_tokens ?? 0, output);
+  }
+  const cached = finiteNonNegInt(source.input_tokens_details?.cached_tokens);
+  if (cached !== undefined) {
+    target.input_tokens_details = {
+      cached_tokens: Math.max(
+        target.input_tokens_details?.cached_tokens ?? 0,
+        cached,
+      ),
+    };
+  }
+}
+
+function extractResponsesUsage(
+  raw?: ResponsesUsage,
+): TranslationUsage | undefined {
+  if (!raw) return undefined;
+  const rawInput = finiteNonNegInt(raw.input_tokens);
+  const rawOutput = finiteNonNegInt(raw.output_tokens);
+  const rawCached = finiteNonNegInt(raw.input_tokens_details?.cached_tokens);
+  if (
+    rawInput === undefined &&
+    rawOutput === undefined &&
+    rawCached === undefined
+  ) {
+    return undefined;
+  }
+  const inputTokens = rawInput ?? rawCached ?? 0;
+  const cachedTokens =
+    rawCached !== undefined ? Math.min(rawCached, inputTokens) : undefined;
+  return {
+    inputTokens,
+    outputTokens: rawOutput ?? 0,
+    ...(cachedTokens !== undefined ? { cachedTokens } : {}),
+  };
 }
 
 function mapResponsesReasoningEffort(
@@ -138,6 +201,10 @@ export class OpenAIResponsesService extends BaseService {
   private readonly timeoutMs: number;
   private readonly stream: boolean;
   private readonly reasoningEffort?: ReasoningEffort;
+  private readonly assistantUsage = new WeakMap<
+    AssistantRequest,
+    TranslationUsage
+  >();
   readonly onPartial?: (
     request: AssistantRequest,
     emitCumulativeText: (text: string) => void,
@@ -224,6 +291,7 @@ export class OpenAIResponsesService extends BaseService {
     useStream = this.stream,
   ): Promise<{ content: string; data: ResponsesApiPayload }> {
     if (useStream) {
+      const streamUsage: ResponsesUsage = {};
       const content = await readSse(
         response,
         this.id,
@@ -235,9 +303,11 @@ export class OpenAIResponsesService extends BaseService {
               message?: string;
               code?: string;
               error?: { code?: string; message?: string };
+              usage?: ResponsesUsage;
               response?: {
                 error?: { code?: string; message?: string };
                 incomplete_details?: { reason?: string };
+                usage?: ResponsesUsage;
               };
             };
             if (chunk.type === "response.refusal.delta") {
@@ -293,6 +363,15 @@ export class OpenAIResponsesService extends BaseService {
               );
             }
             if (
+              (chunk.type === "response.completed" ||
+                chunk.type === "response.done") &&
+              chunk.response?.usage
+            ) {
+              mergeResponsesUsage(streamUsage, chunk.response.usage);
+            } else if (chunk.usage) {
+              mergeResponsesUsage(streamUsage, chunk.usage);
+            }
+            if (
               chunk.type === "response.output_text.delta" &&
               typeof chunk.delta === "string"
             ) {
@@ -310,7 +389,7 @@ export class OpenAIResponsesService extends BaseService {
         },
         { ...options, signal, idleTimeoutMs: this.timeoutMs },
       );
-      return { content, data: {} };
+      return { content, data: { usage: streamUsage } };
     }
 
     const data = (await parseJsonResponse(
@@ -357,11 +436,20 @@ export class OpenAIResponsesService extends BaseService {
     return this.runAssistant(request, signal);
   }
 
+  consumeAssistantUsage(
+    request: AssistantRequest,
+  ): TranslationUsage | undefined {
+    const usage = this.assistantUsage.get(request);
+    if (usage) this.assistantUsage.delete(request);
+    return usage;
+  }
+
   private async runAssistant(
     request: AssistantRequest,
     signal: AbortSignal,
     options?: TranslationStreamOptions,
   ): Promise<string> {
+    this.assistantUsage.delete(request);
     const useStream = Boolean(options?.onPartial || this.stream);
     const isReasoningModel = isOpenAiReasoningModel(this.model);
     const mappedEffort = mapResponsesReasoningEffort(this.reasoningEffort);
@@ -385,12 +473,14 @@ export class OpenAIResponsesService extends BaseService {
     };
 
     const response = await this.postWithReasoningFallback(body, signal);
-    const { content } = await this.readResponseText(
+    const { content, data } = await this.readResponseText(
       response,
       signal,
       options,
       useStream,
     );
+    const usage = extractResponsesUsage(data.usage);
+    if (usage) this.assistantUsage.set(request, usage);
     if (matchesRefusal(content, this.refusalPatterns)) {
       throw new TranslateError(
         "refused",
@@ -472,14 +562,7 @@ export class OpenAIResponsesService extends BaseService {
       }
     }
 
-    const usage =
-      data.usage?.input_tokens !== undefined ||
-      data.usage?.output_tokens !== undefined
-        ? {
-            inputTokens: data.usage.input_tokens ?? 0,
-            outputTokens: data.usage.output_tokens ?? 0,
-          }
-        : undefined;
+    const usage = extractResponsesUsage(data.usage);
 
     return {
       texts,

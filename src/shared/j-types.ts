@@ -72,3 +72,33 @@ export interface ResolvedPageBehavior {
   mode: TranslationMode;
   theme: string;
 }
+
+declare module "./types" {
+  interface TranslationUsage {
+    cachedTokens?: number;
+  }
+}
+
+export type UsageScene =
+  | "web"
+  | "manga"
+  | "subtitle"
+  | "pdf"
+  | "epub"
+  | "assistant";
+
+export interface UsageBucket {
+  requests: number;
+  inputTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
+  localCacheHits: number;
+}
+
+export interface DailyUsageStats {
+  total: UsageBucket;
+  byService: Record<string, UsageBucket>;
+  byScene: Partial<Record<UsageScene, UsageBucket>>;
+}
+
+export type UsageStatsMap = Record<string, DailyUsageStats>;

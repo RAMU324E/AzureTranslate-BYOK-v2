@@ -30,6 +30,12 @@ export default defineConfig({
         subtitleFile: fileURLToPath(
           new URL("./src/subtitle-file/index.html", import.meta.url),
         ),
+        mangaStudio: fileURLToPath(
+          new URL("./src/manga-studio/index.html", import.meta.url),
+        ),
+        epub: fileURLToPath(
+          new URL("./src/epub/index.html", import.meta.url),
+        ),
         offscreen: fileURLToPath(
           new URL("./src/offscreen/offscreen.html", import.meta.url),
         ),

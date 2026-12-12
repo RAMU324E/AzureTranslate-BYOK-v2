@@ -198,6 +198,17 @@ export function MangaPanel({
       <Card
         title={t("manga.engineTitle")}
         subtitle={t("manga.engineSubtitle")}
+        actions={
+          <Button
+            onClick={() =>
+              void browser.tabs.create({
+                url: browser.runtime.getURL("src/manga-studio/index.html"),
+              })
+            }
+          >
+            {t("manga.openStudio")}
+          </Button>
+        }
       >
         <div class="setting-rows">
           <div class="setting-row">

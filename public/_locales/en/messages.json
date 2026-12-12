@@ -44,6 +44,9 @@
   "ctxTranslateImage": {
     "message": "Translate / Restore image"
   },
+  "ctxForceRetranslateImage": {
+    "message": "Force re-translate image (bypass cache)"
+  },
   "ctxOptions": {
     "message": "Extension settings"
   }

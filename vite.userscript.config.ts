@@ -6,7 +6,7 @@ const USERSCRIPT_HEADER = `// ==UserScript==
 // @name         译 BYOK — 双语网页翻译
 // @name:en      BYOK Translate — Bilingual Web Translator
 // @namespace    https://github.com/byok-translate
-// @version      0.2.5
+// @version      0.3.0
 // @description  在网页原文旁显示双语译文
 // @description:en Show bilingual translations beside the original page text
 // @match        http://*/*

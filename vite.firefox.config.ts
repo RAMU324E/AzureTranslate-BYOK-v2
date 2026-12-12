@@ -173,6 +173,12 @@ export default defineConfig(async (env) => {
           subtitleFile: fileURLToPath(
             new URL("./src/subtitle-file/index.html", import.meta.url),
           ),
+          mangaStudio: fileURLToPath(
+            new URL("./src/manga-studio/index.html", import.meta.url),
+          ),
+          epub: fileURLToPath(
+            new URL("./src/epub/index.html", import.meta.url),
+          ),
           ...(sidePanelPath
             ? {
                 sidePanel: fileURLToPath(

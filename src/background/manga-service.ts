@@ -22,9 +22,12 @@ import {
 } from "../shared/byok-debug";
 import { getPreset } from "./services/presets";
 import { i18nText } from "./context-menus";
+import { recordLocalCacheHit, recordUsage } from "./usage-stats";
 
 const OFFSCREEN_PATH = "src/offscreen/offscreen.html";
 const MANGA_CONTEXT_MENU_ID = "byok-translate-image";
+const MANGA_FORCE_RETRANSLATE_CONTEXT_MENU_ID =
+  "byok_force_retranslate_manga_image";
 const DYNAMIC_DNR_MIN = 9501;
 const DYNAMIC_DNR_MAX = 9530;
 const BG_MANGA_CACHE_TTL_MS = 30 * 60 * 1000;
@@ -41,6 +44,14 @@ interface BgMangaTranslateResult {
   dataUrl?: string;
   error?: string;
   translatedCount?: number;
+  editableBoxes?: Array<Record<string, unknown>>;
+  usage?: {
+    requests?: number;
+    inputTokens?: number;
+    cachedTokens?: number;
+    outputTokens?: number;
+  };
+  fromCache?: boolean;
 }
 
 interface BgMangaCacheEntry {
@@ -267,6 +278,7 @@ async function sendOffscreenMessage<T>(
 }
 
 export interface ResolvedVisionConfig {
+  serviceId?: string;
   providerKind: "openai-compatible" | "openai-responses" | "claude" | "gemini";
   apiUrl: string;
   key: string;
@@ -383,6 +395,7 @@ export function resolveVisionConfig(config: Config): ResolvedVisionConfig | null
   if (kind === "claude") {
     const model = chosenSvc.model?.trim() || "claude-sonnet-4-20250514";
     return {
+      serviceId: chosenId,
       providerKind: "claude",
       apiUrl: joinClaudeEndpoint(chosenSvc.baseUrl),
       key: chosenSvc.apiKey?.trim() || "",
@@ -396,6 +409,7 @@ export function resolveVisionConfig(config: Config): ResolvedVisionConfig | null
   if (kind === "gemini") {
     const model = chosenSvc.model?.trim() || "gemini-2.5-flash";
     return {
+      serviceId: chosenId,
       providerKind: "gemini",
       apiUrl: joinGeminiEndpoint(chosenSvc.baseUrl, model),
       key: chosenSvc.apiKey?.trim() || "",
@@ -411,6 +425,7 @@ export function resolveVisionConfig(config: Config): ResolvedVisionConfig | null
       chosenSvc.baseUrl?.trim() || "https://api.openai.com/v1";
     const model = chosenSvc.model?.trim() || "gpt-5-mini";
     return {
+      serviceId: chosenId,
       providerKind: "openai-responses",
       apiUrl: joinOpenAiResponsesEndpoint(baseUrl, chosenSvc.apiPath),
       key: chosenSvc.apiKey?.trim() || "",
@@ -432,6 +447,7 @@ export function resolveVisionConfig(config: Config): ResolvedVisionConfig | null
     "gpt-4o-mini";
 
   return {
+    serviceId: chosenId,
     providerKind: "openai-compatible",
     apiUrl: joinOpenAiEndpoint(baseUrl, chosenSvc.apiPath),
     key: chosenSvc.apiKey?.trim() || "",
@@ -684,44 +700,60 @@ let contextMenuRegisterChain: Promise<void> = Promise.resolve();
 export function registerMangaContextMenu(): Promise<void> {
   contextMenuRegisterChain = contextMenuRegisterChain
     .catch(() => undefined)
-    .then(
-      () =>
-        new Promise<void>((resolve) => {
-          try {
-            if (!chrome.contextMenus?.create) {
+    .then(async () => {
+      try {
+        if (!chrome.contextMenus?.create) return;
+        const removeMenuItem = (id: string): Promise<void> =>
+          new Promise<void>((resolve) => {
+            if (typeof chrome.contextMenus.remove !== "function") {
               resolve();
               return;
             }
-            const createItem = () => {
-              try {
-                chrome.contextMenus.create(
-                  {
-                    id: MANGA_CONTEXT_MENU_ID,
-                    title: i18nText("ctxTranslateImage", "翻译图片 / 还原图片"),
-                    contexts: ["image"],
-                  },
-                  () => {
-                    void chrome.runtime?.lastError;
-                    resolve();
-                  },
-                );
-              } catch {
-                resolve();
-              }
-            };
-            if (typeof chrome.contextMenus.remove === "function") {
-              chrome.contextMenus.remove(MANGA_CONTEXT_MENU_ID, () => {
+            try {
+              chrome.contextMenus.remove(id, () => {
                 void chrome.runtime?.lastError;
-                createItem();
+                resolve();
               });
-            } else {
-              createItem();
+            } catch {
+              resolve();
             }
-          } catch {
-            resolve();
-          }
-        }),
-    );
+          });
+        const createMenuItem = (
+          props: Parameters<typeof chrome.contextMenus.create>[0],
+        ): Promise<void> =>
+          new Promise<void>((resolve) => {
+            try {
+              chrome.contextMenus.create(props, () => {
+                void chrome.runtime?.lastError;
+                resolve();
+              });
+            } catch {
+              resolve();
+            }
+          });
+
+        const menuDefs: Array<Parameters<typeof chrome.contextMenus.create>[0]> = [
+          {
+            id: MANGA_CONTEXT_MENU_ID,
+            title: i18nText("ctxTranslateImage", "翻译图片 / 还原图片"),
+            contexts: ["image"],
+          },
+          {
+            id: MANGA_FORCE_RETRANSLATE_CONTEXT_MENU_ID,
+            title: i18nText(
+              "ctxForceRetranslateImage",
+              "强制重翻此图（跳过缓存）",
+            ),
+            contexts: ["image"],
+          },
+        ];
+
+        await Promise.all(menuDefs.map((def) => removeMenuItem(def.id!)));
+        await Promise.all(menuDefs.map((def) => createMenuItem(def)));
+      } catch {
+        // ignore
+      }
+    });
   return contextMenuRegisterChain;
 }
 
@@ -735,11 +767,20 @@ export function registerMangaBackgroundHandlers(): void {
         srcUrl?: string;
         frameId?: number;
       };
-      if (clickInfo.menuItemId !== MANGA_CONTEXT_MENU_ID || !tab?.id) return;
-      const payload = {
-        type: "byok_context_translate_image",
-        srcUrl: clickInfo.srcUrl || "",
-      };
+      const isNormal = clickInfo.menuItemId === MANGA_CONTEXT_MENU_ID;
+      const isForce =
+        clickInfo.menuItemId === MANGA_FORCE_RETRANSLATE_CONTEXT_MENU_ID;
+      if ((!isNormal && !isForce) || !tab?.id) return;
+      const payload = isForce
+        ? {
+            type: "byok_context_translate_image",
+            srcUrl: clickInfo.srcUrl || "",
+            bypassCache: true,
+          }
+        : {
+            type: "byok_context_translate_image",
+            srcUrl: clickInfo.srcUrl || "",
+          };
       const options =
         typeof clickInfo.frameId === "number"
           ? { frameId: clickInfo.frameId }
@@ -787,26 +828,37 @@ export function registerMangaBackgroundHandlers(): void {
             fontScale: config.manga.fontScale ?? 1.0,
           };
 
+          const bypassCache = Boolean(raw.bypassCache);
+          const includeEditableData = Boolean(raw.includeEditableData);
           const isIncognito = Boolean(
             (sender.tab as { incognito?: boolean } | undefined)?.incognito,
           );
           const cacheKey = isIncognito
             ? ""
             : buildBgMangaCacheKey(imageUrl, visionCfg, renderOpts);
-          if (cacheKey) {
+          if (cacheKey && !bypassCache) {
             const cached = getBgMangaCachedResult(cacheKey);
-            if (cached) {
+            if (cached && (!includeEditableData || Array.isArray(cached.editableBoxes))) {
+              if (!isIncognito) {
+                recordLocalCacheHit({
+                  serviceId: visionCfg.serviceId || visionCfg.providerKind,
+                  scene: "manga",
+                  count: 1,
+                });
+              }
               return cached;
             }
-            const existingInFlight = bgMangaInFlight.get(cacheKey);
-            if (existingInFlight) {
-              try {
-                const joined = await existingInFlight;
-                if (joined.ok || !imageDataUrl) {
-                  return joined;
+            if (!includeEditableData) {
+              const existingInFlight = bgMangaInFlight.get(cacheKey);
+              if (existingInFlight) {
+                try {
+                  const joined = await existingInFlight;
+                  if (joined.ok || !imageDataUrl) {
+                    return joined;
+                  }
+                } catch (err) {
+                  if (!imageDataUrl) throw err;
                 }
-              } catch (err) {
-                if (!imageDataUrl) throw err;
               }
             }
           }
@@ -828,21 +880,43 @@ export function registerMangaBackgroundHandlers(): void {
               imageDataUrl,
               visionCfg,
               renderOpts,
+              ...(bypassCache ? { bypassCache: true } : {}),
+              ...(includeEditableData ? { includeEditableData: true } : {}),
               meta: {
                 pageUrl: pageReferer,
                 pageOrder:
                   typeof raw.pageOrder === "number" ? raw.pageOrder : -1,
+                ...(bypassCache ? { bypassCache: true } : {}),
               },
             });
             const finalRes =
               res ?? { ok: false, error: "Offscreen returned empty response" };
+            if (!isIncognito) {
+              const usageSvcId = visionCfg.serviceId || visionCfg.providerKind;
+              if (finalRes.fromCache) {
+                recordLocalCacheHit({
+                  serviceId: usageSvcId,
+                  scene: "manga",
+                  count: 1,
+                });
+              } else if (finalRes.usage) {
+                recordUsage({
+                  serviceId: usageSvcId,
+                  scene: "manga",
+                  requests: finalRes.usage.requests ?? 1,
+                  inputTokens: finalRes.usage.inputTokens ?? 0,
+                  cachedTokens: finalRes.usage.cachedTokens ?? 0,
+                  outputTokens: finalRes.usage.outputTokens ?? 0,
+                });
+              }
+            }
             if (cacheKey) {
               setBgMangaCachedResult(cacheKey, finalRes, reqGen);
             }
             return finalRes;
           };
 
-          if (cacheKey) {
+          if (cacheKey && !bypassCache && !includeEditableData) {
             const task = runTranslate().finally(() => {
               if (bgMangaInFlight.get(cacheKey) === task) {
                 bgMangaInFlight.delete(cacheKey);

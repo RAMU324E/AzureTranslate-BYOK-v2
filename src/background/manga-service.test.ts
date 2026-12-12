@@ -337,4 +337,162 @@ describe("manga-service background cache & in-flight deduplication", () => {
       vi.useRealTimers();
     }
   });
+
+  it("bypasses background cache and non-bypass in-flight dedup when bypassCache is true, forwards bypassCache to offscreen, overwrites cache, and routes force-retranslate context menu", async () => {
+    const createMock = (
+      globalThis as unknown as {
+        chrome: {
+          contextMenus: {
+            create: ReturnType<typeof vi.fn>;
+            onClicked: { addListener: ReturnType<typeof vi.fn> };
+          };
+        };
+      }
+    ).chrome.contextMenus.create;
+    const onClickedAdd = (
+      globalThis as unknown as {
+        chrome: {
+          contextMenus: {
+            onClicked: { addListener: ReturnType<typeof vi.fn> };
+          };
+        };
+      }
+    ).chrome.contextMenus.onClicked.addListener;
+
+    await vi.waitFor(() => expect(createMock).toHaveBeenCalledTimes(2));
+    expect(
+      createMock.mock.calls.some(
+        (call) => call[0]?.id === "byok_force_retranslate_manga_image",
+      ),
+    ).toBe(true);
+
+    const onClickedHandler = onClickedAdd.mock.calls[0]?.[0] as (
+      info: { menuItemId: string; srcUrl?: string; frameId?: number },
+      tab?: { id?: number },
+    ) => void;
+    const polyfill = (await import("webextension-polyfill")).default;
+    const tabsSend = polyfill.tabs.sendMessage as ReturnType<typeof vi.fn>;
+    tabsSend.mockClear();
+    onClickedHandler(
+      {
+        menuItemId: "byok_force_retranslate_manga_image",
+        srcUrl: "https://cdn.test/force-p1.jpg",
+        frameId: 0,
+      },
+      { id: 77 },
+    );
+    await vi.waitFor(() => expect(tabsSend).toHaveBeenCalledTimes(1));
+    expect(tabsSend).toHaveBeenCalledWith(
+      77,
+      {
+        type: "byok_context_translate_image",
+        srcUrl: "https://cdn.test/force-p1.jpg",
+        bypassCache: true,
+      },
+      { frameId: 0 },
+    );
+
+    // 1. Seed background cache via normal request
+    offscreenSendMock.mockResolvedValueOnce({
+      ok: true,
+      dataUrl: "data:image/webp;base64,CACHED_V1",
+      translatedCount: 2,
+    });
+    const r1 = await dispatch({
+      type: "byok_translate_manga_image",
+      imageUrl: "https://cdn.test/bypass-page.jpg",
+      imageDataUrl: "data:image/png;base64,ORIG",
+      pageUrl: "https://cdn.test/ch1",
+      pageOrder: 1,
+    });
+    expect(r1.dataUrl).toBe("data:image/webp;base64,CACHED_V1");
+    expect(offscreenSendMock).toHaveBeenCalledTimes(1);
+
+    // 2. Normal request hits cache
+    const r2 = await dispatch({
+      type: "byok_translate_manga_image",
+      imageUrl: "https://cdn.test/bypass-page.jpg",
+      imageDataUrl: "data:image/png;base64,ORIG",
+      pageUrl: "https://cdn.test/ch1",
+      pageOrder: 1,
+    });
+    expect(r2.dataUrl).toBe("data:image/webp;base64,CACHED_V1");
+    expect(offscreenSendMock).toHaveBeenCalledTimes(1);
+
+    // 3. bypassCache: true skips bg cache, forwards bypassCache: true to offscreen, and overwrites cache
+    offscreenSendMock.mockResolvedValueOnce({
+      ok: true,
+      dataUrl: "data:image/webp;base64,FRESH_V2",
+      translatedCount: 3,
+    });
+    const rForce = await dispatch({
+      type: "byok_translate_manga_image",
+      imageUrl: "https://cdn.test/bypass-page.jpg",
+      imageDataUrl: "data:image/png;base64,ORIG",
+      pageUrl: "https://cdn.test/ch1",
+      pageOrder: -1,
+      bypassCache: true,
+    });
+    expect(rForce.dataUrl).toBe("data:image/webp;base64,FRESH_V2");
+    expect(offscreenSendMock).toHaveBeenCalledTimes(2);
+    expect(offscreenSendMock.mock.calls[1]?.[0]).toMatchObject({
+      type: "byok_offscreen_translate_manga",
+      bypassCache: true,
+      meta: { bypassCache: true },
+    });
+
+    // 4. Subsequent normal request receives the overwritten FRESH_V2 without calling offscreen
+    const r3 = await dispatch({
+      type: "byok_translate_manga_image",
+      imageUrl: "https://cdn.test/bypass-page.jpg",
+      imageDataUrl: "data:image/png;base64,ORIG",
+      pageUrl: "https://cdn.test/ch1",
+      pageOrder: 1,
+    });
+    expect(r3.dataUrl).toBe("data:image/webp;base64,FRESH_V2");
+    expect(offscreenSendMock).toHaveBeenCalledTimes(2);
+
+    // 5. bypassCache: true does NOT coalesce onto an existing non-bypass in-flight job
+    let resolveInFlight!: (v: unknown) => void;
+    offscreenSendMock
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveInFlight = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({
+        ok: true,
+        dataUrl: "data:image/webp;base64,BYPASS_INDEPENDENT",
+        translatedCount: 2,
+      });
+
+    const pNormal = dispatch({
+      type: "byok_translate_manga_image",
+      imageUrl: "https://cdn.test/inflight-page.jpg",
+      imageDataUrl: "data:image/png;base64,ORIG2",
+      pageUrl: "https://cdn.test/ch1",
+      pageOrder: 2,
+    });
+    await vi.waitFor(() => expect(offscreenSendMock).toHaveBeenCalledTimes(3));
+
+    const rBypassInflight = await dispatch({
+      type: "byok_translate_manga_image",
+      imageUrl: "https://cdn.test/inflight-page.jpg",
+      imageDataUrl: "data:image/png;base64,ORIG2",
+      pageUrl: "https://cdn.test/ch1",
+      pageOrder: -1,
+      bypassCache: true,
+    });
+    expect(rBypassInflight.dataUrl).toBe("data:image/webp;base64,BYPASS_INDEPENDENT");
+    expect(offscreenSendMock).toHaveBeenCalledTimes(4);
+
+    resolveInFlight({
+      ok: true,
+      dataUrl: "data:image/webp;base64,NORMAL_DONE",
+      translatedCount: 1,
+    });
+    const rNormal = await pNormal;
+    expect(rNormal.dataUrl).toBe("data:image/webp;base64,NORMAL_DONE");
+  });
 });

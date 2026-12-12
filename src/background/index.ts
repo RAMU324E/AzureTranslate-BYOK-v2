@@ -25,7 +25,13 @@ import {
   resolvePromptPreset,
 } from "../shared/prompt-presets";
 import { sendTabMessageWithRecover } from "../shared/tab-messaging";
-import type { Config, ConfigPatch, Rule, ServiceConfig } from "../shared/types";
+import type {
+  Config,
+  ConfigPatch,
+  Rule,
+  ServiceConfig,
+  TranslationUsage,
+} from "../shared/types";
 import {
   clearRecentTranslationCache,
   clearTranslationCache,
@@ -56,6 +62,7 @@ import {
 import { buildTranslateInstruction } from "./services/assistant";
 import { TranslateError, type TranslationService } from "./services/base";
 import { runServiceTest } from "./service-test";
+import { clearUsageStats, getUsageStats, recordUsage } from "./usage-stats";
 
 interface NativeSidePanelApi {
   open(options: { tabId: number }): Promise<void>;
@@ -394,6 +401,27 @@ function senderHostname(url?: string): string {
   }
 }
 
+function recordAssistantServiceUsage(
+  service: TranslationService,
+  request: AssistantRequest,
+): void {
+  const consumer = service as TranslationService & {
+    consumeAssistantUsage?: (
+      req: AssistantRequest,
+    ) => TranslationUsage | undefined;
+  };
+  const usage = consumer.consumeAssistantUsage?.(request);
+  if (!usage) return;
+  recordUsage({
+    serviceId: request.service,
+    scene: "assistant",
+    inputTokens: usage.inputTokens,
+    cachedTokens: usage.cachedTokens,
+    outputTokens: usage.outputTokens,
+    requests: 1,
+  });
+}
+
 async function runAssistantRequest(
   request: AssistantRequest,
   signal = new AbortController().signal,
@@ -417,6 +445,16 @@ async function runAssistantRequest(
       },
       signal,
     );
+    if (result.usage) {
+      recordUsage({
+        serviceId: request.service,
+        scene: "assistant",
+        inputTokens: result.usage.inputTokens,
+        cachedTokens: result.usage.cachedTokens,
+        outputTokens: result.usage.outputTokens,
+        requests: 1,
+      });
+    }
     const error = result.errors?.[0];
     if (error) {
       throw new TranslateError("unknown", error.message, {
@@ -433,7 +471,9 @@ async function runAssistantRequest(
       { serviceId: request.service, retryable: false },
     );
   }
-  return service.completePrompt(request, signal);
+  const text = await service.completePrompt(request, signal);
+  recordAssistantServiceUsage(service, request);
+  return text;
 }
 
 async function testService(serviceId: string, unsavedConfig?: ServiceConfig) {
@@ -526,6 +566,20 @@ browser.runtime.onMessage.addListener(
           return { cleared };
         });
       }
+      case "getUsageStats":
+        if (!isExtPage) {
+          return Promise.reject(
+            new Error("getUsageStats is restricted to extension pages."),
+          );
+        }
+        return getUsageStats();
+      case "clearUsageStats":
+        if (!isExtPage) {
+          return Promise.reject(
+            new Error("clearUsageStats is restricted to extension pages."),
+          );
+        }
+        return clearUsageStats().then(() => ({ cleared: true }));
       case "validateRule":
         return Promise.resolve(validateRule(request.rule));
       case "openOptions":
@@ -677,6 +731,9 @@ browser.runtime.onConnect.addListener((port) => {
               controller.signal,
               port.sender?.tab?.url,
             );
+        if (service.onPartial) {
+          recordAssistantServiceUsage(service, streamingRequest);
+        }
         if (!disconnected && !controller.signal.aborted) {
           port.postMessage({
             type: "assistantPartial",

@@ -30,9 +30,12 @@ interface TranslateMangaRequest {
   imageDataUrl: string;
   visionCfg: VisionCfg;
   renderOpts: RenderOptions;
+  bypassCache?: boolean;
+  includeEditableData?: boolean;
   meta?: {
     pageUrl?: string;
     pageOrder?: number;
+    bypassCache?: boolean;
   };
 }
 
@@ -51,6 +54,13 @@ interface MangaVisionGlobal {
     ocrTime: number;
     boxesWithText: Array<Record<string, unknown>>;
     error?: string;
+    usage?: {
+      requests: number;
+      inputTokens: number;
+      cachedTokens: number;
+      outputTokens: number;
+    };
+    fromCache?: boolean;
   }>;
   purgeVisionCache(maxAgeMs?: number): Promise<{ ok: boolean; removed: number }>;
 }
@@ -297,8 +307,10 @@ async function handleTranslateManga(req: TranslateMangaRequest) {
       throw new Error("Manga vision/renderer runtime not loaded");
     }
 
+    const bypassCache = Boolean(req.bypassCache || req.meta?.bypassCache);
     const ocrRes = await vision.runMangaOcrPipeline(ctx, boxes, calcIoU, {
       ...(req.meta ?? {}),
+      ...(bypassCache ? { bypassCache: true } : {}),
       visionCfg: req.visionCfg,
     });
 
@@ -310,7 +322,48 @@ async function handleTranslateManga(req: TranslateMangaRequest) {
         boxCount: boxes.length,
         translatedCount: 0,
         elapsedMs: Math.round(performance.now() - t0),
+        ...(ocrRes.usage ? { usage: ocrRes.usage } : {}),
       };
+    }
+
+    // Snapshot editable box metadata & pristine colors BEFORE renderPageBoxes mutates canvas pixels
+    let editableBoxes: Array<Record<string, unknown>> | undefined;
+    if (req.includeEditableData) {
+      const defaultScale = req.renderOpts.fontScale || 1.0;
+      editableBoxes = boxesWithText.map((rawBox) => {
+        const b = rawBox as {
+          bounding?: [number, number, number, number];
+          translatedText?: string;
+          originalText?: string;
+          orientation?: string;
+          isExtra?: boolean;
+          label?: number;
+        };
+        const bounding = Array.isArray(b.bounding) ? b.bounding : [0, 0, 0, 0];
+        const colors = analyzeBoxColors(ctx, {
+          bounding: bounding as [number, number, number, number],
+        });
+        return {
+          bounding,
+          x: bounding[0],
+          y: bounding[1],
+          w: bounding[2],
+          h: bounding[3],
+          text: String(b.translatedText || ""),
+          originalText: String(b.originalText || ""),
+          direction:
+            b.orientation === "vertical" || b.orientation === "horizontal"
+              ? b.orientation
+              : "auto",
+          isExtra: Boolean(b.isExtra),
+          label: typeof b.label === "number" ? b.label : 1,
+          fontScale: defaultScale,
+          bgColor: colors.primary,
+          textColor: colors.secondary,
+          isSolidBg: !colors.isComplexBg,
+          bgStyle: colors.isComplexBg ? "complex" : "solid",
+        };
+      });
     }
 
     if (boxesWithText.length > 0) {
@@ -346,6 +399,9 @@ async function handleTranslateManga(req: TranslateMangaRequest) {
       boxCount: boxes.length,
       translatedCount: boxesWithText.length,
       elapsedMs: Math.round(performance.now() - t0),
+      ...(editableBoxes ? { editableBoxes } : {}),
+      ...(ocrRes.usage ? { usage: ocrRes.usage } : {}),
+      ...(ocrRes.fromCache ? { fromCache: true } : {}),
     };
   } finally {
     if (canvas) {

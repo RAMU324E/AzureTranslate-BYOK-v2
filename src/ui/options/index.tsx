@@ -29,6 +29,7 @@ import type {
   TranslationMode,
 } from "../../shared/types";
 import { Button, Card, Field, Select, Toggle } from "../shared/components";
+import { UsagePanel } from "./usage-panel";
 import {
   mergeImportedConfig,
   parseImportedConfig,
@@ -228,7 +229,7 @@ export function Options(): preact.JSX.Element {
   const currentTheme: UiTheme = uiTheme ?? "system";
   const extensionVersion =
     (browser.runtime as { getManifest?: () => { version?: string } })
-      .getManifest?.()?.version || "0.2.5";
+      .getManifest?.()?.version || "0.3.0";
 
   const selectTab = (id: TabId): void => {
     setActiveTab(id);
@@ -2600,8 +2601,14 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
     }
   };
 
+  const serviceNames: Record<string, string> = {};
+  for (const [id, svc] of Object.entries(config.services)) {
+    serviceNames[id] = svc.name || serviceName(id);
+  }
+
   return (
     <div class="options-stack">
+      <UsagePanel serviceNames={serviceNames} />
       <Card title={t("data.cache")}>
         <div class="setting-rows">
           <div class="setting-row">

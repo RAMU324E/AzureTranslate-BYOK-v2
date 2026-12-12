@@ -528,4 +528,154 @@ describe("manga engine, vision, renderer, offscreen & page-helper fixes", () => 
     document.body.append(wrap);
     expect(helper.discoverMangaImagesSmart(null, { strictChapter: true })).toHaveLength(5);
   });
+
+  it("bypasses IndexedDB vision cache when meta.bypassCache is true, calls VLM fresh, and overwrites the cached entry", async () => {
+    const idbRecords = new Map<string, Record<string, unknown>>();
+    const makeReq = <T,>(getVal: () => T) => {
+      const req: {
+        result?: T;
+        onsuccess?: () => void;
+        onerror?: () => void;
+      } = {};
+      queueMicrotask(() => {
+        req.result = getVal();
+        req.onsuccess?.();
+      });
+      return req;
+    };
+    const fakeDb = {
+      objectStoreNames: { contains: () => true },
+      createObjectStore: vi.fn(),
+      close: vi.fn(),
+      transaction: () => {
+        const tx: {
+          oncomplete?: () => void;
+          onerror?: () => void;
+          onabort?: () => void;
+          objectStore: () => unknown;
+        } = {
+          objectStore: () => ({
+            get: (key: string) => makeReq(() => idbRecords.get(key)),
+            put: (rec: { key: string }) => {
+              idbRecords.set(rec.key, { ...rec });
+              const req = makeReq(() => rec.key);
+              queueMicrotask(() => tx.oncomplete?.());
+              return req;
+            },
+            count: () => makeReq(() => idbRecords.size),
+            clear: () => {
+              idbRecords.clear();
+              const req = makeReq(() => undefined);
+              queueMicrotask(() => tx.oncomplete?.());
+              return req;
+            },
+            index: () => ({
+              openCursor: () => makeReq(() => null),
+            }),
+          }),
+        };
+        return tx;
+      },
+    };
+    const origIndexedDb = (globalThis as { indexedDB?: unknown }).indexedDB;
+    (globalThis as { indexedDB?: unknown }).indexedDB = {
+      open: () => {
+        const req: {
+          result?: unknown;
+          onsuccess?: () => void;
+          onupgradeneeded?: () => void;
+          onerror?: () => void;
+          onblocked?: () => void;
+        } = {};
+        queueMicrotask(() => {
+          req.result = fakeDb;
+          req.onsuccess?.();
+        });
+        return req;
+      },
+    };
+
+    const origCreate = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation(((tag: string) => {
+      if (tag === "canvas") {
+        const mem = createMemoryCanvasCtx(64, 64);
+        return {
+          width: 64,
+          height: 64,
+          getContext: () => mem.ctx,
+          toDataURL: () => "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+        } as unknown as HTMLCanvasElement;
+      }
+      return origCreate(tag);
+    }) as typeof document.createElement);
+
+    try {
+      const { ctx } = createMemoryCanvasCtx(800, 1000);
+      const boxes: Array<{ bounding: [number, number, number, number]; label: number }> = [
+        { bounding: [60, 80, 140, 200], label: 1 },
+      ];
+      const visionCfg = {
+        providerKind: "openai-compatible",
+        apiUrl: "https://api.example.test/v1/chat/completions",
+        key: "sk-cache-test",
+        model: "gpt-4o-mini",
+        targetLang: "zh-CN",
+        reasoningEffort: "medium",
+        mangaGlossary: "",
+      };
+
+      let callNum = 0;
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        callNum += 1;
+        const zhText = callNum === 1 ? "旧版译文" : "全新重翻译文";
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            choices: [
+              {
+                message: {
+                  content: `#1 [V]: 行くぞ ||| ${zhText}`,
+                },
+              },
+            ],
+          }),
+        } as unknown as Response;
+      });
+
+      // 1. First run populates IDB cache
+      const first = await vision.runMangaOcrPipeline(ctx, boxes, null, {
+        visionCfg,
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(first.boxesWithText[0]?.translatedText).toBe("旧版译文");
+      expect(idbRecords.size).toBe(1);
+
+      // 2. Second normal run hits IDB without calling VLM
+      const second = await vision.runMangaOcrPipeline(ctx, boxes, null, {
+        visionCfg,
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(1);
+      expect(second.boxesWithText[0]?.translatedText).toBe("旧版译文");
+
+      // 3. bypassCache: true skips IDB, calls VLM fresh, and overwrites IDB
+      const forced = await vision.runMangaOcrPipeline(ctx, boxes, null, {
+        visionCfg,
+        bypassCache: true,
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(forced.boxesWithText[0]?.translatedText).toBe("全新重翻译文");
+
+      // 4. Subsequent normal run hits the freshly overwritten IDB entry
+      const afterForce = await vision.runMangaOcrPipeline(ctx, boxes, null, {
+        visionCfg,
+      });
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+      expect(afterForce.boxesWithText[0]?.translatedText).toBe("全新重翻译文");
+    } finally {
+      await vision.purgeVisionCache(0);
+      (fakeDb as { onclose?: () => void }).onclose?.();
+      (globalThis as { indexedDB?: unknown }).indexedDB = origIndexedDb;
+    }
+  });
 });
