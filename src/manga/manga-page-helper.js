@@ -45,6 +45,8 @@
 
   const BAD_CONTAINER_RE =
     /(?:^|[-_\s])(ad|ads|advert|banner|sponsor|promo|popup|modal|recommend|related|comment|avatar|logo|sidebar|footer|header|nav|navbar|menu|thumb|thumbnail|widget)(?:$|[-_\s\d])/i;
+  const LAYOUT_WRAPPER_TOKEN_RE =
+    /^(?:(?:has|with|no|page|main|site|app|layout)[-_](?:sidebar|header|footer|nav|menu)|(?:sidebar|header|footer|nav|menu)[-_](?:container|layout|wrapper|grid|page|shell|frame))$/i;
   const BAD_IMG_URL_RE =
     /(\.gif(?:$|\?)|\.svg(?:$|\?)|data:image\/svg|sprite\.(?:png|jpg)|loading\.(?:gif|png|svg)|\/100x100\/|user-profile|avatar|favicon|\/ads?\/|banner)/i;
   const PLACEHOLDER_SRC_RE =
@@ -107,8 +109,15 @@
     while (cur && cur !== document.body && cur !== document.documentElement && depth < 5) {
       const tag = cur.tagName;
       if (tag === "HEADER" || tag === "FOOTER" || tag === "NAV" || tag === "ASIDE") return true;
-      const idCls = `${cur.id || ""} ${typeof cur.className === "string" ? cur.className : ""}`;
-      if (idCls.trim() && BAD_CONTAINER_RE.test(idCls)) return true;
+      if (tag === "MAIN" || cur.getAttribute?.("role") === "main") break;
+      const rawIdCls = `${cur.id || ""} ${typeof cur.className === "string" ? cur.className : ""}`.trim();
+      if (rawIdCls) {
+        const filteredIdCls = rawIdCls
+          .split(/\s+/)
+          .filter((tok) => !LAYOUT_WRAPPER_TOKEN_RE.test(tok))
+          .join(" ");
+        if (filteredIdCls && BAD_CONTAINER_RE.test(filteredIdCls)) return true;
+      }
       cur = cur.parentElement;
       depth++;
     }
@@ -229,6 +238,12 @@
     try {
       const imgs = Array.from(document.querySelectorAll("img:not(.imt-img)"));
       if (!imgs.length) return [];
+      const vw =
+        typeof global.innerWidth === "number" && global.innerWidth > 0
+          ? global.innerWidth
+          : 1280;
+      const minW = vw < 520 ? Math.min(260, Math.round(vw * 0.65)) : 300;
+      const minH = vw < 520 ? 180 : 220;
       const cands = [];
       for (const img of imgs) {
         if (isBadMangaAncestor(img)) continue;
@@ -253,11 +268,11 @@
         const nh = img.naturalHeight || 0;
         let w = r.width || nw;
         let h = r.height || nh;
-        if (w < 300 || h < 220) {
+        if (w < minW || h < minH) {
           if (
             !(nw >= 420 && nh >= 320) &&
-            !(lazySrc && r.width >= 300) &&
-            !(!img.complete && /^(?:https?|blob):/i.test(src) && r.width >= 300)
+            !(lazySrc && r.width >= minW) &&
+            !(!img.complete && /^(?:https?|blob):/i.test(src) && r.width >= minW)
           ) {
             continue;
           }
@@ -299,7 +314,8 @@
       }
       if (opts.strictChapter) {
         if (!bestGroup || bestGroup.length < 4) return [];
-        const widths = bestGroup.map((c) => c.w).filter((w) => w >= 360);
+        const strictMinW = vw < 520 ? Math.min(280, Math.round(vw * 0.7)) : 360;
+        const widths = bestGroup.map((c) => c.w).filter((w) => w >= strictMinW);
         if (widths.length < 4) return [];
         const minW = Math.min(...widths);
         const maxW = Math.max(...widths);

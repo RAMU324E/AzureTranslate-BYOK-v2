@@ -7,6 +7,7 @@ import type { FeatureContext } from "./context";
 
 export const FLOAT_BALL_POSITION_KEY = "floatBallPos";
 export const FLOAT_BALL_TRANSLATE_MANGA_EVENT = "byok:translate-manga";
+export const FLOAT_BALL_PICK_IMAGE_EVENT = "byok:pick-manga-image";
 export const FLOAT_DOCK_READY_EVENT = "byok:float-dock-ready";
 export const MENU_CLOSE_DELAY_MS = 220;
 
@@ -482,6 +483,7 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
       <div class="menu" role="menu" hidden>
         <button type="button" role="menuitem" data-action="toggle-mode">${t("floatBall.switchToTranslationOnly")}</button>
         <button type="button" role="menuitem" data-action="translate-manga">${t("floatBall.translateManga")}</button>
+        <button type="button" role="menuitem" data-action="pick-image">${t("floatBall.pickImage")}</button>
         <div class="divider" role="separator"></div>
         <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="always-site">${t("floatBall.alwaysSite")}</button>
         <button type="button" role="menuitemcheckbox" aria-checked="false" data-action="never-site">${t("floatBall.neverSite")}</button>
@@ -898,6 +900,20 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     }
   };
 
+  const triggerPickImage = (): void => {
+    if (ctx.config.manga && !ctx.config.manga.enabled) {
+      showDockToast(t("floatBall.mangaDisabled"));
+      return;
+    }
+    const pickEvent = new CustomEvent(FLOAT_BALL_PICK_IMAGE_EVENT, {
+      cancelable: true,
+    });
+    const notHandled = window.dispatchEvent(pickEvent);
+    if (notHandled) {
+      showDockToast(t("floatBall.mangaDisabled"));
+    }
+  };
+
   const onMenuClick = (event: Event): void => {
     const target = event.target;
     if (!(target instanceof HTMLButtonElement)) return;
@@ -924,6 +940,11 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
 
     if (action === "translate-manga") {
       triggerMangaTranslate();
+      return;
+    }
+
+    if (action === "pick-image") {
+      triggerPickImage();
       return;
     }
 

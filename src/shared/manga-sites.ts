@@ -52,6 +52,11 @@ export const BUILTIN_MANGA_DOMAINS: readonly string[] = [
   "jcomic.net",
   "e-hentai.org",
   "exhentai.org",
+  "danbooru.donmai.us",
+  "gelbooru.com",
+  "safebooru.org",
+  "yande.re",
+  "konachan.com",
   "imhentai.xxx",
   "mangaraw*.*",
   "nicomanga.*",
@@ -2424,6 +2429,21 @@ export const MANGA_SITE_SELECTORS: readonly MangaSiteSelectorRule[] = [
       "image/gif",
       "/static/loading.gif",
       "/assets/img/sprite.png"
+    ]
+  },
+  {
+    "id": "booru-single-image",
+    "matches": [
+      "danbooru.donmai.us",
+      "gelbooru.com",
+      "safebooru.org",
+      "yande.re",
+      "konachan.com"
+    ],
+    "imageSelectors": [
+      "img#image",
+      ".image-container img",
+      "#image-container img"
     ]
   }
 ];

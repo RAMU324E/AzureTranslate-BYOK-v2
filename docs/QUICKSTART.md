@@ -7,7 +7,7 @@
 ## 一、安装扩展（电脑 & 安卓手机 / 平板）
 
 ### 电脑端（Chrome / Edge）
-1. 前往 Releases 下载并解压 `byok-translate-v0.2.0.zip` 到固定文件夹（例如 `D:\Tools\byok-translate\`，之后不要删除该目录）：
+1. 前往 Releases 下载并解压 `byok-translate-v0.2.1.zip` 到固定文件夹（例如 `D:\Tools\byok-translate\`，之后不要删除该目录）：
    https://github.com/RAMU324E/byok-translate/releases
 2. 浏览器地址栏打开 `chrome://extensions`（Edge 打开 `edge://extensions`）。
 3. 打开右上角 **开发者模式** → 点击 **加载已解压的扩展程序** → 选择解压后的文件夹（含 `manifest.json` 的目录）即可。
@@ -15,10 +15,10 @@
 
 ### 安卓手机 / 平板
 - **Edge Canary（推荐，实机已测通）**：
-  1. 下载 Releases 里的 **`byok-translate-v0.2.0.crx`** 到手机。
+  1. 下载 Releases 里的 **`byok-translate-v0.2.1.crx`** 到手机。
   2. 打开 Edge Canary → 右下角菜单 → **设置 → 关于 Microsoft Edge** → 连续点击版本号解锁 **开发人员选项**。
   3. 返回设置底部进入 **开发人员选项 → Extension install by crx** → 选择刚下载的 `.crx` 点确认添加即可。
-- **Mises / Lemur 等扩展浏览器**：直接在扩展页加载 **`byok-translate-v0.2.0.zip`** 或 `.crx`。
+- **Mises / Lemur 等扩展浏览器**：直接在扩展页加载 **`byok-translate-v0.2.1.zip`** 或 `.crx`。
 - **手机/平板触屏用法**：
   - 单击右侧悬浮球直接双语翻译，**长按悬浮球**弹出快捷菜单（切模式、翻译漫画、打开设置等）；
   - 漫画页点 **`M`** 按钮整章翻译，已翻图片上**双击**可随时切换原图对比（手机端自动限流至最多 3 并发、平板 5 并发防杀后台）；

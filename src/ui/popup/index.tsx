@@ -156,6 +156,27 @@ export function Popup(): preact.JSX.Element {
     }
   };
 
+  const triggerPickImage = async (): Promise<void> => {
+    if (activeTab.id === undefined) return;
+    setMoreOpen(false);
+    if (config.manga && !config.manga.enabled) {
+      setMenuStatus(t("floatBall.mangaDisabled"));
+      return;
+    }
+    try {
+      await sendTabMessageWithRecover(activeTab.id, {
+        type: "byok_manga_pick_image",
+      });
+      try {
+        window.close?.();
+      } catch {
+        // Ignore in test or restricted environments.
+      }
+    } catch {
+      setMenuStatus(t("popup.pageNotReady"));
+    }
+  };
+
   const cycleTheme = (): void => {
     const order: UiTheme[] = ["system", "light", "dark"];
     const current = uiTheme ?? "system";
@@ -439,6 +460,10 @@ export function Popup(): preact.JSX.Element {
             </button>
             {moreOpen && (
               <div class="popup-more-menu" role="menu">
+                <MenuButton
+                  label={t("floatBall.pickImage")}
+                  onClick={() => void triggerPickImage()}
+                />
                 <MenuButton
                   label={t("popup.settings")}
                   onClick={() => void browser.runtime.openOptionsPage()}

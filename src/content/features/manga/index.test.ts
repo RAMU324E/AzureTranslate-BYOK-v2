@@ -764,4 +764,256 @@ describe("manga pipeline P0/P1 fixes", () => {
 
     dispose2();
   });
+
+  it("supports interactive single-image picker on wrapped <picture> links for mobile browsers without context menus", async () => {
+    const calls: Array<{ url: string; order: number }> = [];
+    const sendMessage = vi.fn(
+      async (msg: { imageUrl?: string; pageOrder?: number }) => {
+        calls.push({ url: msg.imageUrl ?? "", order: msg.pageOrder ?? 99 });
+        return {
+          ok: true,
+          dataUrl: "data:image/webp;base64,PICKED_SINGLE_IMG",
+          translatedCount: 1,
+        };
+      },
+    );
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    };
+
+    const link = document.createElement("a");
+    link.href = "https://danbooru.donmai.us/posts/12745069";
+    let linkClicked = false;
+    link.addEventListener("click", () => {
+      linkClicked = true;
+    });
+    const picture = document.createElement("picture");
+    const source = document.createElement("source");
+    source.setAttribute("srcset", "https://cdn.donmai.us/sample/single.webp");
+    const img = document.createElement("img");
+    img.id = "image";
+    img.src = "https://cdn.donmai.us/sample/single.jpg";
+    Object.defineProperty(img, "complete", { value: true });
+    Object.defineProperty(img, "naturalWidth", { value: 850 });
+    Object.defineProperty(img, "naturalHeight", { value: 1006 });
+    mockRect(img, { left: 8, top: 25, width: 345, height: 408 });
+    picture.append(source, img);
+    link.append(picture);
+    document.body.append(link);
+
+    const dispose = initManga(createMangaContext());
+
+    // Enter picker mode via float-ball custom event
+    window.dispatchEvent(new CustomEvent("byok:pick-manga-image", { cancelable: true }));
+    expect(document.querySelector('[data-byok="manga-picker-banner"]')).not.toBeNull();
+
+    // Tap the wrapped image -> intercepts link navigation, removes banner, translates ONLY this image, clears <source srcset>
+    const clickEv = new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      clientX: 120,
+      clientY: 160,
+    });
+    img.dispatchEvent(clickEv);
+
+    expect(linkClicked).toBe(false);
+    expect(document.querySelector('[data-byok="manga-picker-banner"]')).toBeNull();
+    await vi.waitFor(() => {
+      expect(calls).toEqual([
+        { url: "https://cdn.donmai.us/sample/single.jpg", order: -1 },
+      ]);
+      expect(img.dataset.byokTranslated).toBe("1");
+    });
+    expect(source.getAttribute("srcset")).toBeNull();
+
+    // Pick the same translated image again -> restores original image and <source srcset>
+    window.dispatchEvent(new CustomEvent("byok:pick-manga-image", { cancelable: true }));
+    img.dispatchEvent(
+      new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 120, clientY: 160 }),
+    );
+    expect(img.dataset.byokTranslated).toBeUndefined();
+    expect(source.getAttribute("srcset")).toBe("https://cdn.donmai.us/sample/single.webp");
+
+    // Verify booru single-image selector rule matches danbooru.donmai.us
+    const danbooruRules = getMangaSiteSelectorRules("danbooru.donmai.us");
+    expect(danbooruRules.some((r) => r.imageSelectors.includes("img#image"))).toBe(true);
+
+    dispose();
+  });
+
+  it("does not misclassify layout wrappers like .sidebar-container as bad manga ancestors while still excluding real sidebars", () => {
+    const helper = (
+      globalThis as unknown as {
+        BYOKMangaPageHelper: {
+          isBadMangaAncestor: (el: Element | null) => boolean;
+        };
+      }
+    ).BYOKMangaPageHelper;
+
+    // Danbooru-style layout: <div class="sidebar-container"> wraps both <aside id="sidebar"> and <section id="content">
+    const wrapper = document.createElement("div");
+    wrapper.className = "sidebar-container flex sm:flex-col gap-3";
+    const aside = document.createElement("aside");
+    aside.id = "sidebar";
+    const sidebarImg = document.createElement("img");
+    aside.append(sidebarImg);
+
+    const content = document.createElement("section");
+    content.id = "content";
+    const imgContainer = document.createElement("section");
+    imgContainer.className = "image-container note-container";
+    const picture = document.createElement("picture");
+    const mainImg = document.createElement("img");
+    mainImg.id = "image";
+    picture.append(mainImg);
+    imgContainer.append(picture);
+    content.append(imgContainer);
+
+    wrapper.append(aside, content);
+    document.body.append(wrapper);
+
+    expect(helper.isBadMangaAncestor(mainImg)).toBe(false);
+    expect(helper.isBadMangaAncestor(sidebarImg)).toBe(true);
+
+    // Real sidebar div without <aside> tag must still be excluded
+    const divSidebar = document.createElement("div");
+    divSidebar.className = "sidebar-box";
+    const divSidebarImg = document.createElement("img");
+    divSidebar.append(divSidebarImg);
+    document.body.append(divSidebar);
+    expect(helper.isBadMangaAncestor(divSidebarImg)).toBe(true);
+  });
+
+  it("enforces point-in-rect for overlays, exempts own float-ball UI, handles Escape/drag, and auto-detects narrow mobile chapters", async () => {
+    const calls: string[] = [];
+    const sendMessage = vi.fn(async (msg: { imageUrl?: string }) => {
+      calls.push(msg.imageUrl ?? "");
+      return {
+        ok: true,
+        dataUrl: "data:image/webp;base64,PICKED_TARGET",
+        translatedCount: 1,
+      };
+    });
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: { addListener: vi.fn(), removeListener: vi.fn() },
+      },
+    };
+
+    // P1 #1: distant sibling banner must NOT be picked when tapping overlay over comic image
+    const main = document.createElement("main");
+    const banner = document.createElement("img");
+    banner.src = "https://cdn.test/banner.jpg";
+    mockRect(banner, { left: 0, top: 0, width: 600, height: 120 });
+
+    const content = document.createElement("div");
+    const pic = document.createElement("picture");
+    const comic = document.createElement("img");
+    comic.src = "https://cdn.test/comic-page.jpg";
+    mockRect(comic, { left: 10, top: 200, width: 340, height: 480 });
+    pic.append(comic);
+
+    const overlay = document.createElement("div");
+    const noteSpan = document.createElement("span");
+    overlay.append(noteSpan);
+    content.append(pic, overlay);
+    main.append(banner, content);
+
+    // P1 #2: float-ball UI host sitting over the comic image
+    const floatHost = document.createElement("div");
+    floatHost.dataset.imt = "float-ball";
+    const floatBtn = document.createElement("button");
+    let floatBtnClicked = false;
+    floatBtn.addEventListener("click", () => {
+      floatBtnClicked = true;
+    });
+    floatHost.append(floatBtn);
+    document.body.append(main, floatHost);
+
+    const origElementsFromPoint = document.elementsFromPoint;
+    document.elementsFromPoint = vi.fn(() => [
+      noteSpan,
+      overlay,
+      content,
+      main,
+      document.body,
+    ]);
+
+    const dispose = initManga(createMangaContext());
+    try {
+      // Enter picker via runtime message
+      window.dispatchEvent(new CustomEvent("byok:pick-manga-image"));
+      expect(document.querySelector('[data-byok="manga-picker-banner"]')).not.toBeNull();
+
+      // Clicking BYOK's own float-ball button must NOT be intercepted
+      floatBtn.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 100, clientY: 300 }),
+      );
+      expect(floatBtnClicked).toBe(true);
+      expect(calls).toHaveLength(0);
+
+      // Escape cancels picker and stops propagation to page listeners
+      let pageGotEscape = false;
+      const onPageKey = () => {
+        pageGotEscape = true;
+      };
+      window.addEventListener("keydown", onPageKey);
+      document.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+      window.removeEventListener("keydown", onPageKey);
+      expect(pageGotEscape).toBe(false);
+      expect(document.querySelector('[data-byok="manga-picker-banner"]')).toBeNull();
+
+      // Re-enter picker and tap overlay over comic -> must pick comic, NOT distant banner
+      window.dispatchEvent(new CustomEvent("byok:pick-manga-image"));
+      noteSpan.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true, clientX: 120, clientY: 340 }),
+      );
+      await vi.waitFor(() => {
+        expect(calls).toEqual(["https://cdn.test/comic-page.jpg"]);
+      });
+
+      // P2 #4: narrow mobile viewport (361px) strictChapter auto-detection
+      const helper = (
+        globalThis as unknown as {
+          BYOKMangaPageHelper: {
+            discoverMangaImagesSmart: (
+              rule: null,
+              opts: { strictChapter?: boolean },
+            ) => HTMLImageElement[];
+          };
+        }
+      ).BYOKMangaPageHelper;
+      const origInnerWidth = window.innerWidth;
+      Object.defineProperty(window, "innerWidth", { value: 361, configurable: true });
+      try {
+        const chapterBox = document.createElement("div");
+        for (let i = 0; i < 4; i++) {
+          const p = document.createElement("img");
+          p.src = `https://cdn.test/mobile-ch-p${i + 1}.jpg`;
+          Object.defineProperty(p, "complete", { value: true });
+          Object.defineProperty(p, "naturalWidth", { value: 340 });
+          Object.defineProperty(p, "naturalHeight", { value: 500 });
+          mockRect(p, { left: 10, top: i * 520, width: 340, height: 500 });
+          chapterBox.append(p);
+        }
+        document.body.append(chapterBox);
+        const found = helper.discoverMangaImagesSmart(null, { strictChapter: true });
+        expect(found).toHaveLength(4);
+      } finally {
+        Object.defineProperty(window, "innerWidth", {
+          value: origInnerWidth,
+          configurable: true,
+        });
+      }
+    } finally {
+      document.elementsFromPoint = origElementsFromPoint;
+      dispose();
+    }
+  });
 });

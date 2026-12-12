@@ -258,6 +258,11 @@ body {
     padding: 6px 9px;
   }
 
+  .popup-more-menu {
+    max-height: min(65vh, 320px);
+    overflow-y: auto;
+  }
+
   .popup-more-menu button {
     min-height: 38px;
     padding: 8px 10px;

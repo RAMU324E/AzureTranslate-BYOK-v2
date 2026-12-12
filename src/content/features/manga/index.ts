@@ -16,6 +16,7 @@ import {
 import { setUiLocaleOverride, t } from "../../../ui/shared/i18n";
 import type { FeatureContext } from "../context";
 import {
+  FLOAT_BALL_PICK_IMAGE_EVENT,
   FLOAT_DOCK_READY_EVENT,
   type EdgeDockBridge,
   type EdgeDockMangaSlotHandle,
@@ -1432,6 +1433,316 @@ export function initManga(ctx: FeatureContext): () => void {
   };
   window.addEventListener(FLOAT_DOCK_READY_EVENT, onFloatDockReady);
 
+  // Interactive single-image picker (for mobile browsers without extension context menus, and desktop quick-pick)
+  let pickerActive = false;
+  let pickerBanner: HTMLDivElement | null = null;
+  let pickerOutline: HTMLDivElement | null = null;
+  let pickerDownPos: { x: number; y: number } | null = null;
+  let pickerMoveRaf: number | null = null;
+  let pickerMovePending: { x: number; y: number; event: PointerEvent } | null =
+    null;
+
+  const isPointInRect = (r: DOMRect, x: number, y: number): boolean =>
+    x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+
+  const isVisiblePickableImg = (
+    img: HTMLImageElement,
+    rect?: DOMRect,
+  ): boolean => {
+    if (!img.isConnected) return false;
+    const r = rect ?? img.getBoundingClientRect();
+    if (r.width < 40 || r.height < 40) return false;
+    try {
+      if (window.getComputedStyle(img).visibility === "hidden") return false;
+    } catch {
+      // ignore
+    }
+    return Boolean(getRealImageUrl(img) || imageRecords.has(img));
+  };
+
+  const isOwnUiEvent = (e: Event): boolean => {
+    const path = typeof e.composedPath === "function" ? e.composedPath() : [];
+    for (const node of path) {
+      if (pickerBanner && node === pickerBanner) return true;
+      if (node instanceof HTMLElement) {
+        if (
+          node.dataset.imt === "float-ball" ||
+          node.dataset.byok === "manga-button" ||
+          node.dataset.byok === "manga-picker-banner"
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  const findPickableImageAt = (
+    x: number,
+    y: number,
+    event?: Event,
+  ): HTMLImageElement | null => {
+    const path =
+      typeof event?.composedPath === "function" ? event.composedPath() : [];
+    for (const node of path) {
+      if (node instanceof HTMLImageElement && isVisiblePickableImg(node)) {
+        return node;
+      }
+    }
+    const stack = document.elementsFromPoint?.(x, y) ?? [];
+    for (const el of stack) {
+      if (el instanceof HTMLImageElement) {
+        const r = el.getBoundingClientRect();
+        if (isPointInRect(r, x, y) && isVisiblePickableImg(el, r)) {
+          return el;
+        }
+      }
+      if (el instanceof HTMLElement) {
+        if (el.tagName === "PICTURE" || el.tagName === "FIGURE") {
+          const inner = el.querySelector<HTMLImageElement>("img");
+          if (inner) {
+            const r = inner.getBoundingClientRect();
+            if (isPointInRect(r, x, y) && isVisiblePickableImg(inner, r)) {
+              return inner;
+            }
+          }
+        }
+        const parentPic = el.closest?.("picture, figure");
+        if (parentPic) {
+          const inner = parentPic.querySelector<HTMLImageElement>("img");
+          if (inner) {
+            const r = inner.getBoundingClientRect();
+            if (isPointInRect(r, x, y) && isVisiblePickableImg(inner, r)) {
+              return inner;
+            }
+          }
+        }
+        const siblingImg =
+          el.previousElementSibling instanceof HTMLImageElement
+            ? el.previousElementSibling
+            : el.nextElementSibling instanceof HTMLImageElement
+              ? el.nextElementSibling
+              : null;
+        if (siblingImg) {
+          const r = siblingImg.getBoundingClientRect();
+          if (isPointInRect(r, x, y) && isVisiblePickableImg(siblingImg, r)) {
+            return siblingImg;
+          }
+        }
+      }
+    }
+    // Fallback: hit-test visible <img> bounding boxes (handles transparent overlays / note containers)
+    let bestImg: HTMLImageElement | null = null;
+    let bestArea = Infinity;
+    for (const img of Array.from(document.querySelectorAll("img"))) {
+      if (!img.isConnected) continue;
+      const r = img.getBoundingClientRect();
+      if (r.width < 40 || r.height < 40 || !isPointInRect(r, x, y)) continue;
+      if (!isVisiblePickableImg(img, r)) continue;
+      const area = r.width * r.height;
+      if (area < bestArea) {
+        bestArea = area;
+        bestImg = img;
+      }
+    }
+    return bestImg;
+  };
+
+  const updatePickerOutline = (img: HTMLImageElement | null): void => {
+    if (!pickerOutline) return;
+    if (!img) {
+      pickerOutline.style.display = "none";
+      return;
+    }
+    const r = img.getBoundingClientRect();
+    if (r.width < 40 || r.height < 40) {
+      pickerOutline.style.display = "none";
+      return;
+    }
+    pickerOutline.style.display = "block";
+    pickerOutline.style.left = `${Math.round(r.left)}px`;
+    pickerOutline.style.top = `${Math.round(r.top)}px`;
+    pickerOutline.style.width = `${Math.round(r.width)}px`;
+    pickerOutline.style.height = `${Math.round(r.height)}px`;
+  };
+
+  const onPickerPointerDown = (e: PointerEvent): void => {
+    if (!pickerActive || !e.isPrimary) return;
+    if (isOwnUiEvent(e)) return;
+    pickerDownPos = { x: e.clientX, y: e.clientY };
+  };
+
+  const onPickerPointerMove = (e: PointerEvent): void => {
+    if (!pickerActive || e.pointerType === "touch") return;
+    if (isOwnUiEvent(e)) {
+      pickerMovePending = null;
+      updatePickerOutline(null);
+      return;
+    }
+    pickerMovePending = { x: e.clientX, y: e.clientY, event: e };
+    if (pickerMoveRaf !== null) return;
+    pickerMoveRaf = window.requestAnimationFrame(() => {
+      pickerMoveRaf = null;
+      if (!pickerActive || !pickerMovePending) return;
+      const { x, y, event } = pickerMovePending;
+      pickerMovePending = null;
+      updatePickerOutline(findPickableImageAt(x, y, event));
+    });
+  };
+
+  const onPickerScroll = (): void => {
+    if (!pickerActive) return;
+    updatePickerOutline(null);
+  };
+
+  const onPickerClick = (e: MouseEvent): void => {
+    if (!pickerActive) return;
+    if (isOwnUiEvent(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+
+    const down = pickerDownPos;
+    pickerDownPos = null;
+    if (down && Math.hypot(e.clientX - down.x, e.clientY - down.y) > 18) {
+      return;
+    }
+
+    const targetImg = findPickableImageAt(e.clientX, e.clientY, e);
+    if (!targetImg) {
+      showToast(t("mangaPage.pickerNoImage"));
+      return;
+    }
+
+    stopImagePicker();
+    clearStaleImageRecordIfSwapped(targetImg, getRealImageUrl(targetImg));
+    if (restoreOriginalImage(targetImg)) {
+      return;
+    }
+    void translateSingleImage(targetImg, { pageOrder: -1, isPriority: true });
+  };
+
+  const onPickerKeyDown = (e: KeyboardEvent): void => {
+    if (pickerActive && e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      stopImagePicker();
+    }
+  };
+
+  const stopImagePicker = (): void => {
+    if (!pickerActive) return;
+    pickerActive = false;
+    pickerDownPos = null;
+    pickerMovePending = null;
+    if (pickerMoveRaf !== null) {
+      window.cancelAnimationFrame(pickerMoveRaf);
+      pickerMoveRaf = null;
+    }
+    pickerBanner?.remove();
+    pickerBanner = null;
+    pickerOutline?.remove();
+    pickerOutline = null;
+    document.removeEventListener("pointerdown", onPickerPointerDown, true);
+    document.removeEventListener("pointermove", onPickerPointerMove, true);
+    document.removeEventListener("scroll", onPickerScroll, true);
+    document.removeEventListener("click", onPickerClick, true);
+    document.removeEventListener("keydown", onPickerKeyDown, true);
+  };
+
+  const startImagePicker = (): void => {
+    if (disposed || window !== window.top) return;
+    if (pickerActive) {
+      stopImagePicker();
+      return;
+    }
+    for (const stale of Array.from(
+      document.querySelectorAll(
+        '[data-byok="manga-picker-banner"], [data-byok="manga-picker-outline"]',
+      ),
+    )) {
+      stale.remove();
+    }
+    pickerActive = true;
+    pickerDownPos = null;
+
+    pickerOutline = document.createElement("div");
+    pickerOutline.dataset.byok = "manga-picker-outline";
+    pickerOutline.style.cssText = [
+      "position:fixed",
+      "display:none",
+      "z-index:2147483645",
+      "pointer-events:none",
+      "box-sizing:border-box",
+      "border:2.5px solid #d46348",
+      "background:rgba(212,99,72,0.10)",
+      "border-radius:6px",
+      "transition:left 60ms ease,top 60ms ease,width 60ms ease,height 60ms ease",
+    ].join(";");
+    document.documentElement.append(pickerOutline);
+
+    pickerBanner = document.createElement("div");
+    pickerBanner.dataset.byok = "manga-picker-banner";
+    pickerBanner.setAttribute("role", "status");
+    pickerBanner.style.cssText = [
+      "position:fixed",
+      "top:max(14px,env(safe-area-inset-top,14px))",
+      "left:50%",
+      "transform:translateX(-50%)",
+      "z-index:2147483647",
+      "box-sizing:border-box",
+      "display:inline-flex",
+      "align-items:center",
+      "gap:10px",
+      "max-width:calc(100vw - 24px)",
+      "padding:8px 12px 8px 14px",
+      "border-radius:999px",
+      "background:rgba(28,24,22,0.94)",
+      "border:1px solid rgba(212,132,106,0.38)",
+      "color:#faf6f0",
+      "font:500 13px/1.35 system-ui,'PingFang SC',sans-serif",
+      "box-shadow:0 8px 24px rgba(14,10,8,0.36)",
+      "backdrop-filter:blur(10px)",
+      "-webkit-backdrop-filter:blur(10px)",
+    ].join(";");
+    pickerBanner.addEventListener("click", (e) => {
+      e.stopPropagation();
+    });
+
+    const label = document.createElement("span");
+    label.textContent = t("mangaPage.pickerPrompt");
+    label.style.cssText = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
+
+    const cancelBtn = document.createElement("button");
+    cancelBtn.type = "button";
+    cancelBtn.textContent = t("mangaPage.pickerCancel");
+    cancelBtn.style.cssText = [
+      "flex:none",
+      "border:0",
+      "margin:0",
+      "border-radius:999px",
+      "padding:6px 12px",
+      "cursor:pointer",
+      "background:#b54935",
+      "color:#faf6f0",
+      "font:600 12px/1.2 system-ui,'PingFang SC',sans-serif",
+    ].join(";");
+    cancelBtn.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      stopImagePicker();
+    });
+
+    pickerBanner.append(label, cancelBtn);
+    document.documentElement.append(pickerBanner);
+
+    document.addEventListener("pointerdown", onPickerPointerDown, true);
+    document.addEventListener("pointermove", onPickerPointerMove, true);
+    document.addEventListener("scroll", onPickerScroll, true);
+    document.addEventListener("click", onPickerClick, true);
+    document.addEventListener("keydown", onPickerKeyDown, true);
+  };
+
   // Right-click "翻译图片 / 还原图片" + cache purge listener
   const onRuntimeMessage = (msg: unknown): void => {
     if (!msg || typeof msg !== "object") return;
@@ -1467,6 +1778,13 @@ export function initManga(ctx: FeatureContext): () => void {
       return;
     }
 
+    if (data.type === "byok_manga_pick_image") {
+      if (window === window.top) {
+        startImagePicker();
+      }
+      return;
+    }
+
     if (data.type === "byok_manga_cache_purged") {
       cacheGeneration++;
       pageUrlCache.clear();
@@ -1483,7 +1801,14 @@ export function initManga(ctx: FeatureContext): () => void {
     }
   };
 
+  const onFloatBallPickImage = (e: Event): void => {
+    if (window !== window.top) return;
+    e.preventDefault();
+    startImagePicker();
+  };
+
   window.addEventListener("byok:translate-manga", onFloatBallManga);
+  window.addEventListener(FLOAT_BALL_PICK_IMAGE_EVENT, onFloatBallPickImage);
 
   try {
     chrome.runtime?.onMessage?.addListener(onRuntimeMessage);
@@ -1564,7 +1889,7 @@ export function initManga(ctx: FeatureContext): () => void {
   };
 
   const onTouchPointerUp = (e: PointerEvent): void => {
-    if (e.pointerType !== "touch" || !e.isPrimary) return;
+    if (pickerActive || e.pointerType !== "touch" || !e.isPrimary) return;
     const start = touchStartPos;
     touchStartPos = null;
     if (!start || start.id !== e.pointerId) return;
@@ -1604,6 +1929,7 @@ export function initManga(ctx: FeatureContext): () => void {
 
   return () => {
     disposed = true;
+    stopImagePicker();
     restorePeek();
     clearAutoFollowTimers();
     stopChapterTranslation(false, false);
@@ -1626,6 +1952,7 @@ export function initManga(ctx: FeatureContext): () => void {
     window.removeEventListener("load", onWindowLoad);
     window.removeEventListener("blur", restorePeek);
     window.removeEventListener("byok:translate-manga", onFloatBallManga);
+    window.removeEventListener(FLOAT_BALL_PICK_IMAGE_EVENT, onFloatBallPickImage);
     window.removeEventListener(FLOAT_DOCK_READY_EVENT, onFloatDockReady);
   };
 }
