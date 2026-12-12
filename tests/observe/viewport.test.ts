@@ -108,11 +108,15 @@ describe("observeViewport", () => {
       }),
     );
     vi.stubGlobal("cancelIdleCallback", cancelIdleCallback);
-    document.body.innerHTML = "<p></p>";
-    const container = document.querySelector("p")!;
+    document.body.innerHTML = "<p id='a'></p><p id='b'></p>";
+    const container = document.querySelector("#a")!;
+    const second = document.querySelector("#b")!;
     const onVisible = vi.fn();
     const viewport = observeViewport(
-      [{ id: "p1", container }],
+      [
+        { id: "p1", container },
+        { id: "p2", container: second },
+      ],
       onVisible,
     );
 
@@ -124,8 +128,39 @@ describe("observeViewport", () => {
     idleCallback?.({ didTimeout: false, timeRemaining: () => 10 });
     expect(onVisible).toHaveBeenCalledWith(["p1"]);
 
+    // Intersecting an already-unobserved element must not re-fire or leak.
     FakeIntersectionObserver.instance.intersect(container);
+    expect(globalThis.requestIdleCallback).toHaveBeenCalledTimes(1);
+
+    FakeIntersectionObserver.instance.intersect(second);
     viewport.disconnect();
     expect(cancelIdleCallback).toHaveBeenCalledWith(7);
+  });
+
+  it("observes and emits every paragraph id sharing one container", async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      "IntersectionObserver",
+      FakeIntersectionObserver as unknown as typeof IntersectionObserver,
+    );
+    vi.stubGlobal("requestIdleCallback", undefined);
+    document.body.innerHTML = "<div id='shared'>Line 1<br>Line 2</div>";
+    const shared = document.querySelector("#shared")!;
+    const onVisible = vi.fn();
+
+    const viewport = observeViewport(
+      [
+        { id: "p1", container: shared },
+        { id: "p2", container: shared },
+      ],
+      onVisible,
+    );
+
+    FakeIntersectionObserver.instance.intersect(shared);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(onVisible).toHaveBeenCalledWith(["p1", "p2"]);
+    expect(FakeIntersectionObserver.instance.observed.has(shared)).toBe(false);
+
+    viewport.disconnect();
   });
 });

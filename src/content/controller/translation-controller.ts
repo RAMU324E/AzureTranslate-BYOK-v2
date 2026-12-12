@@ -34,6 +34,7 @@ import { translateImmediately } from "../observe/immediate";
 import { observeViewport, type ViewportObserver } from "../observe/viewport";
 import { decodePlaceholders } from "../extract/placeholder";
 import {
+  ensureShadowStyles,
   injectStyles,
   markTranslated,
   removeAll as removeRenderedTranslations,
@@ -43,8 +44,9 @@ import {
   setLoading,
   setMask as setRenderedMask,
   setMode as setRenderedMode,
+  updateRenderedStyles,
 } from "../render/inject";
-import { controllerT } from "./i18n";
+import { controllerT, setUiLocaleOverride } from "./i18n";
 import {
   installEditableTranslations,
   TranslationOverrideStore,
@@ -65,6 +67,8 @@ import {
 
 const PLACEHOLDER_STYLE = { open: "{", close: "}" } as const;
 const RECONNECT_DELAY_MS = 250;
+const REQUEST_TIMEOUT_MS = 35_000;
+const IMMEDIATE_BATCH_SIZE = 10;
 const SAFE_GLOBAL_ATTRIBUTES = new Set([
   "class",
   "translate",
@@ -109,6 +113,7 @@ export class TranslationController implements PageControllerActions {
   private destroyed = false;
   private sequence = 0;
   private generation = 0;
+  private readonly framePrefix = Math.random().toString(36).slice(2, 8);
   private pageLanguage = detectPageLanguage(document);
   private port?: ContentTranslatePort;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
@@ -144,9 +149,7 @@ export class TranslationController implements PageControllerActions {
     this.hoverDirectly = this.config.hoverTranslateDirectly === true;
     this.videoSubtitlePreTranslation = this.config.subtitle.preTranslation;
     this.reportState = options.reportState;
-    this.injectPageStyles();
-    setRenderedMask(document, this.mask);
-    this.connect();
+    setUiLocaleOverride(this.config.uiLanguage);
     this.installMutationObserver();
     this.installEditing();
     this.installDirectHover();
@@ -187,8 +190,12 @@ export class TranslationController implements PageControllerActions {
     if (this.active || this.destroyed) return;
     this.active = true;
     this.scope = scope;
+    if (!this.stopMutation && document.body) {
+      this.installMutationObserver();
+    }
     this.notifyPageStateChanged();
     this.injectPageStyles();
+    setRenderedMask(document, this.mask);
     if (!this.immediate) {
       this.viewport = observeViewport([], (ids) => {
         void this.translateParagraphIds(ids, "viewport");
@@ -249,13 +256,50 @@ export class TranslationController implements PageControllerActions {
     this.start(scope);
   }
 
+  private translationConfigFingerprint(
+    config: AdvancedPageConfig,
+    rule: AdvancedPageRule,
+  ): string {
+    return JSON.stringify({
+      service: config.service,
+      services: config.services,
+      sourceLanguage: config.sourceLanguage,
+      targetLanguage: config.targetLanguage,
+      translationLanguagePairs: config.translationLanguagePairs ?? [],
+      promptPreset: config.promptPreset,
+      glossaries: config.glossaries,
+      translateMainOnly: config.translateMainOnly,
+      translationMode: config.translationMode,
+      translationModeUrlPattern: config.translationModeUrlPattern,
+      translationModeLanguagePattern: config.translationModeLanguagePattern,
+      rule,
+    });
+  }
+
   update(config: Config, rule: Rule): void {
+    const nextConfig = config as AdvancedPageConfig;
+    const nextRule = rule as AdvancedPageRule;
     const wasActive = this.active;
     const prevTranslateMainOnly = this.config.translateMainOnly;
     const prevScope = this.scope;
-    this.removeAll();
-    this.config = config as AdvancedPageConfig;
-    this.rule = rule as AdvancedPageRule;
+    const prevEditEnabled = this.config.enableEditTranslation === true;
+    const prevHoverDirectly = this.hoverDirectly;
+    const prevImmediate = this.immediate;
+    const prevMutationExclude = JSON.stringify(
+      this.rule.mutationExcludeSelectors ?? [],
+    );
+    const translationChanged =
+      this.translationConfigFingerprint(this.config, this.rule) !==
+      this.translationConfigFingerprint(nextConfig, nextRule);
+
+    if (wasActive && translationChanged) {
+      this.removeAll();
+    }
+
+    this.config = nextConfig;
+    this.rule = nextRule;
+    setUiLocaleOverride(this.config.uiLanguage);
+
     if (this.config.translateMainOnly !== prevTranslateMainOnly) {
       this.scope = this.config.translateMainOnly === false ? "whole" : "main";
     }
@@ -265,34 +309,72 @@ export class TranslationController implements PageControllerActions {
     this.mask = this.config.translationMask === true;
     this.hoverDirectly = this.config.hoverTranslateDirectly === true;
     this.videoSubtitlePreTranslation = this.config.subtitle.preTranslation;
-    this.runtimeMode = undefined;
-    this.runtimeService = undefined;
-    this.injectPageStyles();
-    setRenderedMask(document, this.mask);
-    this.installMutationObserver();
-    this.installEditing();
-    this.installDirectHover();
-    if (wasActive) {
+    if (translationChanged) {
+      this.runtimeMode = undefined;
+      this.runtimeService = undefined;
+    }
+
+    const nextMutationExclude = JSON.stringify(
+      this.rule.mutationExcludeSelectors ?? [],
+    );
+    if (!this.stopMutation || nextMutationExclude !== prevMutationExclude) {
+      this.installMutationObserver();
+    }
+    if ((this.config.enableEditTranslation === true) !== prevEditEnabled) {
+      this.installEditing();
+    }
+    if (this.hoverDirectly !== prevHoverDirectly) {
+      this.installDirectHover();
+    }
+
+    if (wasActive && translationChanged) {
       this.start(
         this.config.translateMainOnly !== prevTranslateMainOnly
           ? this.scope
           : prevScope,
       );
+    } else if (wasActive) {
+      this.injectPageStyles();
+      setRenderedMask(document, this.mask);
+      updateRenderedStyles(document, {
+        theme: this.currentTheme(),
+        style: this.targetStyleOptions(),
+      });
+      if (this.immediate && !prevImmediate) {
+        this.viewport?.disconnect();
+        this.viewport = undefined;
+        void this.translateAllPending();
+      }
     }
   }
 
   async translateParagraph(container: Element): Promise<void> {
-    const paragraph = extractParagraphs(container, this.extractionRule()).find(
+    const hoverRule: AdvancedPageRule = { ...this.rule, selectors: [] };
+    const extracted = extractParagraphs(container, hoverRule) as AdvancedParagraph[];
+    const directMatches = extracted.filter(
       (candidate) => candidate.container === container,
-    ) as AdvancedParagraph | undefined;
-    if (!paragraph || !this.registerParagraph(paragraph)) return;
-    const override = await this.overrideStore.get(paragraph.id);
-    if (!this.paragraphs.has(paragraph.id)) return;
-    if (override !== undefined) {
-      this.renderText(paragraph, override, false);
-      return;
+    );
+    const targets = directMatches.length ? directMatches : extracted;
+    if (!targets.length) return;
+
+    this.injectPageStyles();
+    setRenderedMask(document, this.mask);
+
+    const queued: string[] = [];
+    for (const paragraph of targets) {
+      this.syncShadowStyles(paragraph);
+      if (!this.registerParagraph(paragraph)) continue;
+      const override = await this.overrideStore.get(paragraph.id);
+      if (!this.paragraphs.has(paragraph.id)) continue;
+      if (override !== undefined) {
+        this.renderText(paragraph, override, false);
+      } else {
+        queued.push(paragraph.id);
+      }
     }
-    await this.translateParagraphIds([paragraph.id], "interactive");
+    if (queued.length) {
+      await this.translateParagraphIds(queued, "interactive");
+    }
   }
 
   translateText(text: string, from: string, to: string): Promise<string> {
@@ -338,6 +420,10 @@ export class TranslationController implements PageControllerActions {
     this.generation += 1;
     this.viewport?.disconnect();
     this.viewport = undefined;
+    if (this.reconnectTimer !== undefined) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
     for (const [requestId, request] of this.requests) {
       this.post({ type: "cancel", requestId });
       request.resolve();
@@ -353,8 +439,7 @@ export class TranslationController implements PageControllerActions {
     this.paragraphs.clear();
     removeRenderedTranslations(document);
     this.restoreGlobalAttributes();
-    this.injectPageStyles();
-    setRenderedMask(document, this.mask);
+    setRenderedMask(document, false);
     this.emitState();
   }
 
@@ -407,23 +492,46 @@ export class TranslationController implements PageControllerActions {
     );
   }
 
+  private targetStyleOptions() {
+    return {
+      font: this.config.font,
+      fontSize:
+        typeof this.config.translationFontSize === "number"
+          ? `${this.config.translationFontSize}px`
+          : this.config.translationFontSize,
+      color: this.config.translationColor,
+      lineHeight: this.config.translationLineHeight,
+    };
+  }
+
+  private extraCss(): string[] {
+    return [
+      ...(this.rule.injectedCss ?? []),
+      this.config.globalCustomCss ?? "",
+    ].filter(Boolean);
+  }
+
   private injectPageStyles(): void {
-    injectStyles(
-      document,
-      [
-        ...(this.rule.injectedCss ?? []),
-        this.config.globalCustomCss ?? "",
-      ].filter(Boolean),
-    );
+    injectStyles(document, this.extraCss());
+  }
+
+  private syncShadowStyles(paragraph: Paragraph): void {
+    const css = this.extraCss();
+    ensureShadowStyles(paragraph.container, css);
+    const firstNode = paragraph.nodes[0];
+    if (firstNode) {
+      ensureShadowStyles(firstNode, css);
+    }
   }
 
   private installMutationObserver(): void {
     this.stopMutation?.();
+    this.stopMutation = undefined;
     if (!document.body) return;
     this.stopMutation = observeMutations(
       document.body,
-      () => {
-        if (this.active) void this.rescan();
+      (nodes) => {
+        if (this.active) void this.rescan(nodes);
       },
       { excludeSelectors: this.rule.mutationExcludeSelectors },
     );
@@ -547,42 +655,114 @@ export class TranslationController implements PageControllerActions {
     this.appliedGlobalAttributes.clear();
   }
 
-  private async rescan(): Promise<void> {
+  private extractFromMutatedNodes(
+    mutatedNodes: readonly Node[],
+    rule: AdvancedPageRule,
+    mainTarget: Element | null,
+  ): AdvancedParagraph[] {
+    const results: AdvancedParagraph[] = [];
+    const seenIds = new Set<string>();
+    const pushAll = (items: Paragraph[]): void => {
+      for (const item of items) {
+        if (seenIds.has(item.id)) continue;
+        seenIds.add(item.id);
+        results.push(item as AdvancedParagraph);
+      }
+    };
+
+    const selectors = rule.selectors ?? [];
+    const noSelectorRule: AdvancedPageRule = selectors.length
+      ? { ...rule, selectors: [] }
+      : rule;
+
+    for (const node of mutatedNodes) {
+      if (!node.isConnected) continue;
+      if (mainTarget) {
+        if (node === mainTarget || node.contains(mainTarget)) {
+          pushAll(extractParagraphs(mainTarget, rule));
+          continue;
+        }
+        if (!mainTarget.contains(node)) continue;
+      }
+
+      if (selectors.length) {
+        const el =
+          node.nodeType === Node.ELEMENT_NODE
+            ? (node as Element)
+            : node.parentElement;
+        if (!el) continue;
+        const insideSelectorRoot = selectors.some((sel) => {
+          try {
+            return el.closest(sel) !== null;
+          } catch {
+            return false;
+          }
+        });
+        if (insideSelectorRoot) {
+          pushAll(extractParagraphs(el, noSelectorRule));
+        } else {
+          pushAll(extractParagraphs(el, rule));
+        }
+      } else {
+        const target =
+          node.nodeType === Node.ELEMENT_NODE
+            ? (node as Element)
+            : node.parentElement;
+        if (target) {
+          pushAll(extractParagraphs(target, rule));
+        }
+      }
+    }
+
+    return results;
+  }
+
+  private async rescan(mutatedNodes?: readonly Node[]): Promise<void> {
     if (!this.active || !document.body) return;
+    const generation = this.generation;
     this.applyGlobalAttributes();
     const rule = this.extractionRule();
     const mainTarget =
       this.scope === "main" && !this.rule.selectors?.length
         ? findMainContent(document)
         : null;
-    const scanRoot = mainTarget ?? document.body;
-    const found = extractParagraphs(scanRoot, rule) as AdvancedParagraph[];
-    if (mainTarget) {
-      const headline = findMainHeadline(
-        document,
-        mainTarget,
-        rule.excludeSelectors ?? [],
-      );
-      if (headline) {
-        const headlineParagraphs = extractParagraphs(
-          headline,
-          rule,
-        ) as AdvancedParagraph[];
-        if (headlineParagraphs.length) {
-          found.unshift(...headlineParagraphs);
+
+    let found: AdvancedParagraph[];
+    if (mutatedNodes && mutatedNodes.length > 0) {
+      found = this.extractFromMutatedNodes(mutatedNodes, rule, mainTarget);
+    } else {
+      const scanRoot = mainTarget ?? document.body;
+      found = extractParagraphs(scanRoot, rule) as AdvancedParagraph[];
+      if (mainTarget) {
+        const headline = findMainHeadline(
+          document,
+          mainTarget,
+          rule.excludeSelectors ?? [],
+        );
+        if (headline) {
+          const headlineParagraphs = extractParagraphs(
+            headline,
+            rule,
+          ) as AdvancedParagraph[];
+          if (headlineParagraphs.length) {
+            found.unshift(...headlineParagraphs);
+          }
         }
       }
+      const title = extractTitle(document, rule);
+      if (title) found.unshift(title as AdvancedParagraph);
     }
-    const title = extractTitle(document, rule);
-    if (title) found.unshift(title as AdvancedParagraph);
+
     const queued: string[] = [];
     for (const paragraph of found) {
+      this.syncShadowStyles(paragraph);
       if (!this.registerParagraph(paragraph)) continue;
       const override = await this.overrideStore.get(paragraph.id);
-      if (!this.active) return;
+      if (!this.active || generation !== this.generation) return;
       if (override !== undefined) this.renderText(paragraph, override, false);
       else queued.push(paragraph.id);
     }
+    if (!this.active || generation !== this.generation) return;
     if (this.immediate) {
       await this.translateIdsImmediately(queued);
     } else {
@@ -591,6 +771,7 @@ export class TranslationController implements PageControllerActions {
         if (paragraph) this.viewport?.add([id, paragraph.container]);
       }
     }
+    if (generation !== this.generation) return;
     this.emitState();
   }
 
@@ -624,9 +805,13 @@ export class TranslationController implements PageControllerActions {
   }
 
   private translateIdsImmediately(ids: readonly string[]): Promise<void> {
+    const chunks: string[][] = [];
+    for (let index = 0; index < ids.length; index += IMMEDIATE_BATCH_SIZE) {
+      chunks.push(ids.slice(index, index + IMMEDIATE_BATCH_SIZE));
+    }
     return translateImmediately(
-      ids,
-      (id) => this.translateParagraphIds([id], "normal"),
+      chunks,
+      (chunk) => this.translateParagraphIds(chunk, "normal"),
       { concurrency: this.config.immediateTranslationConcurrency ?? 4 },
     );
   }
@@ -735,8 +920,13 @@ export class TranslationController implements PageControllerActions {
     priority: TranslationPriority,
   ): Promise<string[]> {
     if (!texts.length) return Promise.resolve([]);
+    if (this.isContextInvalidated()) {
+      return Promise.reject(
+        new Error("扩展已更新，请刷新当前页面后重试"),
+      );
+    }
     const entries = texts.map((text) => ({
-      id: `text-${Date.now().toString(36)}-${++this.sequence}`,
+      id: `text-${this.framePrefix}-${Date.now().toString(36)}-${++this.sequence}`,
       text,
       priority,
     }));
@@ -753,16 +943,51 @@ export class TranslationController implements PageControllerActions {
       promptPreset: this.promptPreset(),
       priority,
     };
+    let settledCount = 0;
+    const total = entries.length;
+    const timer = setTimeout(() => {
+      let timedOut = false;
+      for (const { id } of entries) {
+        const waiter = this.textWaiters.get(id);
+        if (!waiter) continue;
+        this.textWaiters.delete(id);
+        timedOut = true;
+        waiter.reject(new Error("翻译超时，请重试"));
+      }
+      if (timedOut) {
+        this.requests.delete(requestId);
+        this.post({ type: "cancel", requestId });
+      }
+    }, REQUEST_TIMEOUT_MS);
+
+    const markSettled = (): void => {
+      settledCount += 1;
+      if (settledCount >= total) {
+        clearTimeout(timer);
+      }
+    };
+
     const promises = entries.map(
       ({ id }) =>
         new Promise<string>((resolve, reject) => {
-          this.textWaiters.set(id, { resolve, reject });
+          this.textWaiters.set(id, {
+            resolve: (value) => {
+              markSettled();
+              resolve(value);
+            },
+            reject: (reason) => {
+              markSettled();
+              reject(reason);
+            },
+          });
         }),
     );
     this.requests.set(requestId, {
       message,
       remaining: new Set(entries.map(({ id }) => id)),
-      resolve: () => undefined,
+      resolve: () => {
+        clearTimeout(timer);
+      },
     });
     this.post(message);
     return Promise.all(promises);
@@ -779,7 +1004,7 @@ export class TranslationController implements PageControllerActions {
         new Error("扩展已更新，请刷新当前页面后重试"),
       );
     }
-    const id = `text-${Date.now().toString(36)}-${++this.sequence}`;
+    const id = `text-${this.framePrefix}-${Date.now().toString(36)}-${++this.sequence}`;
     const requestId = this.newRequestId();
     const message: TranslatePortMessage = {
       type: "translate",
@@ -798,8 +1023,9 @@ export class TranslationController implements PageControllerActions {
         if (!this.textWaiters.has(id)) return;
         this.textWaiters.delete(id);
         this.requests.delete(requestId);
+        this.post({ type: "cancel", requestId });
         reject(new Error("翻译超时，请重试"));
-      }, 35_000);
+      }, REQUEST_TIMEOUT_MS);
       this.textWaiters.set(id, {
         resolve: (value) => {
           clearTimeout(timer);
@@ -884,7 +1110,7 @@ export class TranslationController implements PageControllerActions {
   }
 
   private newRequestId(): string {
-    return `request-${Date.now().toString(36)}-${++this.sequence}`;
+    return `request-${this.framePrefix}-${Date.now().toString(36)}-${++this.sequence}`;
   }
 
   private connect(): void {
@@ -904,7 +1130,9 @@ export class TranslationController implements PageControllerActions {
           this.failAllPending("扩展已更新，请刷新当前页面后重试");
           return;
         }
-        if (!this.destroyed) this.scheduleReconnect();
+        if (!this.destroyed && this.requests.size > 0) {
+          this.scheduleReconnect();
+        }
       });
       for (const request of this.requests.values()) {
         const paragraphs = request.message.paragraphs.filter(({ id }) =>
@@ -919,7 +1147,9 @@ export class TranslationController implements PageControllerActions {
         this.failAllPending("扩展已更新，请刷新当前页面后重试");
         return;
       }
-      this.scheduleReconnect();
+      if (this.requests.size > 0) {
+        this.scheduleReconnect();
+      }
     }
   }
 
@@ -1037,15 +1267,7 @@ export class TranslationController implements PageControllerActions {
             : "smart",
         preformatted: paragraph.preformatted,
         lang: normalizeLang(this.config.targetLanguage),
-        style: {
-          font: this.config.font,
-          fontSize:
-            typeof this.config.translationFontSize === "number"
-              ? `${this.config.translationFontSize}px`
-              : this.config.translationFontSize,
-          color: this.config.translationColor,
-          lineHeight: this.config.translationLineHeight,
-        },
+        style: this.targetStyleOptions(),
       });
       markTranslated(paragraph.container, paragraph.id);
       this.pendingIds.delete(paragraph.id);

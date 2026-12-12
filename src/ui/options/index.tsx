@@ -2,8 +2,12 @@ import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import browser from "webextension-polyfill";
 
-import { builtinRules } from "../../background/rules/builtin-rules";
-import { SUBTITLE_ADAPTERS } from "../../content/features/subtitle/adapters";
+import {
+  LANGUAGE_MAPS,
+  supportsMappedPair,
+  type ProviderLanguageMap,
+} from "../../background/services/language-pairs";
+import { DEFAULT_PROMPTS } from "../../background/services/prompts";
 import { DEFAULT_SERVICES } from "../../shared/config";
 import { BUILTIN_MANGA_DOMAINS } from "../../shared/manga-sites";
 import {
@@ -11,13 +15,6 @@ import {
   STARTER_GLOSSARY_PACKS,
   type PromptPresetId,
 } from "../../shared/prompt-presets";
-import {
-  createService,
-  DEFAULT_PROMPTS,
-  getModels,
-  serviceFields,
-  type ServiceFieldDescriptor,
-} from "../../background/services";
 import type { KConfig } from "../../shared/k-types";
 import { LANGUAGE_CODES } from "../../shared/lang";
 import {
@@ -33,6 +30,7 @@ import type {
 } from "../../shared/types";
 import { Button, Card, Field, Select, Toggle } from "../shared/components";
 import {
+  mergeImportedConfig,
   parseImportedConfig,
   serializeConfig,
 } from "../shared/config-transfer";
@@ -55,6 +53,11 @@ import {
   getCacheCount,
   testServiceConnection,
 } from "../shared/runtime";
+import {
+  getModels,
+  serviceFields,
+  type ServiceFieldDescriptor,
+} from "../shared/service-fields";
 import { applyUiTheme, type UiTheme } from "../shared/theme";
 import {
   ExpandedFeatureCards,
@@ -62,6 +65,10 @@ import {
   VideoSubtitlePanel,
 } from "./expanded-panels";
 import { MangaPanel } from "./manga-panel";
+import {
+  useDebouncedCallback,
+  useDebouncedField,
+} from "./use-debounced-save";
 import "../shared/styles.css";
 import "./options.css";
 
@@ -219,6 +226,21 @@ export function Options(): preact.JSX.Element {
   }
   const currentTab = tabs.find((tab) => tab.id === activeTab)!;
   const currentTheme: UiTheme = uiTheme ?? "system";
+  const extensionVersion =
+    (browser.runtime as { getManifest?: () => { version?: string } })
+      .getManifest?.()?.version || "0.2.5";
+
+  const selectTab = (id: TabId): void => {
+    setActiveTab(id);
+    try {
+      const nextHash = `#${id}`;
+      if (window.location.hash !== nextHash) {
+        window.history.replaceState(null, "", nextHash);
+      }
+    } catch {
+      // Ignore restricted history environments.
+    }
+  };
 
   return (
     <main class="options-shell">
@@ -233,7 +255,7 @@ export function Options(): preact.JSX.Element {
           />
           <div class="options-brand-text">
             <h1>{t("app.name")}</h1>
-            <span class="options-brand-ver">v0.1</span>
+            <span class="options-brand-ver">v{extensionVersion}</span>
           </div>
         </div>
         <nav role="tablist" aria-label={t("options.title")}>
@@ -245,7 +267,7 @@ export function Options(): preact.JSX.Element {
               role="tab"
               aria-selected={activeTab === tab.id}
               aria-controls={`panel-${tab.id}`}
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => selectTab(tab.id)}
             >
               <TabIcon id={tab.id} />
               <span>{tabLabel(tab)}</span>
@@ -283,12 +305,7 @@ export function Options(): preact.JSX.Element {
         </div>
       </aside>
 
-      <div
-        id={`panel-${activeTab}`}
-        class="options-content"
-        role="tabpanel"
-        aria-labelledby={`tab-${activeTab}`}
-      >
+      <div class="options-content">
         <header class="options-content-header">
           <h2>{tabLabel(currentTab)}</h2>
           <div class="inline-actions">
@@ -334,31 +351,38 @@ export function Options(): preact.JSX.Element {
             </button>
           </div>
         </header>
-        {activeTab === "basic" && (
-          <BasicPanel config={config} onPatch={updateConfig} />
-        )}
-        {activeTab === "services" && (
-          <ServicesPanel config={config} onPatch={updateConfig} />
-        )}
-        {activeTab === "manga" && (
-          <MangaPanel config={config} onPatch={updateConfig} />
-        )}
-        {activeTab === "video" && (
-          <VideoSubtitlePanel config={config} onPatch={updateConfig} />
-        )}
-        {activeTab === "features" && (
-          <FeaturesPanel config={config} onPatch={updateConfig} />
-        )}
-        {activeTab === "rules" && (
-          <RulesPanel config={config} onPatch={updateConfig} />
-        )}
-        {activeTab === "glossary" && (
-          <GlossaryPanel config={config} onPatch={updateConfig} />
-        )}
-        {activeTab === "shortcuts" && <ShortcutsPanel />}
-        {activeTab === "data" && (
-          <DataPanel config={config} onPatch={updateConfig} />
-        )}
+        <div
+          id={`panel-${activeTab}`}
+          role="tabpanel"
+          aria-labelledby={`tab-${activeTab}`}
+          tabIndex={0}
+        >
+          {activeTab === "basic" && (
+            <BasicPanel config={config} onPatch={updateConfig} />
+          )}
+          {activeTab === "services" && (
+            <ServicesPanel config={config} onPatch={updateConfig} />
+          )}
+          {activeTab === "manga" && (
+            <MangaPanel config={config} onPatch={updateConfig} />
+          )}
+          {activeTab === "video" && (
+            <VideoSubtitlePanel config={config} onPatch={updateConfig} />
+          )}
+          {activeTab === "features" && (
+            <FeaturesPanel config={config} onPatch={updateConfig} />
+          )}
+          {activeTab === "rules" && (
+            <RulesPanel config={config} onPatch={updateConfig} />
+          )}
+          {activeTab === "glossary" && (
+            <GlossaryPanel config={config} onPatch={updateConfig} />
+          )}
+          {activeTab === "shortcuts" && <ShortcutsPanel />}
+          {activeTab === "data" && (
+            <DataPanel config={config} onPatch={updateConfig} />
+          )}
+        </div>
       </div>
     </main>
   );
@@ -395,6 +419,100 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
   );
   const currentTheme: UiTheme =
     (config as { uiTheme?: UiTheme }).uiTheme ?? "system";
+
+  const fontSizeField = useDebouncedField(
+    String(config.translationFontSize ?? ""),
+    (value) => save(onPatch, { translationFontSize: value || undefined }),
+  );
+  const colorField = useDebouncedField(config.translationColor ?? "", (value) =>
+    save(onPatch, { translationColor: value || undefined }),
+  );
+  const lineHeightField = useDebouncedField(
+    String(config.translationLineHeight ?? ""),
+    (value) => save(onPatch, { translationLineHeight: value || undefined }),
+  );
+
+  const activeSvc = config.services[config.service];
+  const patchActiveRate = (
+    patch: Partial<{ concurrency: number; rps: number }>,
+  ): void => {
+    save(onPatch, (current) => {
+      const curSvc = current.services[current.service];
+      if (!curSvc) return {};
+      const merged = { ...curSvc.rateLimit, ...patch };
+      if (!merged.concurrency) delete merged.concurrency;
+      if (!merged.rps) delete merged.rps;
+      return {
+        services: {
+          ...current.services,
+          [current.service]: {
+            ...curSvc,
+            rateLimit: Object.keys(merged).length > 0 ? merged : undefined,
+          },
+        },
+      };
+    });
+  };
+
+  const serviceConcurrencyField = useDebouncedField(
+    activeSvc?.rateLimit?.concurrency !== undefined
+      ? String(activeSvc.rateLimit.concurrency)
+      : "",
+    (raw) => {
+      const trimmed = raw.trim();
+      if (!trimmed) {
+        patchActiveRate({ concurrency: undefined });
+        return;
+      }
+      const v = Number(trimmed);
+      if (Number.isInteger(v) && v > 0) {
+        patchActiveRate({ concurrency: v });
+      }
+    },
+  );
+  const serviceRpsField = useDebouncedField(
+    activeSvc?.rateLimit?.rps !== undefined
+      ? String(activeSvc.rateLimit.rps)
+      : "",
+    (raw) => {
+      const trimmed = raw.trim();
+      if (!trimmed) {
+        patchActiveRate({ rps: undefined });
+        return;
+      }
+      const v = Number(trimmed);
+      if (Number.isFinite(v) && v > 0) {
+        patchActiveRate({ rps: v });
+      }
+    },
+  );
+  const immediateConcurrencyField = useDebouncedField(
+    String(config.immediateTranslationConcurrency),
+    (raw) => {
+      const v = Number(raw);
+      if (Number.isInteger(v) && v > 0) {
+        save(onPatch, { immediateTranslationConcurrency: v });
+      }
+    },
+  );
+  const mainFrameMinField = useDebouncedField(
+    String(config.mainFrameMinTextCount),
+    (raw) => {
+      const v = Number(raw);
+      if (Number.isInteger(v) && v >= 0) {
+        save(onPatch, { mainFrameMinTextCount: v });
+      }
+    },
+  );
+  const contextWordLimitField = useDebouncedField(
+    String(config.contextWordLimit),
+    (raw) => {
+      const v = Number(raw);
+      if (Number.isInteger(v) && v > 0) {
+        save(onPatch, { contextWordLimit: v });
+      }
+    },
+  );
 
   return (
     <div class="options-stack">
@@ -616,6 +734,7 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
               <Toggle
                 checked={config.translationMask}
                 label={t("basic.translationMaskToggle")}
+                hideLabel
                 onChange={(translationMask) =>
                   save(onPatch, { translationMask })
                 }
@@ -636,12 +755,10 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                   id="translation-font-size"
                   type="text"
                   placeholder={t("basic.placeholderFollowPage")}
-                  value={String(config.translationFontSize ?? "")}
-                  onInput={(e) =>
-                    save(onPatch, {
-                      translationFontSize: e.currentTarget.value || undefined,
-                    })
-                  }
+                  value={fontSizeField.value}
+                  onFocus={fontSizeField.onFocus}
+                  onInput={(e) => fontSizeField.onInput(e.currentTarget.value)}
+                  onBlur={fontSizeField.onBlur}
                 />
               </Field>
               <Field
@@ -652,12 +769,10 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                   id="translation-color"
                   type="text"
                   placeholder={t("basic.placeholderFollowTheme")}
-                  value={config.translationColor ?? ""}
-                  onInput={(e) =>
-                    save(onPatch, {
-                      translationColor: e.currentTarget.value || undefined,
-                    })
-                  }
+                  value={colorField.value}
+                  onFocus={colorField.onFocus}
+                  onInput={(e) => colorField.onInput(e.currentTarget.value)}
+                  onBlur={colorField.onBlur}
                 />
               </Field>
               <Field
@@ -668,12 +783,12 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                   id="translation-line-height"
                   type="text"
                   placeholder={t("basic.placeholderFollowPage")}
-                  value={String(config.translationLineHeight ?? "")}
+                  value={lineHeightField.value}
+                  onFocus={lineHeightField.onFocus}
                   onInput={(e) =>
-                    save(onPatch, {
-                      translationLineHeight: e.currentTarget.value || undefined,
-                    })
+                    lineHeightField.onInput(e.currentTarget.value)
                   }
+                  onBlur={lineHeightField.onBlur}
                 />
               </Field>
             </div>
@@ -691,7 +806,8 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
             <div class="setting-row-control-compact">
               <Toggle
                 checked={config.floatBall.enabled}
-                label={t("common.enabled")}
+                label={t("basic.floatBall")}
+                hideLabel
                 onChange={(enabled) =>
                   save(onPatch, {
                     floatBall: { ...config.floatBall, enabled },
@@ -733,6 +849,7 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
               <Toggle
                 checked={config.translateMainOnly}
                 label={t("basic.translateMainOnlyToggle")}
+                hideLabel
                 onChange={(translateMainOnly) =>
                   save(onPatch, { translateMainOnly })
                 }
@@ -748,6 +865,7 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
               <Toggle
                 checked={config.translateToPageEndImmediately}
                 label={t("basic.translateToPageEnd")}
+                hideLabel
                 onChange={(translateToPageEndImmediately) =>
                   save(onPatch, { translateToPageEndImmediately })
                 }
@@ -762,6 +880,7 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
               <Toggle
                 checked={config.enableEditTranslation}
                 label={t("basic.enableEditTranslationToggle")}
+                hideLabel
                 onChange={(enableEditTranslation) =>
                   save(onPatch, { enableEditTranslation })
                 }
@@ -775,33 +894,11 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
           <div class="ui-disclosure-body">
             <div class="form-grid three-columns">
               {(() => {
-                const activeSvc = config.services[config.service];
                 if (!activeSvc) return null;
                 const defaultLimit =
                   config.service === "google" || config.service === "bing"
                     ? { concurrency: "4", rps: "5" }
                     : { concurrency: "2", rps: "2" };
-                const patchActiveRate = (
-                  patch: Partial<{ concurrency: number; rps: number }>,
-                ): void => {
-                  save(onPatch, (current) => {
-                    const curSvc = current.services[current.service];
-                    if (!curSvc) return {};
-                    const merged = { ...curSvc.rateLimit, ...patch };
-                    if (!merged.concurrency) delete merged.concurrency;
-                    if (!merged.rps) delete merged.rps;
-                    return {
-                      services: {
-                        ...current.services,
-                        [current.service]: {
-                          ...curSvc,
-                          rateLimit:
-                            Object.keys(merged).length > 0 ? merged : undefined,
-                        },
-                      },
-                    };
-                  });
-                };
                 return (
                   <>
                     <Field
@@ -814,22 +911,12 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                         min="1"
                         step="1"
                         placeholder={defaultLimit.concurrency}
-                        value={
-                          activeSvc.rateLimit?.concurrency !== undefined
-                            ? String(activeSvc.rateLimit.concurrency)
-                            : ""
+                        value={serviceConcurrencyField.value}
+                        onFocus={serviceConcurrencyField.onFocus}
+                        onInput={(e) =>
+                          serviceConcurrencyField.onInput(e.currentTarget.value)
                         }
-                        onInput={(e) => {
-                          const raw = e.currentTarget.value.trim();
-                          if (!raw) {
-                            patchActiveRate({ concurrency: undefined });
-                            return;
-                          }
-                          const v = Number(raw);
-                          if (Number.isInteger(v) && v > 0) {
-                            patchActiveRate({ concurrency: v });
-                          }
-                        }}
+                        onBlur={serviceConcurrencyField.onBlur}
                       />
                     </Field>
                     <Field
@@ -842,22 +929,12 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                         min="0.1"
                         step="0.5"
                         placeholder={defaultLimit.rps}
-                        value={
-                          activeSvc.rateLimit?.rps !== undefined
-                            ? String(activeSvc.rateLimit.rps)
-                            : ""
+                        value={serviceRpsField.value}
+                        onFocus={serviceRpsField.onFocus}
+                        onInput={(e) =>
+                          serviceRpsField.onInput(e.currentTarget.value)
                         }
-                        onInput={(e) => {
-                          const raw = e.currentTarget.value.trim();
-                          if (!raw) {
-                            patchActiveRate({ rps: undefined });
-                            return;
-                          }
-                          const v = Number(raw);
-                          if (Number.isFinite(v) && v > 0) {
-                            patchActiveRate({ rps: v });
-                          }
-                        }}
+                        onBlur={serviceRpsField.onBlur}
                       />
                     </Field>
                   </>
@@ -871,13 +948,12 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                   id="immediate-concurrency"
                   type="number"
                   min="1"
-                  value={config.immediateTranslationConcurrency}
-                  onInput={(e) => {
-                    const v = Number(e.currentTarget.value);
-                    if (Number.isInteger(v) && v > 0) {
-                      save(onPatch, { immediateTranslationConcurrency: v });
-                    }
-                  }}
+                  value={immediateConcurrencyField.value}
+                  onFocus={immediateConcurrencyField.onFocus}
+                  onInput={(e) =>
+                    immediateConcurrencyField.onInput(e.currentTarget.value)
+                  }
+                  onBlur={immediateConcurrencyField.onBlur}
                 />
               </Field>
               <Field
@@ -888,13 +964,12 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                   id="main-frame-minimum"
                   type="number"
                   min="0"
-                  value={config.mainFrameMinTextCount}
-                  onInput={(e) => {
-                    const v = Number(e.currentTarget.value);
-                    if (Number.isInteger(v) && v >= 0) {
-                      save(onPatch, { mainFrameMinTextCount: v });
-                    }
-                  }}
+                  value={mainFrameMinField.value}
+                  onFocus={mainFrameMinField.onFocus}
+                  onInput={(e) =>
+                    mainFrameMinField.onInput(e.currentTarget.value)
+                  }
+                  onBlur={mainFrameMinField.onBlur}
                 />
               </Field>
               <Field
@@ -905,13 +980,12 @@ function BasicPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                   id="context-word-limit"
                   type="number"
                   min="1"
-                  value={config.contextWordLimit}
-                  onInput={(e) => {
-                    const v = Number(e.currentTarget.value);
-                    if (Number.isInteger(v) && v > 0) {
-                      save(onPatch, { contextWordLimit: v });
-                    }
-                  }}
+                  value={contextWordLimitField.value}
+                  onFocus={contextWordLimitField.onFocus}
+                  onInput={(e) =>
+                    contextWordLimitField.onInput(e.currentTarget.value)
+                  }
+                  onBlur={contextWordLimitField.onBlur}
                 />
               </Field>
             </div>
@@ -1095,7 +1169,7 @@ function ServicesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
         title={t("services.configured")}
         subtitle={t("services.configuredSubtitle")}
         actions={
-          <div style={{ width: "168px" }}>
+          <div class="service-editor-select-wrap">
             <Select
               id="service-editor-select"
               ariaLabel={t("services.selectService")}
@@ -1138,7 +1212,7 @@ function ServicesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
           })}
         </div>
         <div class="inline-actions" style={{ marginTop: "10px" }}>
-          <div style={{ width: "172px" }}>
+          <div class="new-profile-kind-wrap">
             <Select
               id="new-profile-kind"
               ariaLabel={t("services.newProfileProtocol")}
@@ -1204,7 +1278,9 @@ function ServiceCard({
 
   const displayName =
     (service as { name?: string }).name || serviceName(serviceId);
-  const fieldLocale = currentUiLocale() === "en" ? "en" : "zh-CN";
+  const uiLocale = currentUiLocale();
+  const fieldLocale =
+    uiLocale === "zh-CN" || uiLocale === "zh-TW" ? "zh-CN" : "en";
   const directFields = serviceFields(serviceId, fieldLocale);
   const allFields = directFields.length
     ? directFields
@@ -1217,13 +1293,22 @@ function ServiceCard({
   );
 
   const updateService = (patch: Partial<ServiceConfig>): void => {
-    save(onPatch, (current) => ({
-      services: {
-        ...current.services,
-        [serviceId]: { ...current.services[serviceId]!, ...patch },
-      },
-    }));
+    save(onPatch, (current) => {
+      const existing = current.services[serviceId];
+      if (!existing) return {};
+      return {
+        services: {
+          ...current.services,
+          [serviceId]: { ...existing, ...patch },
+        },
+      };
+    });
   };
+
+  const customNameField = useDebouncedField(
+    (service as { name?: string }).name ?? "",
+    (name) => updateService({ name } as Partial<ServiceConfig>),
+  );
 
   const runTest = async (): Promise<void> => {
     setTesting(true);
@@ -1257,6 +1342,7 @@ function ServiceCard({
           <Toggle
             checked={service.enabled ?? false}
             label={t("common.enabled")}
+            ariaLabel={t("services.enableService", { name: displayName })}
             onChange={(enabled) => updateService({ enabled })}
           />
           {isCustom && (
@@ -1279,12 +1365,10 @@ function ServiceCard({
             <input
               id={`${serviceId}-custom-name`}
               type="text"
-              value={(service as { name?: string }).name ?? ""}
-              onInput={(e) =>
-                updateService({
-                  name: e.currentTarget.value,
-                } as Partial<ServiceConfig>)
-              }
+              value={customNameField.value}
+              onFocus={customNameField.onFocus}
+              onInput={(e) => customNameField.onInput(e.currentTarget.value)}
+              onBlur={customNameField.onBlur}
             />
           </Field>
         </div>
@@ -1398,22 +1482,58 @@ function ServiceCard({
   );
 }
 
+const SERVICE_LANGUAGE_MAP_BY_KIND: Readonly<
+  Record<string, ProviderLanguageMap>
+> = {
+  aliyun: LANGUAGE_MAPS.aliyun,
+  "azure-openai": LANGUAGE_MAPS.ai,
+  "azure-translator": LANGUAGE_MAPS.azure,
+  baidu: LANGUAGE_MAPS.baidu,
+  bing: LANGUAGE_MAPS.bing,
+  caiyun: LANGUAGE_MAPS.caiyun,
+  deepl: LANGUAGE_MAPS.deepl,
+  "deepl-pro": LANGUAGE_MAPS.deepl,
+  gemini: LANGUAGE_MAPS.ai,
+  niutrans: LANGUAGE_MAPS.niutrans,
+  openl: LANGUAGE_MAPS.openl,
+  papago: LANGUAGE_MAPS.papago,
+  tencent: LANGUAGE_MAPS.tencent,
+  transmart: LANGUAGE_MAPS.transmart,
+  volc: LANGUAGE_MAPS.volc,
+  "yandex-free": LANGUAGE_MAPS.yandex,
+  youdao: LANGUAGE_MAPS.youdao,
+};
+
+const BASE_PAIR_KINDS = new Set<string>([
+  "openai-compatible",
+  "openai-responses",
+  "claude",
+  "google",
+  "deeplx",
+  "custom-http",
+  "mock",
+]);
+
 export function serviceSupportsPair(
-  serviceId: string,
+  _serviceId: string,
   serviceConfig: ServiceConfig,
   from: LangCode,
   to: LangCode,
 ): boolean {
-  try {
-    const service = createService(serviceId, serviceConfig);
-    return (
-      service.supportsPair?.(from, to) ??
-      service.supportsLangs?.(from, to) ??
-      true
-    );
-  } catch {
-    return false;
+  const kind = serviceConfig.kind;
+  if (kind === "caiyun") {
+    if (!["auto", "en", "zh-CN", "zh-TW", "ja"].includes(from)) return false;
+    if (!["en", "zh-CN", "zh-TW", "ja"].includes(to)) return false;
+    return supportsMappedPair(from, to, LANGUAGE_MAPS.caiyun);
   }
+  const map = SERVICE_LANGUAGE_MAP_BY_KIND[kind];
+  if (map) {
+    return supportsMappedPair(from, to, map);
+  }
+  if (BASE_PAIR_KINDS.has(kind)) {
+    return from !== to;
+  }
+  return false;
 }
 
 function isValidHttpUrl(raw: string): boolean {
@@ -1473,25 +1593,37 @@ function ServiceField({
   const label = descriptor.label;
   const hint = descriptor.hint;
   const usesDraft =
-    descriptor.name === "models" ||
-    descriptor.name === "headers" ||
-    descriptor.name === "baseUrl";
+    descriptor.type !== "checkbox" && descriptor.type !== "select";
   const [draft, setDraft] = useState(value);
   const [invalid, setInvalid] = useState(false);
   const focusedRef = useRef(false);
+  const dirtyRef = useRef(false);
   const lastExternalRef = useRef(value);
   const lastCommittedRef = useRef(value);
+  const { schedule, flush, cancel, hasPending } = useDebouncedCallback(
+    (commit: { raw: string; normalized: string }) => {
+      lastCommittedRef.current = commit.normalized;
+      dirtyRef.current = false;
+      onChange(commit.raw);
+    },
+  );
 
   useEffect(() => {
     if (!usesDraft) return;
     if (value !== lastExternalRef.current) {
       lastExternalRef.current = value;
-      if (!focusedRef.current && value !== lastCommittedRef.current) {
+      if (
+        !focusedRef.current &&
+        !hasPending() &&
+        value !== lastCommittedRef.current
+      ) {
+        lastCommittedRef.current = value;
+        dirtyRef.current = false;
         setDraft(value);
         setInvalid(false);
       }
     }
-  }, [usesDraft, value]);
+  }, [usesDraft, value, hasPending]);
 
   if (descriptor.type === "checkbox") {
     return (
@@ -1521,24 +1653,31 @@ function ServiceField({
   if (descriptor.type === "textarea") {
     if (descriptor.name === "models" || descriptor.name === "headers") {
       const isHeaders = descriptor.name === "headers";
-      const commitDraft = (next: string, normalizeOnCommit: boolean): void => {
+      const commitDraft = (next: string, immediate: boolean): void => {
         if (isHeaders) {
           const valid = isValidHeadersJson(next);
           setInvalid(!valid);
-          if (!valid) return;
+          if (!valid) {
+            cancel();
+            return;
+          }
           const trimmed = next.trim();
           const normalized = trimmed
             ? JSON.stringify(JSON.parse(trimmed), null, 2)
             : "";
-          lastCommittedRef.current = normalized;
-          onChange(trimmed);
-          if (normalizeOnCommit) setDraft(normalized);
+          schedule({ raw: trimmed, normalized });
+          if (immediate) {
+            flush();
+            setDraft(normalized);
+          }
           return;
         }
         const normalized = normalizeModelLines(next);
-        lastCommittedRef.current = normalized;
-        onChange(next);
-        if (normalizeOnCommit) setDraft(normalized);
+        schedule({ raw: next, normalized });
+        if (immediate) {
+          flush();
+          setDraft(normalized);
+        }
       };
       return (
         <Field
@@ -1560,12 +1699,16 @@ function ServiceField({
             }}
             onInput={(event) => {
               const next = event.currentTarget.value;
+              dirtyRef.current = true;
               setDraft(next);
               commitDraft(next, false);
             }}
             onBlur={() => {
               focusedRef.current = false;
-              commitDraft(draft, true);
+              if (dirtyRef.current || hasPending()) {
+                dirtyRef.current = false;
+                commitDraft(draft, true);
+              }
             }}
           />
         </Field>
@@ -1582,8 +1725,19 @@ function ServiceField({
                 ? DEFAULT_PROMPTS.default.user
                 : undefined
           }
-          value={value}
-          onInput={(event) => onChange(event.currentTarget.value)}
+          value={draft}
+          onFocus={() => {
+            focusedRef.current = true;
+          }}
+          onInput={(event) => {
+            const next = event.currentTarget.value;
+            setDraft(next);
+            schedule({ raw: next, normalized: next });
+          }}
+          onBlur={() => {
+            focusedRef.current = false;
+            flush();
+          }}
         />
       </Field>
     );
@@ -1607,24 +1761,30 @@ function ServiceField({
       }}
       onInput={(event) => {
         const next = event.currentTarget.value;
+        dirtyRef.current = true;
         setDraft(next);
         const valid = isValidHttpUrl(next);
         setInvalid(!valid);
         if (valid) {
           const trimmed = next.trim();
-          lastCommittedRef.current = trimmed;
-          onChange(trimmed);
+          schedule({ raw: trimmed, normalized: trimmed });
+        } else {
+          cancel();
         }
       }}
       onBlur={() => {
         focusedRef.current = false;
+        if (!dirtyRef.current && !hasPending()) return;
+        dirtyRef.current = false;
         const valid = isValidHttpUrl(draft);
         setInvalid(!valid);
         if (valid) {
           const trimmed = draft.trim();
-          lastCommittedRef.current = trimmed;
-          onChange(trimmed);
+          schedule({ raw: trimmed, normalized: trimmed });
+          flush();
           setDraft(trimmed);
+        } else {
+          cancel();
         }
       }}
     />
@@ -1640,8 +1800,19 @@ function ServiceField({
       }
       list={modelOptions?.length ? `${id}-models` : undefined}
       placeholder={descriptor.placeholder}
-      value={value}
-      onInput={(event) => onChange(event.currentTarget.value)}
+      value={draft}
+      onFocus={() => {
+        focusedRef.current = true;
+      }}
+      onInput={(event) => {
+        const next = event.currentTarget.value;
+        setDraft(next);
+        schedule({ raw: next, normalized: next });
+      }}
+      onBlur={() => {
+        focusedRef.current = false;
+        flush();
+      }}
     />
   );
   return (
@@ -1769,18 +1940,84 @@ function FeaturesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
   );
 }
 
+interface RemoteRuleDraft {
+  uid: string;
+  url: string;
+  enabled: boolean;
+}
+
 function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
+  const nextUidRef = useRef(1);
+  const allocateUid = (): string => `rr-${nextUidRef.current++}`;
+  const toRemoteDrafts = (
+    items: KConfig["remoteRules"],
+  ): RemoteRuleDraft[] =>
+    items.map((item) => ({
+      uid: allocateUid(),
+      url: item.url,
+      enabled: item.enabled,
+    }));
+
+  const [loadedBuiltinRules, setLoadedBuiltinRules] = useState<
+    readonly Rule[] | null
+  >(null);
+  const [subtitleAdapterCount, setSubtitleAdapterCount] = useState<
+    number | null
+  >(null);
   const [ruleSearch, setRuleSearch] = useState("");
-  const [ruleText, setRuleText] = useState(() =>
-    JSON.stringify(config.userRules, null, 2),
-  );
+  const externalRulesJson = JSON.stringify(config.userRules, null, 2);
+  const [ruleText, setRuleText] = useState(externalRulesJson);
+  const ruleTextFocusedRef = useRef(false);
+  const lastExternalRulesRef = useRef(externalRulesJson);
   const [validation, setValidation] = useState<{
     ok: boolean;
     message: string;
   }>();
-  const [remoteRules, setRemoteRules] = useState(config.remoteRules);
+  const externalRemoteJson = JSON.stringify(config.remoteRules);
+  const [remoteRules, setRemoteRules] = useState<RemoteRuleDraft[]>(() =>
+    toRemoteDrafts(config.remoteRules),
+  );
+  const lastExternalRemoteRef = useRef(externalRemoteJson);
   const [remoteStatus, setRemoteStatus] = useState<string>();
 
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      import("../../background/rules/builtin-rules"),
+      import("../../content/features/subtitle/adapters"),
+    ])
+      .then(([rulesMod, adaptersMod]) => {
+        if (cancelled) return;
+        setLoadedBuiltinRules(rulesMod.builtinRules);
+        setSubtitleAdapterCount(adaptersMod.SUBTITLE_ADAPTERS.length);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLoadedBuiltinRules([]);
+        setSubtitleAdapterCount(0);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (externalRulesJson !== lastExternalRulesRef.current) {
+      lastExternalRulesRef.current = externalRulesJson;
+      if (!ruleTextFocusedRef.current) {
+        setRuleText(externalRulesJson);
+      }
+    }
+  }, [externalRulesJson]);
+
+  useEffect(() => {
+    if (externalRemoteJson !== lastExternalRemoteRef.current) {
+      lastExternalRemoteRef.current = externalRemoteJson;
+      setRemoteRules(toRemoteDrafts(config.remoteRules));
+    }
+  }, [externalRemoteJson, config.remoteRules]);
+
+  const builtinRules = loadedBuiltinRules ?? [];
   const query = ruleSearch.trim().toLowerCase();
   const matchedBuiltin = query
     ? builtinRules.filter(
@@ -1803,7 +2040,12 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
       return;
     }
     try {
-      await onPatch({ remoteRules });
+      const sanitized = remoteRules.map(({ url, enabled }) => ({
+        url,
+        enabled,
+      }));
+      lastExternalRemoteRef.current = JSON.stringify(sanitized);
+      await onPatch({ remoteRules: sanitized });
       setRemoteStatus(t("rules.remoteSaved"));
     } catch {
       setRemoteStatus(t("common.saveFailed"));
@@ -1848,8 +2090,10 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
 
     try {
       const rules = value as Rule[];
+      const formatted = JSON.stringify(rules, null, 2);
+      lastExternalRulesRef.current = formatted;
       await onPatch({ userRules: rules });
-      setRuleText(JSON.stringify(rules, null, 2));
+      setRuleText(formatted);
       setValidation({ ok: true, message: t("rules.valid") });
     } catch {
       setValidation({ ok: false, message: t("common.saveFailed") });
@@ -1866,14 +2110,20 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
       >
         <div class="stats-strip">
           <span class="stat-chip">
-            {t("rules.statWeb")} <strong>{builtinRules.length}</strong>{" "}
+            {t("rules.statWeb")}{" "}
+            <strong>
+              {loadedBuiltinRules === null ? "…" : builtinRules.length}
+            </strong>{" "}
             {t("rules.statWebUnit")}
           </span>
           <span class="stat-chip">
             {t("rules.statManga")} <strong>{BUILTIN_MANGA_DOMAINS.length}</strong>
           </span>
           <span class="stat-chip">
-            {t("rules.statVideo")} <strong>{SUBTITLE_ADAPTERS.length}</strong>
+            {t("rules.statVideo")}{" "}
+            <strong>
+              {subtitleAdapterCount === null ? "…" : subtitleAdapterCount}
+            </strong>
           </span>
         </div>
         <input
@@ -1883,7 +2133,11 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
           value={ruleSearch}
           onInput={(e) => setRuleSearch(e.currentTarget.value)}
         />
-        {matchedBuiltin.length ? (
+        {loadedBuiltinRules === null ? (
+          <p class="ui-status" style={{ marginTop: "8px" }}>
+            {t("common.loading")}
+          </p>
+        ) : matchedBuiltin.length ? (
           <>
             <ul class="rule-list">
               {matchedBuiltin.slice(0, 40).map((rule, index) => (
@@ -1913,7 +2167,13 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
             aria-label={t("rules.user")}
             spellcheck={false}
             value={ruleText}
+            onFocus={() => {
+              ruleTextFocusedRef.current = true;
+            }}
             onInput={(event) => setRuleText(event.currentTarget.value)}
+            onBlur={() => {
+              ruleTextFocusedRef.current = false;
+            }}
           />
           <div class="rules-actions">
             <Button variant="primary" onClick={() => void validateRules()}>
@@ -1936,15 +2196,15 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
       <Card title={t("rules.remoteTitle")}>
         <div class="form-stack">
           {remoteRules.map((subscription, index) => (
-            <div class="remote-rule-row" key={index}>
+            <div class="remote-rule-row" key={subscription.uid}>
               <input
                 type="url"
                 aria-label={t("rules.remoteUrlAria", { index: index + 1 })}
                 value={subscription.url}
                 onInput={(event) =>
                   setRemoteRules((current) =>
-                    current.map((item, itemIndex) =>
-                      itemIndex === index
+                    current.map((item) =>
+                      item.uid === subscription.uid
                         ? { ...item, url: event.currentTarget.value }
                         : item,
                     ),
@@ -1954,10 +2214,13 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
               <Toggle
                 checked={subscription.enabled}
                 label={t("common.enabled")}
+                ariaLabel={t("rules.remoteEnableAria", { index: index + 1 })}
                 onChange={(enabled) =>
                   setRemoteRules((current) =>
-                    current.map((item, itemIndex) =>
-                      itemIndex === index ? { ...item, enabled } : item,
+                    current.map((item) =>
+                      item.uid === subscription.uid
+                        ? { ...item, enabled }
+                        : item,
                     ),
                   )
                 }
@@ -1967,7 +2230,7 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                 aria-label={t("rules.remoteRemoveAria", { index: index + 1 })}
                 onClick={() =>
                   setRemoteRules((current) =>
-                    current.filter((_, itemIndex) => itemIndex !== index),
+                    current.filter((item) => item.uid !== subscription.uid),
                   )
                 }
               >
@@ -1980,7 +2243,7 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
               onClick={() =>
                 setRemoteRules((current) => [
                   ...current,
-                  { url: "https://", enabled: true },
+                  { uid: allocateUid(), url: "https://", enabled: true },
                 ])
               }
             >
@@ -1997,17 +2260,88 @@ function RulesPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
   );
 }
 
+function GlossaryRow({
+  index,
+  entry,
+  onUpdate,
+  onRemove,
+}: {
+  index: number;
+  entry: KConfig["glossaries"][number];
+  onUpdate: (key: "k" | "v" | "domain", value: string) => void;
+  onRemove: () => void;
+}): preact.JSX.Element {
+  const sourceField = useDebouncedField(entry.k, (value) =>
+    onUpdate("k", value),
+  );
+  const targetField = useDebouncedField(entry.v, (value) =>
+    onUpdate("v", value),
+  );
+  const domainField = useDebouncedField(entry.domain ?? "", (value) =>
+    onUpdate("domain", value),
+  );
+  return (
+    <div class="glossary-row">
+      <input
+        type="text"
+        aria-label={`${t("glossary.source")} ${index + 1}`}
+        value={sourceField.value}
+        onFocus={sourceField.onFocus}
+        onInput={(event) => sourceField.onInput(event.currentTarget.value)}
+        onBlur={sourceField.onBlur}
+      />
+      <input
+        type="text"
+        aria-label={`${t("glossary.target")} ${index + 1}`}
+        value={targetField.value}
+        onFocus={targetField.onFocus}
+        onInput={(event) => targetField.onInput(event.currentTarget.value)}
+        onBlur={targetField.onBlur}
+      />
+      <input
+        type="text"
+        aria-label={t("glossary.domainAria", { index: index + 1 })}
+        placeholder={t("glossary.domainPlaceholder")}
+        value={domainField.value}
+        onFocus={domainField.onFocus}
+        onInput={(event) => domainField.onInput(event.currentTarget.value)}
+        onBlur={domainField.onBlur}
+      />
+      <Button
+        variant="quiet"
+        aria-label={`${t("common.remove")} ${index + 1}`}
+        onClick={onRemove}
+      >
+        {t("common.remove")}
+      </Button>
+    </div>
+  );
+}
+
 function GlossaryPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
   const [packStatus, setPackStatus] = useState<string>("");
+  const nextUidRef = useRef(1);
+  const allocateUid = (): string => `gl-${nextUidRef.current++}`;
+  const rowKeysRef = useRef<string[]>(
+    config.glossaries.map(() => allocateUid()),
+  );
+  while (rowKeysRef.current.length < config.glossaries.length) {
+    rowKeysRef.current.push(allocateUid());
+  }
+  if (rowKeysRef.current.length > config.glossaries.length) {
+    rowKeysRef.current.length = config.glossaries.length;
+  }
+
   const updateEntry = (
     index: number,
     key: "k" | "v" | "domain",
     value: string,
   ): void => {
-    const glossaries = config.glossaries.map((entry, entryIndex) =>
-      entryIndex === index ? { ...entry, [key]: value } : entry,
-    );
-    save(onPatch, { glossaries });
+    save(onPatch, (current) => ({
+      glossaries: current.glossaries.map((entry, entryIndex) =>
+        entryIndex === index ? { ...entry, [key]: value } : entry,
+      ),
+    }));
   };
 
   const applyStarterPack = (packId: string): void => {
@@ -2028,6 +2362,9 @@ function GlossaryPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
     if (!additions.length) {
       setPackStatus(t("glossary.packAlreadyAdded", { label }));
       return;
+    }
+    for (let i = 0; i < additions.length; i += 1) {
+      rowKeysRef.current.push(allocateUid());
     }
     save(onPatch, {
       glossaries: [
@@ -2074,46 +2411,20 @@ function GlossaryPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
       {config.glossaries.length ? (
         <div class="glossary-list">
           {config.glossaries.map((entry, index) => (
-            <div class="glossary-row" key={index}>
-              <input
-                type="text"
-                aria-label={`${t("glossary.source")} ${index + 1}`}
-                value={entry.k}
-                onInput={(event) =>
-                  updateEntry(index, "k", event.currentTarget.value)
-                }
-              />
-              <input
-                type="text"
-                aria-label={`${t("glossary.target")} ${index + 1}`}
-                value={entry.v}
-                onInput={(event) =>
-                  updateEntry(index, "v", event.currentTarget.value)
-                }
-              />
-              <input
-                type="text"
-                aria-label={t("glossary.domainAria", { index: index + 1 })}
-                placeholder={t("glossary.domainPlaceholder")}
-                value={entry.domain ?? ""}
-                onInput={(event) =>
-                  updateEntry(index, "domain", event.currentTarget.value)
-                }
-              />
-              <Button
-                variant="quiet"
-                aria-label={`${t("common.remove")} ${index + 1}`}
-                onClick={() =>
-                  save(onPatch, {
-                    glossaries: config.glossaries.filter(
-                      (_, entryIndex) => entryIndex !== index,
-                    ),
-                  })
-                }
-              >
-                {t("common.remove")}
-              </Button>
-            </div>
+            <GlossaryRow
+              key={rowKeysRef.current[index]}
+              index={index}
+              entry={entry}
+              onUpdate={(key, value) => updateEntry(index, key, value)}
+              onRemove={() => {
+                rowKeysRef.current.splice(index, 1);
+                save(onPatch, (current) => ({
+                  glossaries: current.glossaries.filter(
+                    (_, entryIndex) => entryIndex !== index,
+                  ),
+                }));
+              }}
+            />
           ))}
         </div>
       ) : (
@@ -2122,11 +2433,12 @@ function GlossaryPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
         </p>
       )}
       <Button
-        onClick={() =>
-          save(onPatch, {
-            glossaries: [...config.glossaries, { k: "", v: "" }],
-          })
-        }
+        onClick={() => {
+          rowKeysRef.current.push(allocateUid());
+          save(onPatch, (current) => ({
+            glossaries: [...current.glossaries, { k: "", v: "" }],
+          }));
+        }}
       >
         {t("glossary.add")}
       </Button>
@@ -2195,6 +2507,18 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
     message: string;
   }>();
 
+  const cacheMaxAgeField = useDebouncedField(
+    String(config.cache.maxAgeDays),
+    (raw) => {
+      const maxAgeDays = Number(raw);
+      if (Number.isInteger(maxAgeDays) && maxAgeDays > 0) {
+        void onPatch((current) => ({
+          cache: { ...current.cache, maxAgeDays },
+        }));
+      }
+    },
+  );
+
   useEffect(() => {
     void getCacheCount()
       .then(setCacheCount)
@@ -2237,7 +2561,7 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
     anchor.href = url;
     anchor.download = "byok-translate-config.json";
     anchor.click();
-    URL.revokeObjectURL(url);
+    window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
   };
 
   const importFile = async (file: File): Promise<void> => {
@@ -2266,24 +2590,7 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
     if (!window.confirm(t("data.importConfirm"))) return;
 
     try {
-      const { version: _version, ...patch } = imported.patch as Partial<KConfig>;
-      void _version;
-      if (imported.sourceFormat === "v1") {
-        await onPatch((current) => ({
-          ...patch,
-          services: patch.services
-            ? { ...current.services, ...patch.services }
-            : current.services,
-          manga: imported.v1MangaPatch
-            ? { ...current.manga, ...imported.v1MangaPatch }
-            : current.manga,
-          subtitle: imported.v1SubtitlePatch
-            ? { ...current.subtitle, ...imported.v1SubtitlePatch }
-            : current.subtitle,
-        }));
-      } else {
-        await onPatch(patch);
-      }
+      await onPatch((current) => mergeImportedConfig(current, imported));
       setImportStatus({
         ok: true,
         message: imported.summary || t("data.imported"),
@@ -2305,7 +2612,8 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
             <div class="setting-row-control-compact">
               <Toggle
                 checked={config.cache.enabled}
-                label={t("common.enabled")}
+                label={t("data.enableCache")}
+                hideLabel
                 onChange={(enabled) =>
                   void onPatch({ cache: { ...config.cache, enabled } })
                 }
@@ -2321,15 +2629,12 @@ function DataPanel({ config, onPatch }: PanelProps): preact.JSX.Element {
                 id="cache-max-age"
                 type="number"
                 min="1"
-                value={config.cache.maxAgeDays}
-                onInput={(event) => {
-                  const maxAgeDays = Number(event.currentTarget.value);
-                  if (Number.isInteger(maxAgeDays) && maxAgeDays > 0) {
-                    void onPatch({
-                      cache: { ...config.cache, maxAgeDays },
-                    });
-                  }
-                }}
+                value={cacheMaxAgeField.value}
+                onFocus={cacheMaxAgeField.onFocus}
+                onInput={(event) =>
+                  cacheMaxAgeField.onInput(event.currentTarget.value)
+                }
+                onBlur={cacheMaxAgeField.onBlur}
               />
             </div>
           </div>

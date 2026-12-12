@@ -3,14 +3,22 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("webextension-polyfill", () => ({ default: {} }));
 
 import { AzureOpenAIService } from "../../../src/background/services/azure-openai";
+import { responseError } from "../../../src/background/services/base";
 import { ClaudeService } from "../../../src/background/services/claude";
+import {
+  CustomHttpService,
+  renderBodyTemplate,
+} from "../../../src/background/services/custom-http";
 import { GeminiService } from "../../../src/background/services/gemini";
 import { createService } from "../../../src/background/services";
 import {
   OpenAICompatibleService,
   isOpenAiReasoningModel,
+  parseYamlBatch,
 } from "../../../src/background/services/openai-compatible";
+import { OpenAIResponsesService } from "../../../src/background/services/openai-responses";
 import { createPresetService } from "../../../src/background/services/presets";
+import { readSse } from "../../../src/background/services/stream";
 
 const request = {
   texts: ["hello"],
@@ -189,11 +197,17 @@ describe("phase-3 AI services", () => {
     const result = await new GeminiService({
       apiKey: "gemini-key",
       model: "gemini-test",
+      headers: { "X-Custom": "1" },
     }).translate(request, new AbortController().signal);
 
     expect(result.texts).toEqual(["你好"]);
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toContain("/models/gemini-test:generateContent?key=gemini-key");
+    expect(url).toContain("/models/gemini-test:generateContent");
+    expect(url).not.toContain("key=");
+    expect(init.headers).toMatchObject({
+      "x-goog-api-key": "gemini-key",
+      "X-Custom": "1",
+    });
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
     expect(body).toHaveProperty("system_instruction");
     expect(JSON.stringify(body)).toContain("- id: 1");
@@ -219,10 +233,11 @@ describe("phase-3 AI services", () => {
       model: "gemini-2.5-flash",
     }).translate(request, new AbortController().signal);
 
-    const [url] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe(
-      "https://proxy.example.com/v1beta/models/gemini-2.5-flash:generateContent?key=gemini-key",
+      "https://proxy.example.com/v1beta/models/gemini-2.5-flash:generateContent",
     );
+    expect(init.headers).toMatchObject({ "x-goog-api-key": "gemini-key" });
   });
 
   it("streams OpenAI-compatible deltas through onPartial and returns aligned YAML", async () => {
@@ -568,5 +583,369 @@ describe("phase-3 AI services", () => {
     });
     expect(calls[2]).not.toHaveProperty("reasoning_effort");
     expect(calls[2]).not.toHaveProperty("temperature");
+  });
+
+  it("applies Gemini 3 Pro thinking/temperature guards and parses safety/mid-stream errors", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        bodies.push(
+          JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        );
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              { content: { parts: [{ text: "- id: 1\n  text: 你好" }] } },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    // Non-thinking Gemini 2.0 omits thinkingConfig and uses default temperature 0
+    await new GeminiService({
+      model: "gemini-2.0-flash",
+      reasoningEffort: "high",
+    }).translate(request, new AbortController().signal);
+    const cfg0 = bodies[0]?.generationConfig as Record<string, unknown>;
+    expect(cfg0.thinkingConfig).toBeUndefined();
+    expect(cfg0.temperature).toBe(0);
+
+    // Gemini 3 Pro maps minimal/none to LOW and does not force temperature: 0
+    await new GeminiService({
+      model: "gemini-3.1-pro-preview",
+      reasoningEffort: "minimal",
+    }).translate(request, new AbortController().signal);
+    const cfg1 = bodies[1]?.generationConfig as Record<string, unknown>;
+    expect(cfg1.thinkingConfig).toEqual({ thinkingLevel: "LOW" });
+    expect(cfg1.temperature).toBeUndefined();
+
+    // finishReason SAFETY -> refused
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            candidates: [{ finishReason: "SAFETY" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      ),
+    );
+    await expect(
+      new GeminiService().translate(request, new AbortController().signal),
+    ).rejects.toMatchObject({ kind: "refused", code: "CONTENT_BLOCKED" });
+
+    // promptFeedback.blockReason -> refused
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            promptFeedback: { blockReason: "PROHIBITED_CONTENT" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        ),
+      ),
+    );
+    await expect(
+      new GeminiService().translate(request, new AbortController().signal),
+    ).rejects.toMatchObject({ kind: "refused", code: "CONTENT_BLOCKED" });
+
+    // Mid-stream { error } -> throws TranslateError
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        sse({ error: { code: 429, message: "quota exceeded" } }),
+      ),
+    );
+    await expect(
+      new GeminiService({ stream: true }).translate(
+        request,
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ kind: "rate_limit", code: "RATE_LIMIT" });
+  });
+
+  it("fixes OpenAI-compatible max->high mapping, max_completion_tokens fallback with reasoning_effort, 400 inspection, and YAML parsing", async () => {
+    const parsed = parseYamlBatch(
+      '- id: 1 # first\n  text: "你好 # 保留" # inline note\n\n- id: 2\n  text: 世界 # comment\n\n',
+    );
+    expect(parsed.get(1)).toBe("你好 # 保留");
+    expect(parsed.get(2)).toBe("世界");
+
+    const parsedBlock = parseYamlBatch(
+      [
+        "- id: 1",
+        "  text: |",
+        "    第一行",
+        "    第二行",
+        "",
+        "# trailing unindented comment between items",
+        "- id: 2",
+        "  text: |",
+        "    # 块内标题应保留",
+        "    正文内容",
+        "  # key-level comment",
+        "- id: 3",
+        "  text: >",
+        "    folded",
+        "    paragraph",
+        "# end comment",
+      ].join("\n"),
+    );
+    expect(parsedBlock.get(1)).toBe("第一行\n第二行");
+    expect(parsedBlock.get(2)).toBe("# 块内标题应保留\n正文内容");
+    expect(parsedBlock.get(3)).toBe("folded paragraph");
+
+    const calls: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? "{}")) as Record<
+          string,
+          unknown
+        >;
+        calls.push(body);
+        if (calls.length === 1) {
+          return new Response(
+            JSON.stringify({
+              error: { message: "unknown parameter max_completion_tokens" },
+            }),
+            { status: 400 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: "- id: 1\n  text: 你好" } }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    await new OpenAICompatibleService({
+      baseUrl: "https://relay.example.com/v1",
+      model: "gpt-5-mini",
+      maxTokens: 1024,
+      reasoningEffort: "max",
+    }).translate(request, new AbortController().signal);
+
+    expect(calls[0]).toMatchObject({
+      reasoning_effort: "high",
+      max_completion_tokens: 1024,
+    });
+    expect(calls[1]).toMatchObject({ max_tokens: 1024 });
+    expect(calls[1]).not.toHaveProperty("max_completion_tokens");
+    expect(calls[1]).not.toHaveProperty("reasoning_effort");
+
+    // Non-parameter 400 (context_length_exceeded) must not blindly retry
+    const noRetryFetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: "context_length_exceeded",
+            message: "maximum context length exceeded",
+          },
+        }),
+        { status: 400 },
+      ),
+    );
+    vi.stubGlobal("fetch", noRetryFetch);
+    await expect(
+      new OpenAICompatibleService({
+        model: "gpt-5-mini",
+        reasoningEffort: "low",
+      }).translate(request, new AbortController().signal),
+    ).rejects.toMatchObject({ code: "NETWORK" });
+    expect(noRetryFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("hardens OpenAI Responses reasoning/temperature mapping and SSE error/refusal events", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        bodies.push(
+          JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>,
+        );
+        return new Response(
+          JSON.stringify({ output_text: '- id: 1\n  text: "你好"' }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    // Reasoning model with default effort still omits temperature
+    await new OpenAIResponsesService({
+      model: "gpt-5-mini",
+      temperature: 0.3,
+      reasoningEffort: "default",
+    }).translate(request, new AbortController().signal);
+    expect(bodies[0]).not.toHaveProperty("temperature");
+    expect(bodies[0]).not.toHaveProperty("reasoning");
+
+    // Non-reasoning model with reasoningEffort="none" keeps temperature and omits reasoning
+    await new OpenAIResponsesService({
+      model: "gpt-4.1-mini",
+      temperature: 0.3,
+      reasoningEffort: "none",
+    }).translate(request, new AbortController().signal);
+    expect(bodies[1]?.temperature).toBe(0.3);
+    expect(bodies[1]).not.toHaveProperty("reasoning");
+
+    // "max" maps to "high"
+    await new OpenAIResponsesService({
+      model: "o3",
+      reasoningEffort: "max",
+    }).translate(request, new AbortController().signal);
+    expect(bodies[2]?.reasoning).toEqual({ effort: "high" });
+
+    // SSE refusal & failed events
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        sse({ type: "response.refusal.delta", delta: "Cannot comply" }),
+      ),
+    );
+    await expect(
+      new OpenAIResponsesService({ stream: true }).translate(
+        request,
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ kind: "refused", code: "CONTENT_BLOCKED" });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        sse({
+          type: "response.failed",
+          response: { error: { message: "server error" } },
+        }),
+      ),
+    );
+    await expect(
+      new OpenAIResponsesService({ stream: true }).translate(
+        request,
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ kind: "network" });
+  });
+
+  it("clamps Claude 8K model max_tokens for effort=max and handles mid-stream error SSE", async () => {
+    let capturedBody: Record<string, unknown> = {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<
+          string,
+          unknown
+        >;
+        return new Response(
+          JSON.stringify({
+            content: [{ type: "text", text: "- id: 1\n  text: 你好" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }),
+    );
+
+    await new ClaudeService({
+      model: "claude-3-5-sonnet-20241022",
+      reasoningEffort: "max",
+      maxTokens: 4096,
+    }).translate(request, new AbortController().signal);
+
+    expect(capturedBody.max_tokens).toBe(8192);
+    expect(
+      (capturedBody.thinking as { budget_tokens: number }).budget_tokens,
+    ).toBeLessThan(8192);
+
+    // Mid-stream Claude error event
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        sse({
+          type: "error",
+          error: { type: "overloaded_error", message: "Overloaded" },
+        }),
+      ),
+    );
+    await expect(
+      new ClaudeService({ stream: true }).translate(
+        request,
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ kind: "rate_limit", retryable: true });
+  });
+
+  it("enforces readSse AbortSignal, idle timeout, lock release, and parses Retry-After", async () => {
+    const err = await responseError(
+      new Response("slow", { status: 429, headers: { "Retry-After": "12" } }),
+      "svc",
+    );
+    expect(err.retryAfterMs).toBe(12_000);
+
+    // Idle timeout test
+    const hangingStream = new ReadableStream<Uint8Array>({
+      start() {
+        // intentionally never enqueues
+      },
+    });
+    const hangingResp = new Response(hangingStream, { status: 200 });
+    await expect(
+      readSse(hangingResp, "svc", (d) => d, { idleTimeoutMs: 25 }),
+    ).rejects.toMatchObject({ kind: "timeout", code: "TIMEOUT" });
+    expect(hangingStream.locked).toBe(false);
+
+    // AbortSignal test
+    const abortController = new AbortController();
+    const abortableStream = new ReadableStream<Uint8Array>({
+      start() {
+        setTimeout(() => abortController.abort(), 15);
+      },
+    });
+    const abortableResp = new Response(abortableStream, { status: 200 });
+    await expect(
+      readSse(abortableResp, "svc", (d) => d, {
+        signal: abortController.signal,
+      }),
+    ).rejects.toMatchObject({ kind: "aborted", code: "ABORTED" });
+    expect(abortableStream.locked).toBe(false);
+  });
+
+  it("validates CustomHttpService URL scheme, quoted template interpolation, and omits Content-Type on GET", async () => {
+    const rendered = renderBodyTemplate(
+      '{"prompt":"Translate {{from}}->{{to}}: {{text}}"}',
+      { text: 'say "hi"\nnow', from: "en", to: "zh-CN" },
+    );
+    expect(JSON.parse(rendered)).toEqual({
+      prompt: 'Translate en->zh-CN: say "hi"\nnow',
+    });
+
+    await expect(
+      new CustomHttpService({
+        url: "file:///etc/passwd",
+        responseJsonPath: "text",
+      }).translate(request, new AbortController().signal),
+    ).rejects.toMatchObject({ kind: "invalid_config" });
+
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ translated: "你好" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const res = await new CustomHttpService({
+      url: "https://api.example.com/t?q={{text}}",
+      method: "GET",
+      responseJsonPath: "translated",
+    }).translate(request, new AbortController().signal);
+    expect(res.texts).toEqual(["你好"]);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(init.headers).not.toHaveProperty("Content-Type");
   });
 });

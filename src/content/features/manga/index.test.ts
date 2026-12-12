@@ -4,7 +4,7 @@ vi.mock("webextension-polyfill", () => ({ default: {} }));
 
 import type { FeatureContext } from "../context";
 import { getMangaSiteSelectorRules } from "../../../shared/manga-sites";
-import { initManga } from "./index";
+import { initManga, tryCaptureDataUrlLocally } from "./index";
 
 function createMangaContext(): FeatureContext {
   return {
@@ -1444,5 +1444,177 @@ describe("manga pipeline P0/P1 fixes", () => {
       URL.revokeObjectURL = origRevokeUrl;
       clickSpy.mockRestore();
     }
+  });
+
+  it("refuses local same-origin placeholder capture when expectedRealUrl differs and fills white background before JPEG capture", () => {
+    const img = document.createElement("img");
+    img.src = `${window.location.origin}/images/placeholder.png`;
+    Object.defineProperty(img, "complete", { value: true });
+    Object.defineProperty(img, "naturalWidth", { value: 400 });
+    Object.defineProperty(img, "naturalHeight", { value: 600 });
+
+    // Mismatched expectedRealUrl (e.g. from data-src) -> must NOT capture placeholder!
+    expect(
+      tryCaptureDataUrlLocally(img, `${window.location.origin}/images/real-page.png`),
+    ).toBe("");
+
+    // Matching same-origin URL -> fills #ffffff and zeroes canvas in finally
+    const fillRect = vi.fn();
+    const drawImage = vi.fn();
+    const canvasRef = { width: 0, height: 0 };
+    const origCreate = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation(((tag: string) => {
+      if (tag === "canvas") {
+        return {
+          get width() {
+            return canvasRef.width;
+          },
+          set width(v: number) {
+            canvasRef.width = v;
+          },
+          get height() {
+            return canvasRef.height;
+          },
+          set height(v: number) {
+            canvasRef.height = v;
+          },
+          getContext: () => ({
+            fillStyle: "",
+            fillRect,
+            drawImage,
+          }),
+          toDataURL: () => "data:image/jpeg;base64,CAPTURED_OK",
+        } as unknown as HTMLCanvasElement;
+      }
+      return origCreate(tag);
+    }) as typeof document.createElement);
+
+    const out = tryCaptureDataUrlLocally(
+      img,
+      `${window.location.origin}/images/placeholder.png`,
+    );
+    expect(out).toBe("data:image/jpeg;base64,CAPTURED_OK");
+    expect(fillRect).toHaveBeenCalledWith(0, 0, 400, 600);
+    expect(drawImage).toHaveBeenCalledTimes(1);
+    expect(canvasRef.width).toBe(0);
+    expect(canvasRef.height).toBe(0);
+  });
+
+  it("preserves Comic Looms exports across live config refresh, hits cl:idx cache, handles Alt-peek safely, and rescans on imt:spa-url-changed", async () => {
+    let runtimeListener: ((msg: unknown) => void) | undefined;
+    const calls: string[] = [];
+    const sendMessage = vi.fn(async (msg: { imageUrl?: string }) => {
+      calls.push(msg.imageUrl ?? "");
+      return {
+        ok: true,
+        dataUrl: `data:image/webp;base64,CL_PERSIST_${calls.length}`,
+        translatedCount: 1,
+      };
+    });
+    (globalThis as unknown as { chrome: unknown }).chrome = {
+      runtime: {
+        sendMessage,
+        onMessage: {
+          addListener: (fn: (msg: unknown) => void) => {
+            runtimeListener = fn;
+          },
+          removeListener: () => {
+            runtimeListener = undefined;
+          },
+        },
+      },
+    };
+
+    const clHost = document.createElement("div");
+    clHost.id = "ehvp-base";
+    const clShadow = clHost.attachShadow({ mode: "open" });
+    const clRoot = document.createElement("div");
+    clRoot.className = "ehvp-root";
+    const bigFrame = document.createElement("div");
+    bigFrame.id = "big-img-frame";
+    const container = document.createElement("div");
+    container.className = "bifm-container";
+
+    const img0 = document.createElement("img");
+    img0.setAttribute("d-index", "0");
+    img0.src = "https://cl-persist.test/page-0.jpg";
+    Object.defineProperty(img0, "complete", { value: true });
+    Object.defineProperty(img0, "naturalWidth", { value: 900 });
+    Object.defineProperty(img0, "naturalHeight", { value: 1300 });
+    mockRect(img0, { left: 100, top: 20, width: 900, height: 1300 });
+    container.append(img0);
+    bigFrame.append(container);
+    clRoot.append(bigFrame);
+    clShadow.append(clRoot);
+    document.body.append(clHost);
+
+    const dispose1 = initManga(createMangaContext());
+    window.dispatchEvent(new CustomEvent("byok:translate-manga"));
+    await vi.waitFor(() => expect(img0.dataset.byokTranslated).toBe("1"));
+    expect(calls).toHaveLength(1);
+
+    // Unmount img0 (virtual scroll) and simulate live config refresh (dispose + re-init)
+    img0.remove();
+    dispose1();
+
+    const dispose2 = initManga(createMangaContext());
+    expect(
+      (window as Window & { __byokMangaExportCount?: number })
+        .__byokMangaExportCount,
+    ).toBe(1);
+
+    // Remount d-index="0" with a brand new blob URL -> auto-follow chapter observer hits cl:0 session export cache with 0 extra background calls
+    const img0Again = document.createElement("img");
+    img0Again.setAttribute("d-index", "0");
+    img0Again.src = "blob:https://localhost/recreated-blob-0";
+    Object.defineProperty(img0Again, "complete", { value: true });
+    Object.defineProperty(img0Again, "naturalWidth", { value: 900 });
+    Object.defineProperty(img0Again, "naturalHeight", { value: 1300 });
+    mockRect(img0Again, { left: 100, top: 20, width: 900, height: 1300 });
+    container.append(img0Again);
+
+    await vi.waitFor(() => {
+      expect(img0Again.dataset.byokTranslated).toBe("1");
+      expect(img0Again.src).toBe("data:image/webp;base64,CL_PERSIST_1");
+    });
+    expect(calls).toHaveLength(1);
+
+    // Alt-peek ignored when target is INPUT, works via bounding-box fallback, and restores on visibilitychange
+    document.dispatchEvent(
+      new MouseEvent("pointermove", { clientX: 200, clientY: 200 }),
+    );
+    const input = document.createElement("input");
+    document.body.append(input);
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Alt", bubbles: true }),
+    );
+    expect(img0Again.src).toBe("data:image/webp;base64,CL_PERSIST_1");
+
+    const origEfp = document.elementsFromPoint;
+    document.elementsFromPoint = vi.fn(() => [document.body]);
+    document.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Alt", bubbles: true }),
+    );
+    expect(img0Again.src).toBe("blob:https://localhost/recreated-blob-0");
+
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(img0Again.src).toBe("data:image/webp;base64,CL_PERSIST_1");
+    Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    document.elementsFromPoint = origEfp;
+
+    // imt:spa-url-changed message triggers rescan cleanly
+    const img1 = document.createElement("img");
+    img1.setAttribute("d-index", "1");
+    img1.src = "https://cl-persist.test/page-1.jpg";
+    Object.defineProperty(img1, "complete", { value: true });
+    Object.defineProperty(img1, "naturalWidth", { value: 900 });
+    Object.defineProperty(img1, "naturalHeight", { value: 1300 });
+    container.append(img1);
+    runtimeListener?.({ type: "imt:spa-url-changed" });
+    await vi.waitFor(() => expect(img1.dataset.byokTranslated).toBe("1"));
+
+    dispose2();
+    clHost.remove();
   });
 });

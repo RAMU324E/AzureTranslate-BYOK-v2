@@ -70,6 +70,8 @@ export class UserscriptPageController {
   private readonly queue: Paragraph[] = [];
   private readonly requests = new Set<AbortController>();
   private viewport?: ViewportObserver;
+  private mutationObserver?: MutationObserver;
+  private rescanTimer?: ReturnType<typeof setTimeout>;
   private runningWorkers = 0;
   private generation = 0;
 
@@ -98,12 +100,40 @@ export class UserscriptPageController {
     injectStyles(this.document, this.rule.injectedCss);
     this.viewport = observeViewport([], (ids) => this.enqueue(ids));
     this.scan();
+    if (typeof MutationObserver !== "undefined") {
+      this.mutationObserver = new MutationObserver((records) => {
+        if (!this.active) return;
+        const hasExternalAddition = records.some((record) =>
+          Array.from(record.addedNodes).some((node) => {
+            if (node.nodeType !== Node.ELEMENT_NODE) return false;
+            const el = node as Element;
+            return !el.hasAttribute("data-imt") && !el.closest("[data-imt]");
+          }),
+        );
+        if (!hasExternalAddition) return;
+        if (this.rescanTimer !== undefined) clearTimeout(this.rescanTimer);
+        this.rescanTimer = setTimeout(() => {
+          this.rescanTimer = undefined;
+          this.scan();
+        }, 300);
+      });
+      this.mutationObserver.observe(this.document.body, {
+        childList: true,
+        subtree: true,
+      });
+    }
   }
 
   stop(): void {
     if (!this.active) return;
     this.active = false;
     this.generation += 1;
+    if (this.rescanTimer !== undefined) {
+      clearTimeout(this.rescanTimer);
+      this.rescanTimer = undefined;
+    }
+    this.mutationObserver?.disconnect();
+    this.mutationObserver = undefined;
     this.viewport?.disconnect();
     this.viewport = undefined;
     for (const request of this.requests) request.abort();
@@ -272,7 +302,7 @@ function mountMenu(
     :host { all: initial; }
     button, select { font: 13px/1.35 system-ui, sans-serif; }
     .launcher { position: fixed; right: 18px; top: 52%; z-index: 2147483647; width: 38px; height: 38px; border: 0; border-radius: 19px; background: #2762d4; color: #fff; box-shadow: 0 5px 18px rgb(0 0 0 / 24%); cursor: pointer; font-weight: 700; }
-    .panel { position: fixed; right: 18px; top: calc(52% + 46px); z-index: 2147483647; width: 238px; box-sizing: border-box; padding: 14px; border: 1px solid #d7dce5; border-radius: 12px; background: #fff; color: #16181d; box-shadow: 0 12px 34px rgb(0 0 0 / 24%); font: 13px/1.35 system-ui, sans-serif; }
+    .panel { position: fixed; right: 18px; top: max(16px, min(calc(52% + 46px), calc(100vh - 300px))); max-height: calc(100vh - 32px); overflow-y: auto; z-index: 2147483647; width: 238px; box-sizing: border-box; padding: 14px; border: 1px solid #d7dce5; border-radius: 12px; background: #fff; color: #16181d; box-shadow: 0 12px 34px rgb(0 0 0 / 24%); font: 13px/1.35 system-ui, sans-serif; }
     .panel[hidden] { display: none; }
     h2 { margin: 0 0 12px; font: 650 15px/1.3 system-ui, sans-serif; }
     label, .service { display: grid; grid-template-columns: 92px 1fr; align-items: center; gap: 8px; margin: 8px 0; }
@@ -395,9 +425,16 @@ export async function init(
 ): Promise<UserscriptHandle | undefined> {
   const document = options.document ?? globalThis.document;
   const window = options.window ?? globalThis.window;
+  let isTopFrame = true;
+  try {
+    isTopFrame = !window?.top || window === window.top;
+  } catch {
+    isTopFrame = false;
+  }
   if (
     !document?.body ||
     !window ||
+    !isTopFrame ||
     isExcludedUserscriptPage(window.location.href, document.contentType)
   ) {
     return undefined;

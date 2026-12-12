@@ -197,4 +197,75 @@ describe("remote rules", () => {
     expect(listeners.startup.size).toBe(0);
     expect(listeners.storage.size).toBe(0);
   });
+
+  it("rejects plaintext http subscriptions unless localhost, sanitizes untrusted CSS/style/ReDoS, and tolerates individual invalid rules", () => {
+    expect(
+      parseRemoteRuleSubscriptions({
+        remoteRules: [
+          { url: "http://untrusted.example/rules.json", enabled: true },
+          { url: "http://localhost:8080/rules.json", enabled: true },
+          { url: "https://trusted.example/rules.json", enabled: true },
+        ],
+      }),
+    ).toEqual([
+      { url: "http://localhost:8080/rules.json", enabled: true },
+      { url: "https://trusted.example/rules.json", enabled: true },
+    ]);
+
+    const warning = vi
+      .spyOn(console, "warn")
+      .mockImplementation(() => undefined);
+    try {
+      const parsed = parseRemoteRulePayload([
+        {
+          id: "sanitized-remote",
+          matches: ["*://example.com/*"],
+          selectors: ["article"],
+          injectedCss: ["body { display: none; }"],
+          additionalInjectedCss: ["* { color: red; }"],
+          globalAttributes: {
+            ".card": { style: "background:url(evil)", translate: "yes" },
+            ".only-style": { style: "color:red" },
+          },
+          excludeSelectorsRegexes: {
+            span: [
+              "^[a-z0-9]{20,}$",
+              "^(a+)+$",
+              "^((a+))+$",
+              "^((a|aa))+$",
+              "^(a{1,50})+$",
+            ],
+          },
+        },
+        { matches: [] }, // Invalid individual rule should be skipped, not fail feed
+      ]);
+      expect(parsed).toHaveLength(1);
+      expect(parsed[0]).toEqual({
+        id: "sanitized-remote",
+        matches: ["*://example.com/*"],
+        selectors: ["article"],
+        globalAttributes: { ".card": { translate: "yes" } },
+        excludeSelectorsRegexes: { span: ["^[a-z0-9]{20,}$"] },
+      });
+    } finally {
+      warning.mockRestore();
+    }
+  });
+
+  it("does not recreate the 1-minute alarm when the daily alarm already exists", async () => {
+    const getMock = vi.fn().mockResolvedValue({ name: REMOTE_RULES_ALARM });
+    (browserMock.alarms as Record<string, unknown>).get = getMock;
+    try {
+      const dispose = registerRemoteRules({
+        fetch: vi.fn(async () => response([remoteRule])),
+      });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(getMock).toHaveBeenCalledWith(REMOTE_RULES_ALARM);
+      expect(browserMock.alarms.create).not.toHaveBeenCalled();
+      dispose();
+    } finally {
+      delete (browserMock.alarms as Record<string, unknown>).get;
+    }
+  });
 });

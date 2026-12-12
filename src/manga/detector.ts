@@ -16,8 +16,46 @@ export interface DetectedBox {
 }
 
 const INPUT_SIZE = 640;
+const MAX_WEBTOON_TILES = 64;
+const MIN_TILE_OVERLAP = 64;
 let sessionPromise: Promise<ort.InferenceSession> | null = null;
 let inferChain: Promise<unknown> = Promise.resolve();
+
+export function computeSlidingWindowTiles(
+  w: number,
+  h: number,
+): { winH: number; step: number; tileYs: number[] } {
+  let winH = Math.min(h, Math.max(Math.round(w * 1.45), 960));
+  const minOverlap = Math.min(MIN_TILE_OVERLAP, Math.max(0, Math.floor(winH / 4)));
+  let overlap = Math.max(minOverlap, Math.min(Math.round(winH * 0.3), 400));
+  let idealStep = Math.max(1, winH - overlap);
+  const rawTileCount = Math.ceil(Math.max(0, h - winH) / idealStep) + 1;
+
+  if (rawTileCount > MAX_WEBTOON_TILES) {
+    // Expand winH slightly when needed so MAX_WEBTOON_TILES still guarantees >= minOverlap (0 blind gaps)
+    const minWinHForCap = Math.ceil(
+      (h + (MAX_WEBTOON_TILES - 1) * minOverlap) / MAX_WEBTOON_TILES,
+    );
+    winH = Math.min(h, Math.max(winH, minWinHForCap));
+    overlap = Math.max(minOverlap, Math.min(Math.round(winH * 0.3), 400));
+    idealStep = Math.max(1, winH - overlap);
+  }
+
+  const maxStep = Math.max(1, winH - minOverlap);
+  const step = Math.min(
+    maxStep,
+    Math.max(idealStep, Math.ceil(Math.max(0, h - winH) / Math.max(1, MAX_WEBTOON_TILES - 1))),
+  );
+
+  const tileYs: number[] = [];
+  for (let y = 0; y < h; y += step) {
+    const wy = Math.min(y, Math.max(0, h - winH));
+    if (tileYs.length && tileYs[tileYs.length - 1] === wy) break;
+    tileYs.push(wy);
+    if (wy + winH >= h) break;
+  }
+  return { winH, step, tileYs };
+}
 
 function runSerialized<T>(fn: () => Promise<T>): Promise<T> {
   const next = inferChain.then(fn, fn);
@@ -109,11 +147,18 @@ export async function detectTextBoxes(
   tileCanvas.width = INPUT_SIZE;
   tileCanvas.height = INPUT_SIZE;
   const tileCtx = tileCanvas.getContext("2d", { willReadFrequently: true });
-  if (!tileCtx) return [];
+  if (!tileCtx) {
+    tileCanvas.width = 0;
+    tileCanvas.height = 0;
+    return [];
+  }
 
   interface RawDet extends DetectedBox {
     edgeClipped: boolean;
   }
+
+  const plane = INPUT_SIZE * INPUT_SIZE;
+  const f32 = new Float32Array(3 * plane);
 
   const runTile = async (
     winY: number,
@@ -134,8 +179,6 @@ export async function detectTextBoxes(
       INPUT_SIZE,
     );
     const px = tileCtx.getImageData(0, 0, INPUT_SIZE, INPUT_SIZE).data;
-    const plane = INPUT_SIZE * INPUT_SIZE;
-    const f32 = new Float32Array(3 * plane);
     for (let p = 0; p < plane; p++) {
       const off = p * 4;
       f32[p] = px[off]! / 255;
@@ -155,113 +198,117 @@ export async function detectTextBoxes(
       [1, 2],
     );
 
-    const out = await runSerialized(() =>
-      session.run({
-        images: imgTensor,
-        orig_target_sizes: sizeTensor,
-      }),
-    );
-
-    const labels = out.labels?.data as ArrayLike<number | bigint> | undefined;
-    const boxes = out.boxes?.data as ArrayLike<number> | undefined;
-    const scores = out.scores?.data as ArrayLike<number> | undefined;
-    if (!labels || !boxes || !scores) return [];
-
-    const res: RawDet[] = [];
-    for (let i = 0; i < scores.length; i++) {
-      const lbl = Number(labels[i]);
-      const score = Number(scores[i]);
-      if (lbl === 0) continue; // skip outer bubble contour
-      const lx1 = Math.max(0, Math.min(w - 1, Math.round(boxes[i * 4]!)));
-      const ly1 = Math.max(
-        0,
-        Math.min(winH - 1, Math.round(boxes[i * 4 + 1]!)),
+    let out: ort.InferenceSession.OnnxValueMapType | null = null;
+    try {
+      out = await runSerialized(() =>
+        session.run({
+          images: imgTensor,
+          orig_target_sizes: sizeTensor,
+        }),
       );
-      const lx2 = Math.max(lx1 + 1, Math.min(w, Math.round(boxes[i * 4 + 2]!)));
-      const ly2 = Math.max(
-        ly1 + 1,
-        Math.min(winH, Math.round(boxes[i * 4 + 3]!)),
-      );
-      const bw = lx2 - lx1;
-      const bh = ly2 - ly1;
-      if (bw < 6 || bh < 6) continue;
 
-      const freeThr = bw * bh >= 2000 || Math.max(bw, bh) >= 80 ? 0.36 : 0.48;
-      const thr =
-        lbl === 2 ? Math.max(baseThreshold, freeThr) : Math.max(baseThreshold, 0.35);
-      if (score < thr) continue;
+      const labels = out.labels?.data as ArrayLike<number | bigint> | undefined;
+      const boxes = out.boxes?.data as ArrayLike<number> | undefined;
+      const scores = out.scores?.data as ArrayLike<number> | undefined;
+      if (!labels || !boxes || !scores) return [];
 
-      const edgeClipped =
-        (!isTop && ly1 <= 12) || (!isBot && ly2 >= winH - 12);
-      res.push({
-        label: lbl,
-        probability: score,
-        area: bw * bh,
-        edgeClipped,
-        bounding: [lx1, winY + ly1, bw, bh],
-      });
+      const res: RawDet[] = [];
+      for (let i = 0; i < scores.length; i++) {
+        const lbl = Number(labels[i]);
+        const score = Number(scores[i]);
+        if (lbl === 0) continue; // skip outer bubble contour
+        const lx1 = Math.max(0, Math.min(w - 1, Math.round(boxes[i * 4]!)));
+        const ly1 = Math.max(
+          0,
+          Math.min(winH - 1, Math.round(boxes[i * 4 + 1]!)),
+        );
+        const lx2 = Math.max(lx1 + 1, Math.min(w, Math.round(boxes[i * 4 + 2]!)));
+        const ly2 = Math.max(
+          ly1 + 1,
+          Math.min(winH, Math.round(boxes[i * 4 + 3]!)),
+        );
+        const bw = lx2 - lx1;
+        const bh = ly2 - ly1;
+        if (bw < 6 || bh < 6) continue;
+
+        const freeThr = bw * bh >= 2000 || Math.max(bw, bh) >= 80 ? 0.36 : 0.48;
+        const thr =
+          lbl === 2 ? Math.max(baseThreshold, freeThr) : Math.max(baseThreshold, 0.35);
+        if (score < thr) continue;
+
+        const edgeClipped =
+          (!isTop && ly1 <= 12) || (!isBot && ly2 >= winH - 12);
+        res.push({
+          label: lbl,
+          probability: score,
+          area: bw * bh,
+          edgeClipped,
+          bounding: [lx1, winY + ly1, bw, bh],
+        });
+      }
+      return res;
+    } finally {
+      (imgTensor as { dispose?: () => void }).dispose?.();
+      (sizeTensor as { dispose?: () => void }).dispose?.();
+      if (out) {
+        for (const tensor of Object.values(out)) {
+          (tensor as { dispose?: () => void } | undefined)?.dispose?.();
+        }
+      }
     }
-    return res;
   };
 
   let collected: DetectedBox[] = [];
-  if (h > w * 1.85 && h > 1400) {
-    const winH = Math.min(h, Math.max(Math.round(w * 1.45), 960));
-    const overlap = Math.min(Math.round(winH * 0.3), 400);
-    const step = Math.max(winH - overlap, Math.ceil((h - winH) / 31));
-    const tileYs: number[] = [];
-    for (let y = 0; y < h; y += step) {
-      const wy = Math.min(y, Math.max(0, h - winH));
-      if (tileYs.length && tileYs[tileYs.length - 1] === wy) break;
-      tileYs.push(wy);
-      if (wy + winH >= h) break;
-    }
+  try {
+    if (h > w * 1.85 && h > 1400) {
+      const { winH, tileYs } = computeSlidingWindowTiles(w, h);
 
-    const raw: RawDet[] = [];
-    for (let ti = 0; ti < tileYs.length; ti++) {
-      const wy = tileYs[ti]!;
-      const wh = Math.min(winH, h - wy);
-      const tileBoxes = await runTile(wy, wh, wy === 0, wy + wh >= h);
-      raw.push(...tileBoxes);
-      if (ti + 1 < tileYs.length) {
-        await new Promise((r) => setTimeout(r, 0));
+      const raw: RawDet[] = [];
+      for (let ti = 0; ti < tileYs.length; ti++) {
+        const wy = tileYs[ti]!;
+        const wh = Math.min(winH, h - wy);
+        const tileBoxes = await runTile(wy, wh, wy === 0, wy + wh >= h);
+        raw.push(...tileBoxes);
+        if (ti + 1 < tileYs.length) {
+          await new Promise((r) => setTimeout(r, 0));
+        }
       }
-    }
 
-    const intact = raw.filter((b) => !b.edgeClipped);
-    for (const b of raw) {
-      if (b.edgeClipped) {
-        const [bx, by, bw, bh] = b.bounding;
-        const replaced = intact.some((g) => {
-          const [gx, gy, gw, gh] = g.bounding;
-          const ix1 = Math.max(bx, gx);
-          const iy1 = Math.max(by, gy);
-          const ix2 = Math.min(bx + bw, gx + gw);
-          const iy2 = Math.min(by + bh, gy + gh);
-          if (ix2 <= ix1 || iy2 <= iy1) return false;
-          const inter = (ix2 - ix1) * (iy2 - iy1);
-          return inter / Math.max(1, Math.min(bw * bh, gw * gh)) >= 0.18;
+      const intact = raw.filter((b) => !b.edgeClipped);
+      for (const b of raw) {
+        if (b.edgeClipped) {
+          const [bx, by, bw, bh] = b.bounding;
+          const replaced = intact.some((g) => {
+            const [gx, gy, gw, gh] = g.bounding;
+            const ix1 = Math.max(bx, gx);
+            const iy1 = Math.max(by, gy);
+            const ix2 = Math.min(bx + bw, gx + gw);
+            const iy2 = Math.min(by + bh, gy + gh);
+            if (ix2 <= ix1 || iy2 <= iy1) return false;
+            const inter = (ix2 - ix1) * (iy2 - iy1);
+            return inter / Math.max(1, Math.min(bw * bh, gw * gh)) >= 0.18;
+          });
+          if (replaced) continue;
+        }
+        collected.push({
+          label: b.label,
+          probability: b.probability,
+          area: b.area,
+          bounding: b.bounding,
         });
-        if (replaced) continue;
       }
-      collected.push({
+    } else {
+      const single = await runTile(0, h, true, true);
+      collected = single.map((b) => ({
         label: b.label,
         probability: b.probability,
         area: b.area,
         bounding: b.bounding,
-      });
+      }));
     }
-  } else {
-    const single = await runTile(0, h, true, true);
-    collected = single.map((b) => ({
-      label: b.label,
-      probability: b.probability,
-      area: b.area,
-      bounding: b.bounding,
-    }));
+  } finally {
+    tileCanvas.width = 0;
+    tileCanvas.height = 0;
   }
-
-  tileCanvas.width = 0;
-  tileCanvas.height = 0;
   return nmsBoxes(collected, 0.35);
 }

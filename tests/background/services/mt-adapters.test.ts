@@ -3,7 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AliyunService } from "../../../src/background/services/aliyun";
 import { AzureTranslatorService } from "../../../src/background/services/azure-translator";
 import { BaiduService } from "../../../src/background/services/baidu";
-import { BingService } from "../../../src/background/services/bing";
+import {
+  BingService,
+  resetBingTokenCache,
+} from "../../../src/background/services/bing";
 import { CaiyunService } from "../../../src/background/services/caiyun";
 import { DeepLService } from "../../../src/background/services/deepl";
 import { NiuTransService } from "../../../src/background/services/niutrans";
@@ -29,6 +32,7 @@ const json = (value: unknown): Response =>
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  resetBingTokenCache();
 });
 
 describe("official machine translation adapters", () => {
@@ -110,7 +114,7 @@ describe("official machine translation adapters", () => {
     const service = new BingService();
 
     await service.translate(request, signal());
-    const result = await service.translate(request, signal());
+    const result = await new BingService().translate(request, signal());
 
     expect(
       fetchMock.mock.calls.filter(([url]) => String(url).includes("/auth")),

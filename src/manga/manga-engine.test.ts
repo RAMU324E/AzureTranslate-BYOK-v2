@@ -1,0 +1,531 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { computeSlidingWindowTiles } from "./detector";
+import { analyzeBoxColors } from "../offscreen/index";
+import "./manga-vision.js";
+import "./manga-renderer.js";
+import "./manga-page-helper.js";
+
+interface MangaVisionApi {
+  DEFAULT_MAX_TOKENS: number;
+  REASONING_MAX_TOKENS: number;
+  splitOrigAndTranslation(payload: string): [string, string] | null;
+  isReasoningCapableModel(model: string): boolean;
+  isGeminiThinkingModel(model: string): boolean;
+  isMemoryEchoTerm(
+    orig: string,
+    zh: string,
+    meta?: { pageUrl?: string; pageOrder?: number } | null,
+    injectedPages?: unknown[] | null,
+  ): boolean;
+  pushPageMemory(
+    pairs: Array<{ text: string; zh: string }>,
+    meta?: { pageUrl?: string; pageOrder?: number } | null,
+  ): void;
+  recognizeWithVisionLLM(
+    ctx: CanvasRenderingContext2D,
+    boxes: Array<{ bounding: [number, number, number, number]; label?: number }>,
+    iouFn?: unknown,
+    meta?: Record<string, unknown> | null,
+  ): Promise<{
+    hasKey: boolean;
+    items: Array<{ text: string; zh: string; orientation?: string } | null>;
+    extras: Array<{ text: string; zh: string; bounding: number[] }>;
+    error?: string;
+  } | null>;
+  runMangaOcrPipeline(
+    ctx: CanvasRenderingContext2D,
+    boxes: Array<{ bounding: [number, number, number, number]; label?: number }>,
+    iouFn?: unknown,
+    meta?: Record<string, unknown> | null,
+  ): Promise<{
+    ocrTime: number;
+    boxesWithText: Array<Record<string, unknown>>;
+    error?: string;
+  }>;
+  purgeVisionCache(maxAgeMs?: number): Promise<{ ok: boolean; removed: number }>;
+}
+
+interface MangaRendererApi {
+  breakTextIntoVerticalColumns(text: string, maxRows: number): string[][];
+  isTateChuYokoToken(tk: string): boolean;
+  isSidewaysVerticalToken(tk: string): boolean;
+  isMultiLineChatOrList(text: string, orig?: string): boolean;
+  measureHorizontalFit(
+    ctx: CanvasRenderingContext2D,
+    text: string,
+    bw: number,
+    bh: number,
+    maxSzCap?: number,
+  ): { bestSz: number; bestLines: string[] };
+  inpaintBoxBilinearEdge(
+    ctx: CanvasRenderingContext2D,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    readCtx?: CanvasRenderingContext2D,
+  ): boolean;
+  renderPageBoxes(
+    ctx: CanvasRenderingContext2D,
+    boxes: Array<Record<string, unknown>>,
+    getColorsFn: (box: { bounding: [number, number, number, number] }) => {
+      primary: string;
+      secondary: string;
+      isComplexBg?: boolean;
+    },
+    options?: Record<string, unknown>,
+  ): void;
+}
+
+interface MangaPageHelperApi {
+  isPlaceholderImageSrc(src: string): boolean;
+  getComicLoomsBigImages(): HTMLImageElement[];
+  discoverMangaImagesSmart(
+    imgRule?: unknown,
+    opts?: { strictChapter?: boolean },
+  ): HTMLImageElement[];
+  acquireMangaSlot(
+    order?: number,
+    maxConcurrency?: number,
+    isPriority?: boolean,
+    ele?: HTMLImageElement | null,
+  ): Promise<(() => void) | null>;
+}
+
+function createMemoryCanvasCtx(
+  width: number,
+  height: number,
+  fillRgba: [number, number, number, number] = [255, 255, 255, 255],
+) {
+  const pixels = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < width * height; i++) {
+    pixels[i * 4] = fillRgba[0];
+    pixels[i * 4 + 1] = fillRgba[1];
+    pixels[i * 4 + 2] = fillRgba[2];
+    pixels[i * 4 + 3] = fillRgba[3];
+  }
+
+  const fillRectPixels = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    rgba: [number, number, number, number],
+  ) => {
+    const x0 = Math.max(0, Math.floor(x));
+    const y0 = Math.max(0, Math.floor(y));
+    const x1 = Math.min(width, Math.ceil(x + w));
+    const y1 = Math.min(height, Math.ceil(y + h));
+    for (let py = y0; py < y1; py++) {
+      for (let px = x0; px < x1; px++) {
+        const o = (py * width + px) * 4;
+        pixels[o] = rgba[0];
+        pixels[o + 1] = rgba[1];
+        pixels[o + 2] = rgba[2];
+        pixels[o + 3] = rgba[3];
+      }
+    }
+  };
+
+  let curFontSize = 16;
+  let fillStyle = "#ffffff";
+  const ops: string[] = [];
+
+  const ctx = {
+    canvas: {
+      width,
+      height,
+      toDataURL: () => "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+    },
+    get font() {
+      return `550 ${curFontSize}px sans-serif`;
+    },
+    set font(v: string) {
+      const m = v.match(/(\d+(?:\.\d+)?)px/);
+      if (m) curFontSize = Number(m[1]);
+    },
+    get fillStyle() {
+      return fillStyle;
+    },
+    set fillStyle(v: string) {
+      fillStyle = v;
+    },
+    strokeStyle: "#000000",
+    lineWidth: 1,
+    lineJoin: "round",
+    lineCap: "butt",
+    textAlign: "center",
+    textBaseline: "middle",
+    direction: "ltr",
+    imageSmoothingEnabled: true,
+    imageSmoothingQuality: "high",
+    save: vi.fn(),
+    restore: vi.fn(),
+    beginPath: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    arcTo: vi.fn(),
+    arc: vi.fn(),
+    closePath: vi.fn(),
+    translate: vi.fn(),
+    rotate: vi.fn(),
+    setLineDash: vi.fn(),
+    strokeRect: vi.fn(),
+    stroke: vi.fn(),
+    drawImage: vi.fn(),
+    fill: vi.fn(() => {
+      ops.push("erase");
+    }),
+    fillRect: vi.fn((x: number, y: number, w: number, h: number) => {
+      ops.push("erase");
+      const m = fillStyle.match(/\d+/g);
+      if (m && m.length >= 3) {
+        fillRectPixels(x, y, w, h, [Number(m[0]), Number(m[1]), Number(m[2]), 255]);
+      }
+    }),
+    fillText: vi.fn((text: string) => {
+      ops.push(`text:${text}`);
+    }),
+    strokeText: vi.fn((text: string) => {
+      ops.push(`stroke:${text}`);
+    }),
+    measureText: vi.fn((str: string) => ({
+      width: str.length * curFontSize * 0.65,
+      actualBoundingBoxAscent: curFontSize * 0.78,
+      actualBoundingBoxDescent: curFontSize * 0.22,
+    })),
+    getImageData: vi.fn((sx: number, sy: number, sw: number, sh: number) => {
+      const out = new Uint8ClampedArray(sw * sh * 4);
+      for (let py = 0; py < sh; py++) {
+        const y = Math.min(height - 1, Math.max(0, sy + py));
+        for (let px = 0; px < sw; px++) {
+          const x = Math.min(width - 1, Math.max(0, sx + px));
+          const so = (y * width + x) * 4;
+          const doff = (py * sw + px) * 4;
+          out[doff] = pixels[so]!;
+          out[doff + 1] = pixels[so + 1]!;
+          out[doff + 2] = pixels[so + 2]!;
+          out[doff + 3] = pixels[so + 3]!;
+        }
+      }
+      return { data: out, width: sw, height: sh };
+    }),
+    putImageData: vi.fn(
+      (imgData: { data: Uint8ClampedArray; width: number; height: number }, dx: number, dy: number) => {
+        ops.push("erase");
+        for (let py = 0; py < imgData.height; py++) {
+          const y = dy + py;
+          if (y < 0 || y >= height) continue;
+          for (let px = 0; px < imgData.width; px++) {
+            const x = dx + px;
+            if (x < 0 || x >= width) continue;
+            const so = (py * imgData.width + px) * 4;
+            const doff = (y * width + x) * 4;
+            pixels[doff] = imgData.data[so]!;
+            pixels[doff + 1] = imgData.data[so + 1]!;
+            pixels[doff + 2] = imgData.data[so + 2]!;
+            pixels[doff + 3] = imgData.data[so + 3]!;
+          }
+        }
+      },
+    ),
+  };
+
+  return {
+    ctx: ctx as unknown as CanvasRenderingContext2D,
+    pixels,
+    ops,
+    fillRectPixels,
+  };
+}
+
+describe("manga engine, vision, renderer, offscreen & page-helper fixes", () => {
+  const vision = (globalThis as unknown as { BYOKMangaVision: MangaVisionApi })
+    .BYOKMangaVision;
+  const renderer = (
+    globalThis as unknown as { BYOKMangaRenderer: MangaRendererApi }
+  ).BYOKMangaRenderer;
+  const helper = (
+    globalThis as unknown as { BYOKMangaPageHelper: MangaPageHelperApi }
+  ).BYOKMangaPageHelper;
+
+  beforeEach(async () => {
+    await vision.purgeVisionCache(0);
+  });
+
+  afterEach(() => {
+    document.body.replaceChildren();
+    vi.restoreAllMocks();
+  });
+
+  it("detector sliding window guarantees >= 64px overlap and zero blind gaps even on 100k px webtoons", () => {
+    for (const h of [5000, 20000, 50000, 100000]) {
+      const { winH, step, tileYs } = computeSlidingWindowTiles(800, h);
+      expect(step).toBeLessThanOrEqual(winH - 64);
+      expect(tileYs[0]).toBe(0);
+      expect(tileYs.at(-1)! + winH).toBeGreaterThanOrEqual(h);
+      for (let i = 1; i < tileYs.length; i++) {
+        const prevEnd = tileYs[i - 1]! + winH;
+        const gap = tileYs[i]! - prevEnd;
+        expect(gap).toBeLessThanOrEqual(-64);
+      }
+    }
+  });
+
+  it("manga-vision matches ||| before single |, classifies reasoning models safely, and restricts memory echo to injected pages", () => {
+    expect(vision.splitOrigAndTranslation("A｜B ||| 甲与乙")).toEqual([
+      "A｜B",
+      "甲与乙",
+    ]);
+    expect(vision.splitOrigAndTranslation("foo | bar ||| 译文")).toEqual([
+      "foo | bar",
+      "译文",
+    ]);
+    expect(vision.splitOrigAndTranslation("orig || trans")).toEqual([
+      "orig",
+      "trans",
+    ]);
+    // Truncated trailing ||| / || or empty left side must return null instead of falling through to shorter pipes
+    expect(vision.splitOrigAndTranslation("こんにちは |||")).toBeNull();
+    expect(vision.splitOrigAndTranslation("こんにちは ||")).toBeNull();
+    expect(vision.splitOrigAndTranslation("||| 译文")).toBeNull();
+    expect(vision.splitOrigAndTranslation("|| 译文")).toBeNull();
+
+    expect(vision.isReasoningCapableModel("gpt-4o")).toBe(false);
+    expect(vision.isReasoningCapableModel("qwen2.5-vl:7b")).toBe(false);
+    expect(vision.isReasoningCapableModel("gpt-5-mini")).toBe(true);
+    expect(vision.isReasoningCapableModel("o3-mini")).toBe(true);
+    expect(vision.isGeminiThinkingModel("gemini-2.0-flash")).toBe(false);
+    expect(vision.isGeminiThinkingModel("gemini-2.5-flash")).toBe(true);
+    expect(vision.isGeminiThinkingModel("gemini-3-flash")).toBe(true);
+
+    // Memory echo must only check recent pages actually injected into memoryHint (strictly order < current, within last 6)
+    const pageUrl = "https://manga.test/ch/1";
+    for (let i = 0; i < 8; i++) {
+      vision.pushPageMemory([{ text: `Term${i}`, zh: `术语${i}` }], {
+        pageUrl,
+        pageOrder: i,
+      });
+    }
+    // Page 0 and Page 1 fell outside the last-6 window before Page 8 -> NOT an echo on Page 8
+    expect(vision.isMemoryEchoTerm("Term0", "术语0", { pageUrl, pageOrder: 8 })).toBe(false);
+    expect(vision.isMemoryEchoTerm("Term1", "术语1", { pageUrl, pageOrder: 8 })).toBe(false);
+    // Page 7 IS in the injected window -> IS an echo
+    expect(vision.isMemoryEchoTerm("Term7", "术语7", { pageUrl, pageOrder: 8 })).toBe(true);
+    // Future page (order 7) is NOT injected when translating page 3 -> NOT an echo
+    expect(vision.isMemoryEchoTerm("Term7", "术语7", { pageUrl, pageOrder: 3 })).toBe(false);
+  });
+
+  it("manga-vision omits reasoning_effort on gpt-4o, keeps deepseek-chat intact, parses array content, ignores prose preamble, and fails fast on Gemini safety block", async () => {
+    const origCreate = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation(((tag: string) => {
+      if (tag === "canvas") {
+        const mem = createMemoryCanvasCtx(64, 64);
+        return {
+          width: 64,
+          height: 64,
+          getContext: () => mem.ctx,
+          toDataURL: () => "data:image/jpeg;base64,/9j/4AAQSkZJRg==",
+        } as unknown as HTMLCanvasElement;
+      }
+      return origCreate(tag);
+    }) as typeof document.createElement);
+
+    const { ctx } = createMemoryCanvasCtx(800, 1000);
+    const seenBodies: Array<Record<string, unknown>> = [];
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
+      seenBodies.push(JSON.parse(String(init?.body || "{}")));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          choices: [
+            {
+              message: {
+                content: [
+                  {
+                    type: "text",
+                    text: "1. 以下是译文：\n#1 [V]: 行く｜ぞ ||| 走吧\n",
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+      } as unknown as Response;
+    });
+
+    const res = await vision.runMangaOcrPipeline(
+      ctx,
+      [{ bounding: [50, 50, 120, 180], label: 1 }],
+      null,
+      {
+        visionCfg: {
+          providerKind: "openai-compatible",
+          apiUrl: "https://api.deepseek.com/v1/chat/completions",
+          key: "sk-test",
+          model: "deepseek-chat",
+          targetLang: "zh-CN",
+          reasoningEffort: "medium",
+          mangaGlossary: "",
+        },
+      },
+    );
+
+    expect(seenBodies).toHaveLength(1);
+    expect(seenBodies[0]!.model).toBe("deepseek-chat"); // NOT rewritten to deepseek-flash
+    expect(seenBodies[0]!.reasoning_effort).toBeUndefined();
+    expect(seenBodies[0]!.max_tokens).toBe(8192);
+    expect(res.error).toBeUndefined();
+    expect(res.boxesWithText).toHaveLength(1);
+    expect(res.boxesWithText[0]!.originalText).toBe("行く｜ぞ");
+    expect(res.boxesWithText[0]!.translatedText).toBe("走吧");
+
+    // Gemini safety block in full-page @EXTRA mode (0 boxes) must fail fast in 1 call and propagate error
+    fetchSpy.mockClear();
+    fetchSpy.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        promptFeedback: { blockReason: "SAFETY" },
+        candidates: [{ finishReason: "SAFETY" }],
+      }),
+    } as unknown as Response);
+
+    const geminiRes = await vision.runMangaOcrPipeline(ctx, [], null, {
+      visionCfg: {
+        providerKind: "gemini",
+        apiUrl: "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent",
+        key: "gem-key",
+        model: "gemini-2.0-flash",
+        targetLang: "zh-CN",
+        reasoningEffort: "medium",
+        mangaGlossary: "",
+      },
+    });
+
+    expect(fetchSpy).toHaveBeenCalledTimes(1); // zero wasted retries
+    const geminiReq = JSON.parse(String(fetchSpy.mock.calls[0]![1]?.body || "{}"));
+    expect(geminiReq.generationConfig?.thinkingConfig).toBeUndefined(); // not attached on gemini-2.0-flash
+    expect(geminiRes.boxesWithText).toHaveLength(0);
+    expect(geminiRes.error).toContain("SAFETY");
+  });
+
+  it("analyzeBoxColors weights perimeter ring pixels so tight bold black kanji on a white bubble never invert to black", () => {
+    const { ctx, fillRectPixels } = createMemoryCanvasCtx(100, 100, [255, 255, 255, 255]);
+    // Box [20, 20, 40, 40] is 65% filled with bold black kanji inside, surrounded by white bubble interior
+    fillRectPixels(23, 23, 34, 34, [10, 10, 10, 255]);
+    const colors = analyzeBoxColors(ctx, { bounding: [20, 20, 40, 40] });
+    expect(colors.primary).toBe("rgb(255,255,255)");
+    expect(colors.secondary).toBe("rgb(10,10,10)");
+  });
+
+  it("renderer preserves !! / ??, supports 2-digit %/+ TCY tokens, fixes chat/list false positives, shrinks overflowing horizontal fit, and executes two-pass erase before text", () => {
+    const cols = renderer.breakTextIntoVerticalColumns("什么！！真的？？50%和99+", 20);
+    expect(cols[0]).toContain("！！");
+    expect(cols[0]).toContain("？？");
+    expect(cols[0]).toContain("50%");
+    expect(cols[0]).toContain("99+");
+    expect(renderer.isTateChuYokoToken("！！")).toBe(true);
+    expect(renderer.isTateChuYokoToken("10%")).toBe(true);
+    expect(renderer.isTateChuYokoToken("99%")).toBe(true);
+    expect(renderer.isTateChuYokoToken("1+")).toBe(true);
+    expect(renderer.isTateChuYokoToken("99+")).toBe(true);
+
+    // Single-paragraph CJK+Latin dialogue with >= 5 spaces must NOT be treated as a multi-line chat/list
+    expect(
+      renderer.isMultiLineChatOrList("今天在 Twitter 上看到 OpenAI 的 GPT 模型发布了"),
+    ).toBe(false);
+    expect(renderer.isMultiLineChatOrList("第一条<br>第二条")).toBe(true);
+    expect(renderer.isMultiLineChatOrList("1. 苹果\n2. 香蕉")).toBe(true);
+
+    // Overflowing single long token in a narrow box must shrink down to HARD_MIN_FONT_SIZE (8)
+    const { ctx: measureCtx } = createMemoryCanvasCtx(200, 200);
+    const fit = renderer.measureHorizontalFit(
+      measureCtx,
+      "SUPERCALIFRAGILISTICEXPIALIDOCIOUS",
+      60,
+      80,
+      48,
+    );
+    expect(fit.bestSz).toBe(8);
+
+    // Two-pass renderPageBoxes: all erases happen BEFORE any text fillText
+    const { ctx: pageCtx, ops } = createMemoryCanvasCtx(400, 400);
+    renderer.renderPageBoxes(
+      pageCtx,
+      [
+        { bounding: [20, 20, 100, 140], originalText: "あいう", translatedText: "你好世界", label: 1 },
+        { bounding: [130, 20, 100, 140], originalText: "えおか", translatedText: "再见朋友", label: 1 },
+      ],
+      () => ({ primary: "rgb(255,255,255)", secondary: "rgb(18,18,18)", isComplexBg: false }),
+      { dir: "vertical" },
+    );
+    const lastEraseIdx = ops.lastIndexOf("erase");
+    const firstTextIdx = ops.findIndex((o) => o.startsWith("text:"));
+    expect(lastEraseIdx).toBeGreaterThanOrEqual(0);
+    expect(firstTextIdx).toBeGreaterThan(lastEraseIdx);
+  });
+
+  it("bilinear inpaint weights top/bottom over far right edge when availL === 0", () => {
+    // Top & bottom borders are pure white (255), right border is pure black (0), box touches left edge (x = 0)
+    const { ctx, pixels, fillRectPixels } = createMemoryCanvasCtx(80, 80, [255, 255, 255, 255]);
+    fillRectPixels(40, 0, 40, 80, [0, 0, 0, 255]);
+    // Put gray placeholder inside box [0, 20, 40, 40]
+    fillRectPixels(0, 20, 40, 40, [128, 128, 128, 255]);
+
+    const ok = renderer.inpaintBoxBilinearEdge(ctx, 0, 20, 40, 40);
+    expect(ok).toBe(true);
+    // Near top-left corner (x=1, y=21) should be predominantly white (close to top edge), NOT black from right edge at x=41
+    const off = (21 * 80 + 1) * 4;
+    expect(pixels[off]!).toBeGreaterThan(200);
+  });
+
+  it("page-helper accepts root-relative /images/p1.jpg, rejects undecoded data:image/ Comic Looms previews, and allows occasional double-page spreads in strictChapter", () => {
+    expect(helper.isPlaceholderImageSrc("/images/p1.jpg")).toBe(false);
+    expect(helper.isPlaceholderImageSrc("/")).toBe(true);
+    expect(helper.isPlaceholderImageSrc("loading.gif")).toBe(true);
+
+    // Undecoded data:image/ preview in Comic Looms must be rejected
+    const host = document.createElement("div");
+    host.id = "ehvp-base";
+    const sr = host.attachShadow({ mode: "open" });
+    sr.innerHTML =
+      '<div class="ehvp-root"><div id="big-img-frame"><div class="bifm-container"></div></div></div>';
+    const cont = sr.querySelector(".bifm-container")!;
+    const previewImg = document.createElement("img");
+    previewImg.src = "data:image/jpeg;base64," + "A".repeat(800);
+    Object.defineProperty(previewImg, "naturalWidth", { value: 0 });
+    Object.defineProperty(previewImg, "naturalHeight", { value: 0 });
+    cont.append(previewImg);
+    document.body.append(host);
+    expect(helper.getComicLoomsBigImages()).toHaveLength(0);
+    host.remove();
+
+    // strictChapter allows 4 standard 800px pages + 1 double-page 1600px spread
+    const wrap = document.createElement("div");
+    const widths = [800, 800, 1600, 800, 800];
+    widths.forEach((w, idx) => {
+      const im = document.createElement("img");
+      im.src = `https://manga.test/ch/p${idx + 1}.jpg`;
+      Object.defineProperty(im, "complete", { value: true });
+      Object.defineProperty(im, "naturalWidth", { value: w });
+      Object.defineProperty(im, "naturalHeight", { value: 1200 });
+      vi.spyOn(im, "getBoundingClientRect").mockReturnValue({
+        x: 0,
+        y: idx * 1250,
+        left: 0,
+        top: idx * 1250,
+        right: w,
+        bottom: idx * 1250 + 1200,
+        width: w,
+        height: 1200,
+        toJSON: () => ({}),
+      });
+      wrap.append(im);
+    });
+    document.body.append(wrap);
+    expect(helper.discoverMangaImagesSmart(null, { strictChapter: true })).toHaveLength(5);
+  });
+});

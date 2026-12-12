@@ -130,12 +130,13 @@ export function findNextPageUrl(doc: Document, currentUrl: string): string | nul
 
   // Generic single-page readers with explicit next link
   for (const selector of NEXT_LINK_SELECTORS) {
-    const el = doc.querySelector<HTMLElement>(selector);
-    if (!el) continue;
-    const hintText = `${el.textContent || ""} ${el.getAttribute("aria-label") || ""} ${el.getAttribute("title") || ""}`;
-    if (NON_SINGLE_PAGE_NEXT_RE.test(hintText)) continue;
-    const next = resolveSameOriginNext(el.getAttribute("href"), base);
-    if (next) return next.href;
+    const els = doc.querySelectorAll<HTMLElement>(selector);
+    for (const el of els) {
+      const hintText = `${el.textContent || ""} ${el.getAttribute("aria-label") || ""} ${el.getAttribute("title") || ""}`;
+      if (NON_SINGLE_PAGE_NEXT_RE.test(hintText)) continue;
+      const next = resolveSameOriginNext(el.getAttribute("href"), base);
+      if (next) return next.href;
+    }
   }
 
   return null;

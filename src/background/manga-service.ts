@@ -30,8 +30,11 @@ const DYNAMIC_DNR_MAX = 9530;
 const BG_MANGA_CACHE_TTL_MS = 30 * 60 * 1000;
 const BG_MANGA_CACHE_MAX_ENTRIES = 24;
 const BG_MANGA_CACHE_MAX_CHARS = 24 * 1024 * 1024;
+const OFFSCREEN_IDLE_CLOSE_MS = 3 * 60 * 1000;
+const IMAGE_FETCH_TIMEOUT_MS = 25_000;
 let nextDynamicDnrId = DYNAMIC_DNR_MIN;
 const dynamicDnrHostMap = new Map<string, number>();
+const dynamicDnrIdToHost = new Map<number, string>();
 
 interface BgMangaTranslateResult {
   ok?: boolean;
@@ -143,8 +146,43 @@ export function purgeBgMangaMemoryCache(maxAgeMs = 0): void {
 }
 
 let offscreenCreating: Promise<void> | null = null;
+let offscreenClosing: Promise<void> | null = null;
+let offscreenJustCreated = false;
+let offscreenInFlightCount = 0;
+let offscreenIdleTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearOffscreenIdleTimer(): void {
+  if (offscreenIdleTimer !== null) {
+    clearTimeout(offscreenIdleTimer);
+    offscreenIdleTimer = null;
+  }
+}
+
+function scheduleOffscreenIdleClose(): void {
+  clearOffscreenIdleTimer();
+  if (offscreenInFlightCount > 0) return;
+  offscreenIdleTimer = setTimeout(() => {
+    offscreenIdleTimer = null;
+    if (offscreenInFlightCount > 0 || offscreenCreating || offscreenClosing) return;
+    const offscreenApi = chrome.offscreen as unknown as
+      | { closeDocument?: () => Promise<void> }
+      | undefined;
+    if (typeof offscreenApi?.closeDocument === "function") {
+      offscreenClosing = offscreenApi
+        .closeDocument()
+        .catch(() => undefined)
+        .finally(() => {
+          offscreenClosing = null;
+        });
+    }
+  }, OFFSCREEN_IDLE_CLOSE_MS);
+}
 
 export async function ensureOffscreenDocument(): Promise<void> {
+  clearOffscreenIdleTimer();
+  if (offscreenClosing) {
+    await offscreenClosing;
+  }
   const offscreenUrl = chrome.runtime.getURL(OFFSCREEN_PATH);
   const runtimeAny = chrome.runtime as unknown as {
     getContexts?: (filter: {
@@ -174,6 +212,7 @@ export async function ensureOffscreenDocument(): Promise<void> {
         justification:
           "Run local RT-DETR manga text detection, Canvas rendering, and IndexedDB caching.",
       });
+      offscreenJustCreated = true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (!msg.toLowerCase().includes("only a single offscreen")) {
@@ -185,6 +224,46 @@ export async function ensureOffscreenDocument(): Promise<void> {
   });
 
   await offscreenCreating;
+}
+
+const OFFSCREEN_TRANSIENT_ERR_RE =
+  /receiving end does not exist|could not establish connection|message port closed/i;
+
+async function sendOffscreenMessage<T>(
+  payload: Record<string, unknown>,
+): Promise<T | undefined> {
+  offscreenInFlightCount++;
+  clearOffscreenIdleTimer();
+  try {
+    await ensureOffscreenDocument();
+    const maxAttempts = offscreenJustCreated ? 3 : 2;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        const res = (await chrome.runtime.sendMessage(payload)) as T | undefined;
+        if (res === undefined && attempt + 1 < maxAttempts) {
+          await new Promise((r) => setTimeout(r, 120 * (attempt + 1)));
+          await ensureOffscreenDocument();
+          continue;
+        }
+        offscreenJustCreated = false;
+        return res;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (attempt + 1 < maxAttempts && OFFSCREEN_TRANSIENT_ERR_RE.test(msg)) {
+          await new Promise((r) => setTimeout(r, 120 * (attempt + 1)));
+          await ensureOffscreenDocument();
+          continue;
+        }
+        throw err;
+      }
+    }
+    return undefined;
+  } finally {
+    offscreenInFlightCount = Math.max(0, offscreenInFlightCount - 1);
+    if (offscreenInFlightCount === 0) {
+      scheduleOffscreenIdleClose();
+    }
+  }
 }
 
 export interface ResolvedVisionConfig {
@@ -373,7 +452,11 @@ async function installDynamicRefererRule(
 ): Promise<boolean> {
   if (!chrome.declarativeNetRequest?.updateSessionRules) return false;
   try {
-    const imgHost = new URL(imageUrl).hostname;
+    const parsedImg = new URL(imageUrl);
+    if (parsedImg.protocol !== "http:" && parsedImg.protocol !== "https:") {
+      return false;
+    }
+    const imgHost = parsedImg.hostname;
     const refUrl = new URL(pageReferer);
     if (!imgHost || (refUrl.protocol !== "http:" && refUrl.protocol !== "https:")) {
       return false;
@@ -383,8 +466,14 @@ async function installDynamicRefererRule(
     if (!ruleId) {
       ruleId = nextDynamicDnrId++;
       if (nextDynamicDnrId > DYNAMIC_DNR_MAX) nextDynamicDnrId = DYNAMIC_DNR_MIN;
+      const evictedHost = dynamicDnrIdToHost.get(ruleId);
+      if (evictedHost && evictedHost !== imgHost) {
+        dynamicDnrHostMap.delete(evictedHost);
+      }
       dynamicDnrHostMap.set(imgHost, ruleId);
+      dynamicDnrIdToHost.set(ruleId, imgHost);
     }
+    const extId = (chrome.runtime as unknown as { id?: string } | undefined)?.id;
     await chrome.declarativeNetRequest.updateSessionRules({
       removeRuleIds: [ruleId],
       addRules: [
@@ -403,6 +492,7 @@ async function installDynamicRefererRule(
           },
           condition: {
             urlFilter: `||${imgHost}/`,
+            ...(extId ? { initiatorDomains: [extId] } : {}),
             resourceTypes: [
               chrome.declarativeNetRequest.ResourceType.XMLHTTPREQUEST,
               chrome.declarativeNetRequest.ResourceType.IMAGE,
@@ -418,15 +508,91 @@ async function installDynamicRefererRule(
   }
 }
 
-async function blobToDataUrl(blob: Blob): Promise<string> {
+function sniffImageMime(bytes: Uint8Array): string | null {
+  if (bytes.length < 4) return null;
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  // PNG: 89 50 4E 47
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return "image/png";
+  }
+  // GIF: GIF8
+  if (
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38
+  ) {
+    return "image/gif";
+  }
+  // WebP: RIFF....WEBP
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  // BMP: BM
+  if (bytes[0] === 0x42 && bytes[1] === 0x4d) {
+    return "image/bmp";
+  }
+  // AVIF / HEIF: ....ftyp
+  if (
+    bytes.length >= 12 &&
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70
+  ) {
+    return "image/avif";
+  }
+  return null;
+}
+
+async function blobToDataUrl(blob: Blob, headerContentType = ""): Promise<string> {
   const buf = await blob.arrayBuffer();
   const bytes = new Uint8Array(buf);
+  const rawCt = (headerContentType || blob.type || "")
+    .split(";")[0]!
+    .trim()
+    .toLowerCase();
+  const isGenericBinary =
+    !rawCt ||
+    rawCt === "application/octet-stream" ||
+    rawCt === "binary/octet-stream";
+
+  if (!isGenericBinary && !rawCt.startsWith("image/")) {
+    throw new Error(`Non-image response (${rawCt})`);
+  }
+
+  let mime = rawCt.startsWith("image/") ? rawCt : "";
+  if (isGenericBinary) {
+    const sniffed = sniffImageMime(bytes);
+    if (!sniffed) {
+      throw new Error("Response is not a valid image");
+    }
+    mime = sniffed;
+  }
+
   let binary = "";
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
-  const mime = blob.type && blob.type.startsWith("image/") ? blob.type : "image/jpeg";
   return `data:${mime};base64,${btoa(binary)}`;
 }
 
@@ -436,33 +602,81 @@ export async function fetchImageWithAntiHotlink(
 ): Promise<string> {
   if (imageUrl.startsWith("data:image/")) return imageUrl;
 
-  const tryFetch = async (cacheMode: RequestCache = "force-cache") => {
-    const resp = await fetch(imageUrl, {
-      credentials: "include",
-      cache: cacheMode,
-    });
-    return resp;
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(imageUrl);
+  } catch {
+    throw new Error("Invalid image URL");
+  }
+  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+    throw new Error(`Unsupported image URL protocol: ${parsedUrl.protocol}`);
+  }
+
+  const fetchWithTimeout = async (
+    cacheMode: RequestCache = "force-cache",
+  ): Promise<{ resp: Response; clear: () => void }> => {
+    const ctrl = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      try {
+        ctrl.abort();
+      } catch {
+        // ignore
+      }
+    }, IMAGE_FETCH_TIMEOUT_MS);
+    const clear = () => clearTimeout(timer);
+    try {
+      const resp = await fetch(imageUrl, {
+        credentials: "include",
+        cache: cacheMode,
+        signal: ctrl.signal,
+      });
+      return { resp, clear };
+    } catch (err) {
+      clear();
+      if (timedOut) {
+        throw new Error(`Image fetch timed out (${IMAGE_FETCH_TIMEOUT_MS / 1000}s)`);
+      }
+      throw err;
+    }
   };
 
-  let resp = await tryFetch("force-cache");
-  if ((resp.status === 403 || resp.status === 401) && pageReferer) {
-    const installed = await installDynamicRefererRule(imageUrl, pageReferer);
-    if (installed) {
-      void appendByokLog(
-        "info",
-        "manga:dnr",
-        `403/401 self-heal DNR Referer installed for ${new URL(imageUrl).hostname}`,
-      );
-      resp = await tryFetch("reload");
+  let handle = await fetchWithTimeout("force-cache");
+  try {
+    if ((handle.resp.status === 403 || handle.resp.status === 401) && pageReferer) {
+      const installed = await installDynamicRefererRule(imageUrl, pageReferer);
+      if (installed) {
+        handle.clear();
+        void appendByokLog(
+          "info",
+          "manga:dnr",
+          `403/401 self-heal DNR Referer installed for ${parsedUrl.hostname}`,
+        );
+        handle = await fetchWithTimeout("reload");
+      }
     }
-  }
 
-  if (!resp.ok) {
-    throw new Error(`Image fetch failed (${resp.status})`);
+    if (!handle.resp.ok) {
+      throw new Error(`Image fetch failed (${handle.resp.status})`);
+    }
+    const headerCt = handle.resp.headers?.get?.("content-type") || "";
+    const normalizedCt = headerCt.split(";")[0]!.trim().toLowerCase();
+    if (
+      normalizedCt &&
+      !normalizedCt.startsWith("image/") &&
+      normalizedCt !== "application/octet-stream" &&
+      normalizedCt !== "binary/octet-stream"
+    ) {
+      throw new Error(`Non-image response (${normalizedCt})`);
+    }
+
+    const blob = await handle.resp.blob();
+    if (!blob.size) throw new Error("Empty image response");
+    return await blobToDataUrl(blob, headerCt);
+  } finally {
+    handle.clear();
   }
-  const blob = await resp.blob();
-  if (!blob.size) throw new Error("Empty image response");
-  return blobToDataUrl(blob);
 }
 
 let contextMenuRegisterChain: Promise<void> = Promise.resolve();
@@ -560,6 +774,9 @@ export function registerMangaBackgroundHandlers(): void {
           }
 
           let imageDataUrl = String(raw.imageDataUrl || "");
+          if (imageDataUrl && !imageDataUrl.startsWith("data:image/")) {
+            imageDataUrl = "";
+          }
           const imageUrl = String(raw.imageUrl || "");
           const pageReferer =
             String(raw.pageUrl || "") || sender.tab?.url || "";
@@ -606,8 +823,7 @@ export function registerMangaBackgroundHandlers(): void {
               return { ok: false, error: "缺少有效图片数据" };
             }
 
-            await ensureOffscreenDocument();
-            const res = (await chrome.runtime.sendMessage({
+            const res = await sendOffscreenMessage<BgMangaTranslateResult>({
               type: "byok_offscreen_translate_manga",
               imageDataUrl,
               visionCfg,
@@ -617,7 +833,7 @@ export function registerMangaBackgroundHandlers(): void {
                 pageOrder:
                   typeof raw.pageOrder === "number" ? raw.pageOrder : -1,
               },
-            })) as BgMangaTranslateResult | undefined;
+            });
             const finalRes =
               res ?? { ok: false, error: "Offscreen returned empty response" };
             if (cacheKey) {
@@ -652,11 +868,14 @@ export function registerMangaBackgroundHandlers(): void {
       purgeBgMangaMemoryCache(maxAgeMs);
       void (async () => {
         try {
-          await ensureOffscreenDocument();
-          const res = (await chrome.runtime.sendMessage({
+          const res = await sendOffscreenMessage<{
+            ok?: boolean;
+            removed?: number;
+            error?: string;
+          }>({
             type: "byok_offscreen_purge_manga_cache",
             maxAgeMs,
-          })) as { ok?: boolean; removed?: number; error?: string } | undefined;
+          });
 
           // Notify open tabs to drop in-page translated image caches
           const tabs = await browser.tabs.query({}).catch(() => []);
@@ -687,7 +906,17 @@ export function registerMangaBackgroundHandlers(): void {
       return true;
     }
 
+    const isExtensionPageSender = (): boolean => {
+      const extPrefix = chrome.runtime.getURL("");
+      const senderUrl = (sender as { url?: string } | undefined)?.url;
+      return Boolean(senderUrl && extPrefix && senderUrl.startsWith(extPrefix));
+    };
+
     if (type === "byok_debug_log") {
+      if (!isExtensionPageSender()) {
+        sendResponse({ ok: false, error: "Forbidden" });
+        return false;
+      }
       const entry = raw.entry as
         | { level?: "info" | "warn" | "error"; tag?: string; msg?: string }
         | undefined;
@@ -703,16 +932,28 @@ export function registerMangaBackgroundHandlers(): void {
     }
 
     if (type === "byok_debug_get") {
+      if (!isExtensionPageSender()) {
+        sendResponse({ ok: false, error: "Forbidden" });
+        return false;
+      }
       void getByokLogs().then((data) => sendResponse({ ok: true, ...data }));
       return true;
     }
 
     if (type === "byok_debug_clear") {
+      if (!isExtensionPageSender()) {
+        sendResponse({ ok: false, error: "Forbidden" });
+        return false;
+      }
       void clearByokLogs().then(() => sendResponse({ ok: true }));
       return true;
     }
 
     if (type === "byok_debug_file_toggle") {
+      if (!isExtensionPageSender()) {
+        sendResponse({ ok: false, error: "Forbidden" });
+        return false;
+      }
       void setByokFileSink(Boolean(raw.enabled)).then((res) =>
         sendResponse(res),
       );
@@ -720,6 +961,10 @@ export function registerMangaBackgroundHandlers(): void {
     }
 
     if (type === "byok_debug_file_probe") {
+      if (!isExtensionPageSender()) {
+        sendResponse({ ok: false, error: "Forbidden" });
+        return false;
+      }
       void probeByokFileSink().then((res) => sendResponse(res));
       return true;
     }

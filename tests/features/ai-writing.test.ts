@@ -104,4 +104,60 @@ describe("AI writing", () => {
     dispose();
     expect(browserMock.listeners.size).toBe(0);
   });
+
+  it("replaces entire contentEditable field when caret is collapsed and shows real error text", async () => {
+    const editable = document.createElement("div");
+    editable.setAttribute("contenteditable", "true");
+    Object.defineProperty(editable, "isContentEditable", {
+      configurable: true,
+      value: true,
+    });
+    editable.textContent = "Original draft text";
+    document.body.append(editable);
+    editable.focus();
+
+    const range = document.createRange();
+    range.setStart(editable.firstChild!, 0);
+    range.collapse(true);
+    const selection = window.getSelection()!;
+    selection.removeAllRanges();
+    selection.addRange(range);
+
+    const assistant: AssistantClient = {
+      complete: vi
+        .fn()
+        .mockRejectedValueOnce(new Error("429 Rate Limit"))
+        .mockResolvedValueOnce("Polished draft text"),
+    };
+
+    const close1 = openAiWritingModal(context(), assistant);
+    // Re-focus editable with collapsed caret and open again -> cleans up previous modal
+    editable.focus();
+    const range2 = document.createRange();
+    range2.setStart(editable.firstChild!, 0);
+    range2.collapse(true);
+    selection.removeAllRanges();
+    selection.addRange(range2);
+    const close2 = openAiWritingModal(context(), assistant);
+    expect(document.querySelectorAll('[data-imt="ai-writing"]')).toHaveLength(1);
+
+    const shadow = document.querySelector<HTMLElement>('[data-imt="ai-writing"]')!
+      .shadowRoot!;
+    shadow.querySelector<HTMLButtonElement>('[data-command="run"]')!.click();
+    await vi.waitFor(() =>
+      expect(shadow.querySelector(".status")!.textContent).toBe("429 Rate Limit"),
+    );
+
+    shadow.querySelector<HTMLButtonElement>('[data-command="run"]')!.click();
+    await vi.waitFor(() =>
+      expect(shadow.querySelector(".result")!.textContent).toContain(
+        "Polished draft text",
+      ),
+    );
+    shadow.querySelector<HTMLButtonElement>('[data-command="insert"]')!.click();
+    expect(editable.textContent).toBe("Polished draft text");
+
+    close1();
+    close2();
+  });
 });

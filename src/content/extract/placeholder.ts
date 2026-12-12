@@ -64,6 +64,37 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+function escapeLiteralTokens(value: string, style: PlaceholderStyle): string {
+  const matcher = new RegExp(
+    `${escapeRegExp(style.open)}(\\\\*)(\\/?\\d+)${escapeRegExp(style.close)}`,
+    "g",
+  );
+  return value.replace(
+    matcher,
+    (_full, slashes: string, inner: string) =>
+      `${style.open}${slashes}\\${inner}${style.close}`,
+  );
+}
+
+function unescapeLiteralTokens(value: string, style: PlaceholderStyle): string {
+  const matcher = new RegExp(
+    `${escapeRegExp(style.open)}(\\\\+)(\\/?\\d+)${escapeRegExp(style.close)}`,
+    "g",
+  );
+  return value.replace(
+    matcher,
+    (_full, slashes: string, inner: string) =>
+      `${style.open}${slashes.slice(1)}${inner}${style.close}`,
+  );
+}
+
+function stripDuplicateIds(element: Element): void {
+  element.removeAttribute("id");
+  for (const descendant of element.querySelectorAll("[id]")) {
+    descendant.removeAttribute("id");
+  }
+}
+
 /** Encode rich inline nodes for translation. */
 export function encode(
   nodes: readonly Node[],
@@ -75,13 +106,18 @@ export function encode(
 
   const placeholders = new Map<string, Element>();
   let nextId = 1;
+  const parts: Array<{ kind: "text" | "token"; value: string }> = [];
 
-  const encodeNode = (node: Node): string => {
-    if (node.nodeType === 3) return node.nodeValue ?? "";
+  const encodeNode = (node: Node): void => {
+    if (node.nodeType === 3) {
+      const value = node.nodeValue ?? "";
+      if (value) parts.push({ kind: "text", value });
+      return;
+    }
 
     if (node.nodeType === 1) {
       const element = node as Element;
-      if (shouldSkip(element)) return "";
+      if (shouldSkip(element)) return;
 
       const id = String(nextId++);
       placeholders.set(id, element);
@@ -91,23 +127,43 @@ export function encode(
         isStayOriginal(element)
       ) {
         encodedStandaloneElements.add(element);
-        return opening;
+        parts.push({ kind: "token", value: opening });
+        return;
       }
       encodedStandaloneElements.delete(element);
 
-      const content = Array.from(element.childNodes, encodeNode).join("");
-      return `${opening}${content}${placeholderToken(`/${id}`, style)}`;
+      parts.push({ kind: "token", value: opening });
+      for (const child of Array.from(element.childNodes)) {
+        encodeNode(child);
+      }
+      parts.push({ kind: "token", value: placeholderToken(`/${id}`, style) });
+      return;
     }
 
     if (node.nodeType === 11) {
-      return Array.from(node.childNodes, encodeNode).join("");
+      for (const child of Array.from(node.childNodes)) {
+        encodeNode(child);
+      }
     }
-
-    return "";
   };
 
+  for (const node of nodes) {
+    encodeNode(node);
+  }
+
+  // Only escape literal {digits} tokens when inline placeholders exist; plain text
+  // without placeholders passes through untouched so MT engines never mangle `{\0}`.
+  const shouldEscapeLiterals = placeholders.size > 0;
+  const text = parts
+    .map((part) =>
+      shouldEscapeLiterals && part.kind === "text"
+        ? escapeLiteralTokens(part.value, style)
+        : part.value,
+    )
+    .join("");
+
   return {
-    text: nodes.map(encodeNode).join(""),
+    text,
     placeholders,
   };
 }
@@ -153,7 +209,17 @@ export function decode(
   const currentParent = (): Node =>
     frames.at(-1)?.element ?? frames.at(-1)?.parent ?? fragment;
   const appendText = (value: string): void => {
-    if (value) currentParent().appendChild(ownerDocument.createTextNode(value));
+    if (!value) return;
+    const finalText =
+      placeholders.size > 0 ? unescapeLiteralTokens(value, style) : value;
+    if (finalText) {
+      currentParent().appendChild(ownerDocument.createTextNode(finalText));
+    }
+  };
+  const appendLiteral = (value: string): void => {
+    if (value) {
+      currentParent().appendChild(ownerDocument.createTextNode(value));
+    }
   };
 
   let cursor = 0;
@@ -167,6 +233,10 @@ export function decode(
 
     if (reference.startsWith("/")) {
       const id = reference.slice(1);
+      if (!placeholders.has(id)) {
+        appendLiteral(match[0]);
+        continue;
+      }
       let frameIndex = -1;
       for (let index = frames.length - 1; index >= 0; index -= 1) {
         if (frames[index]?.id === id) {
@@ -176,9 +246,7 @@ export function decode(
       }
 
       if (frameIndex < 0) {
-        if (placeholders.has(id)) {
-          console.warn(`[imt] Dropped unmatched closing placeholder ${id}`);
-        }
+        console.warn(`[imt] Dropped unmatched closing placeholder ${id}`);
         continue;
       }
 
@@ -197,7 +265,11 @@ export function decode(
     }
 
     const source = placeholders.get(reference);
-    if (!source || used.has(reference)) {
+    if (!source) {
+      appendLiteral(match[0]);
+      continue;
+    }
+    if (used.has(reference)) {
       frames.push({ id: reference, parent: currentParent(), ignored: true });
       continue;
     }
@@ -207,11 +279,14 @@ export function decode(
       VOID_TAGS.has(source.tagName.toUpperCase()) ||
       encodedStandaloneElements.has(source)
     ) {
-      currentParent().appendChild(source.cloneNode(true));
+      const clone = source.cloneNode(true) as Element;
+      stripDuplicateIds(clone);
+      currentParent().appendChild(clone);
       continue;
     }
 
     const clone = source.cloneNode(false) as Element;
+    clone.removeAttribute("id");
     const parent = currentParent();
     parent.appendChild(clone);
     frames.push({ id: reference, element: clone, parent });

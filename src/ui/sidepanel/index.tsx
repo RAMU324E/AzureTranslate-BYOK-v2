@@ -63,6 +63,8 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
   const [status, setStatus] = useState<string>();
 
   const tabIdRef = useRef<number>();
+  const windowIdRef = useRef<number>();
+  const selfTabIdRef = useRef<number>();
   const pushedSelectionRef = useRef("");
   const copyTimerRef = useRef<number>();
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -89,9 +91,24 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
     const refreshActiveTab = async (): Promise<void> => {
       const seq = ++refreshSeq;
       try {
-        const tab = await activeBrowserTab();
+        const selfTab = await (
+          browser.tabs as unknown as {
+            getCurrent?: () => Promise<{ id?: number; windowId?: number } | undefined>;
+          }
+        ).getCurrent?.().catch(() => undefined);
+        if (!disposed && selfTab?.id !== undefined) {
+          selfTabIdRef.current = selfTab.id;
+        }
+        if (!disposed && selfTab?.windowId !== undefined) {
+          windowIdRef.current = selfTab.windowId;
+        }
+
+        const resolved = await resolveTargetBrowserTab(selfTab?.id);
         if (!disposed && seq === refreshSeq) {
-          tabIdRef.current = tab.id;
+          tabIdRef.current = resolved.id;
+          if (resolved.windowId !== undefined) {
+            windowIdRef.current = resolved.windowId;
+          }
         }
       } catch {
         // Ignore transient tab query errors.
@@ -105,7 +122,23 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
       setHistoryReady(true);
     });
 
-    const onActivated = (activeInfo: { tabId: number }): void => {
+    const onActivated = (activeInfo: {
+      tabId: number;
+      windowId?: number;
+    }): void => {
+      if (
+        windowIdRef.current !== undefined &&
+        activeInfo.windowId !== undefined &&
+        activeInfo.windowId !== windowIdRef.current
+      ) {
+        return;
+      }
+      if (
+        selfTabIdRef.current !== undefined &&
+        activeInfo.tabId === selfTabIdRef.current
+      ) {
+        return;
+      }
       ++refreshSeq;
       if (!disposed) {
         tabIdRef.current = activeInfo.tabId;
@@ -145,10 +178,15 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
     };
   }, []);
 
+  const historyLimit = config?.sidePanel.historyLimit;
   useEffect(() => {
-    if (!historyReady || !config) return;
-    void saveHistory(history.slice(0, config.sidePanel.historyLimit));
-  }, [config, history, historyReady]);
+    if (!historyReady || historyLimit === undefined) return;
+    if (history.length > historyLimit) {
+      const trimmed = history.slice(0, historyLimit);
+      setHistory(trimmed);
+      void saveHistory(trimmed);
+    }
+  }, [history, historyLimit, historyReady]);
 
   if (!config) {
     return (
@@ -214,19 +252,23 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
         setOutput,
       );
       setOutput(translation);
-      setHistory((items) => [
-        {
-          source: trimmed,
-          translation,
-          from: config.sourceLanguage,
-          to: targetLanguage,
-          service,
-          createdAt: Date.now(),
-        },
-        ...items,
-      ]);
-    } catch {
-      setStatus(t("common.failed"));
+      setHistory((items) => {
+        const next = [
+          {
+            source: trimmed,
+            translation,
+            from: config.sourceLanguage,
+            to: targetLanguage,
+            service,
+            createdAt: Date.now(),
+          },
+          ...items,
+        ].slice(0, config.sidePanel.historyLimit);
+        void saveHistory(next);
+        return next;
+      });
+    } catch (cause) {
+      setStatus(formatErrorMessage(cause));
     } finally {
       setWorking(false);
     }
@@ -268,9 +310,9 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
           setMessages([...prior, { role: "assistant", content: partial }]),
       );
       setMessages([...prior, { role: "assistant", content: response }]);
-    } catch {
+    } catch (cause) {
       setMessages(prior);
-      setStatus(t("common.failed"));
+      setStatus(formatErrorMessage(cause));
     } finally {
       setWorking(false);
     }
@@ -370,9 +412,11 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
 
       <nav class="side-tabs" role="tablist">
         <button
+          id="side-tab-translate"
           type="button"
           role="tab"
           aria-selected={activeTab === "translate"}
+          aria-controls="side-panel-translate"
           onClick={() => {
             setActiveTab("translate");
             setStatus(undefined);
@@ -381,9 +425,11 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
           {t("side.textTab")}
         </button>
         <button
+          id="side-tab-chat"
           type="button"
           role="tab"
           aria-selected={activeTab === "chat"}
+          aria-controls="side-panel-chat"
           onClick={() => {
             setActiveTab("chat");
             setStatus(undefined);
@@ -448,7 +494,12 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
       )}
 
       {activeTab === "translate" && (
-        <section class="side-translate-panel" aria-label={t("side.textTab")}>
+        <section
+          id="side-panel-translate"
+          role="tabpanel"
+          aria-labelledby="side-tab-translate"
+          class="side-translate-panel"
+        >
           <div class="side-composer-card">
             <textarea
               aria-label={t("side.sourceText")}
@@ -521,7 +572,10 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
                 <button
                   type="button"
                   class="side-link-btn"
-                  onClick={() => setHistory([])}
+                  onClick={() => {
+                    setHistory([]);
+                    void saveHistory([]);
+                  }}
                 >
                   {t("side.clearHistory")}
                 </button>
@@ -553,7 +607,12 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
       )}
 
       {activeTab === "chat" && (
-        <section class="side-chat" aria-label={t("side.chatTab")}>
+        <section
+          id="side-panel-chat"
+          role="tabpanel"
+          aria-labelledby="side-tab-chat"
+          class="side-chat"
+        >
           <div
             ref={messagesEndRef}
             class="side-messages"
@@ -643,9 +702,73 @@ export function SidePanel({ assistant }: SidePanelProps): preact.JSX.Element {
   );
 }
 
-async function activeBrowserTab(): Promise<{ id?: number }> {
-  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
-  return { id: tab?.id };
+function readSourceTabIdFromQuery(): number | undefined {
+  try {
+    const raw = new URLSearchParams(window.location.search).get("sourceTabId");
+    if (!raw) return undefined;
+    const parsed = Number(raw);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isExtensionTabUrl(url: string | undefined): boolean {
+  if (!url) return false;
+  return (
+    url.startsWith("chrome-extension://") ||
+    url.startsWith("moz-extension://") ||
+    url.startsWith("extension://")
+  );
+}
+
+function formatErrorMessage(cause: unknown): string {
+  if (cause instanceof Error && cause.message.trim()) {
+    return cause.message.trim();
+  }
+  if (typeof cause === "string" && cause.trim()) {
+    return cause.trim();
+  }
+  return t("common.failed");
+}
+
+async function resolveTargetBrowserTab(
+  selfTabId?: number,
+): Promise<{ id?: number; windowId?: number }> {
+  const querySourceTabId = readSourceTabIdFromQuery();
+  const [activeTab] = await browser.tabs.query({
+    active: true,
+    currentWindow: true,
+  });
+  const activeWindowId = activeTab?.windowId;
+
+  if (querySourceTabId !== undefined) {
+    return { id: querySourceTabId, windowId: activeWindowId };
+  }
+
+  if (
+    activeTab?.id !== undefined &&
+    activeTab.id !== selfTabId &&
+    !isExtensionTabUrl(activeTab.url)
+  ) {
+    return { id: activeTab.id, windowId: activeWindowId };
+  }
+
+  // Fallback when opened as a standalone extension tab (e.g. mobile browsers):
+  // pick the most recently accessed non-extension tab in the current window.
+  const windowTabs = await browser.tabs.query({ currentWindow: true });
+  const candidates = windowTabs.filter(
+    (tab) =>
+      tab.id !== undefined &&
+      tab.id !== selfTabId &&
+      !isExtensionTabUrl(tab.url),
+  );
+  if (candidates.length === 0) {
+    return { id: activeTab?.id, windowId: activeWindowId };
+  }
+  candidates.sort((a, b) => (b.lastAccessed ?? 0) - (a.lastAccessed ?? 0));
+  const best = candidates[0]!;
+  return { id: best.id, windowId: best.windowId ?? activeWindowId };
 }
 
 async function readSelection(tabId: number): Promise<string> {

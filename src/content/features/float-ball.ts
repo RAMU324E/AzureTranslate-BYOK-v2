@@ -125,10 +125,16 @@ function isPosition(value: unknown): value is FloatBallPosition {
   return Number.isFinite(candidate.x) && Number.isFinite(candidate.y);
 }
 
-function clampPosition(position: FloatBallPosition): FloatBallPosition {
+function clampPosition(
+  position: FloatBallPosition,
+  width = 36,
+  height = 36,
+): FloatBallPosition {
+  const w = width > 0 ? width : 36;
+  const h = height > 0 ? height : 36;
   return {
-    x: Math.max(0, Math.min(window.innerWidth - 36, position.x)),
-    y: Math.max(0, Math.min(window.innerHeight - 36, position.y)),
+    x: Math.max(0, Math.min(Math.max(0, window.innerWidth - w), position.x)),
+    y: Math.max(0, Math.min(Math.max(0, window.innerHeight - h), position.y)),
   };
 }
 
@@ -301,25 +307,6 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
         cursor: pointer;
         touch-action: manipulation;
       }
-      @media (pointer: coarse) {
-        .dock {
-          width: 40px;
-          padding: 5px 4px;
-          opacity: 0.88;
-        }
-        .ball,
-        .m-btn {
-          width: 32px;
-          height: 32px;
-        }
-        .menu {
-          min-width: 176px;
-        }
-        .menu button {
-          min-height: 38px;
-          font-size: 13.5px;
-        }
-      }
       .ball:hover,
       .ball:focus-visible,
       .m-btn:hover,
@@ -407,6 +394,9 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
         top: 50%;
         transform: translateY(-50%);
         min-width: 136px;
+        max-height: calc(100vh - 24px);
+        overflow-y: auto;
+        box-sizing: border-box;
         padding: 4px;
         border: 1px solid var(--fb-border);
         border-radius: 8px;
@@ -457,6 +447,37 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
         height: 1px;
         margin: 3px 6px;
         background: var(--fb-divider);
+      }
+      @media (pointer: coarse) {
+        .dock {
+          width: 40px;
+          padding: 5px 4px;
+          opacity: 0.88;
+        }
+        .ball,
+        .m-btn {
+          width: 32px;
+          height: 32px;
+        }
+        .m-badge {
+          right: 44px;
+        }
+        :host([data-side="left"]) .m-badge {
+          left: 44px;
+          right: auto;
+        }
+        .menu {
+          right: 44px;
+          min-width: 176px;
+        }
+        :host([data-side="left"]) .menu {
+          left: 44px;
+          right: auto;
+        }
+        .menu button {
+          min-height: 38px;
+          font-size: 13.5px;
+        }
       }
       @keyframes fbTerracottaPulse {
         0%, 100% { box-shadow: 0 0 0 1px var(--fb-accent-ring); }
@@ -715,6 +736,23 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     }
   };
 
+  const positionMenu = (): void => {
+    menu.style.top = "50%";
+    menu.style.transform = "translateY(-50%)";
+    const viewportHeight = window.innerHeight;
+    if (!viewportHeight) return;
+    const wrapRect = wrap.getBoundingClientRect();
+    const menuRect = menu.getBoundingClientRect();
+    if (menuRect.height <= 0) return;
+    const margin = 12;
+    const desiredTop =
+      wrapRect.top + wrapRect.height / 2 - menuRect.height / 2;
+    const maxTop = Math.max(margin, viewportHeight - margin - menuRect.height);
+    const clampedTop = Math.max(margin, Math.min(maxTop, desiredTop));
+    menu.style.top = `${Math.round(clampedTop - wrapRect.top)}px`;
+    menu.style.transform = "none";
+  };
+
   const openMenu = (): void => {
     cancelCloseTimer();
     if (drag?.moved) return;
@@ -722,6 +760,7 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     syncMenuLabels();
     menu.hidden = false;
     button.setAttribute("aria-expanded", "true");
+    positionMenu();
     syncDockActive();
   };
 
@@ -750,7 +789,8 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
   };
 
   let longPressTimer: ReturnType<typeof setTimeout> | undefined;
-  let lastSavedPosition: FloatBallPosition | undefined;
+  let anchorPosition: FloatBallPosition | undefined;
+  let lastTouchAt = 0;
 
   const cancelLongPress = (): void => {
     if (longPressTimer !== undefined) {
@@ -759,20 +799,44 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     }
   };
 
-  const setPosition = (position: FloatBallPosition): void => {
-    const clamped = clampPosition(position);
-    lastSavedPosition = clamped;
+  const getDockRect = (): DOMRect => {
+    const hostRect = host.getBoundingClientRect();
+    if (hostRect.width > 0 || hostRect.height > 0) return hostRect;
+    return button.getBoundingClientRect();
+  };
+
+  const clampHostPosition = (position: FloatBallPosition): FloatBallPosition => {
+    const rect = getDockRect();
+    return clampPosition(position, rect.width || 36, rect.height || 36);
+  };
+
+  const applyPosition = (
+    position: FloatBallPosition,
+    updateAnchor = true,
+  ): FloatBallPosition => {
+    const clamped = clampHostPosition(position);
+    if (updateAnchor) {
+      anchorPosition = { x: position.x, y: position.y };
+    }
     host.style.left = `${clamped.x}px`;
     host.style.top = `${clamped.y}px`;
     host.style.right = "auto";
     host.style.transform = "none";
     host.dataset.positioned = "true";
-    host.dataset.side = clamped.x < window.innerWidth / 2 ? "left" : "right";
+    const rect = getDockRect();
+    const centerX = clamped.x + (rect.width || 36) / 2;
+    host.dataset.side = centerX < window.innerWidth / 2 ? "left" : "right";
+    return clamped;
   };
 
   const onViewportResize = (): void => {
-    if (disposed || !lastSavedPosition) return;
-    setPosition(lastSavedPosition);
+    if (disposed) return;
+    if (anchorPosition) {
+      applyPosition(anchorPosition, false);
+    }
+    if (!menu.hidden) {
+      positionMenu();
+    }
   };
 
   void browser.storage.local
@@ -780,7 +844,7 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     .then((stored) => {
       const position = stored[FLOAT_BALL_POSITION_KEY];
       if (!disposed && !positionTouched && isPosition(position)) {
-        setPosition(position);
+        applyPosition(position, true);
       }
     })
     .catch(() => undefined);
@@ -789,9 +853,12 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
 
   const onPointerDown = (event: PointerEvent): void => {
     if (event.button !== 0) return;
+    if (event.pointerType === "touch") {
+      lastTouchAt = Date.now();
+    }
     suppressClick = false;
     positionTouched = true;
-    const rect = button.getBoundingClientRect();
+    const rect = getDockRect();
     drag = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -823,10 +890,15 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
       drag.moved = true;
       closeMenu();
     }
-    if (drag.moved) setPosition({ x: drag.left + dx, y: drag.top + dy });
+    if (drag.moved) {
+      applyPosition({ x: drag.left + dx, y: drag.top + dy }, false);
+    }
   };
 
   const onPointerUp = (event: PointerEvent): void => {
+    if (event.pointerType === "touch") {
+      lastTouchAt = Date.now();
+    }
     if (!drag || drag.pointerId !== event.pointerId) return;
     cancelLongPress();
     const completedDrag = drag;
@@ -837,8 +909,8 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     suppressClick = true;
     const left = completedDrag.left + event.clientX - completedDrag.startX;
     const top = completedDrag.top + event.clientY - completedDrag.startY;
-    const position = clampPosition({ x: left, y: top });
-    setPosition(position);
+    const position = clampHostPosition({ x: left, y: top });
+    applyPosition(position, true);
     void browser.storage.local
       .set({ [FLOAT_BALL_POSITION_KEY]: position })
       .catch(() => undefined);
@@ -890,12 +962,32 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     else closeMenu();
   };
 
+  const onTouchInteraction = (): void => {
+    lastTouchAt = Date.now();
+  };
+
   const onMouseEnter = (): void => {
+    if (Date.now() - lastTouchAt < 800) return;
     openMenu();
   };
 
   const onMouseLeave = (): void => {
     scheduleCloseMenu();
+  };
+
+  const onBallKeyDown = (event: KeyboardEvent): void => {
+    if (
+      event.key === "ArrowDown" ||
+      event.key === "ContextMenu" ||
+      (event.key === "F10" && event.shiftKey)
+    ) {
+      event.preventDefault();
+      openMenu();
+      const firstItem = menu.querySelector<HTMLButtonElement>(
+        "button:not([hidden]):not(:disabled)",
+      );
+      firstItem?.focus();
+    }
   };
 
   const onFocusIn = (): void => {
@@ -1067,7 +1159,13 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
-    if (event.key === "Escape") closeMenu();
+    if (event.key === "Escape" && !menu.hidden) {
+      const activeEl = shadow.activeElement;
+      closeMenu();
+      if (activeEl instanceof Node && menu.contains(activeEl)) {
+        button.focus();
+      }
+    }
   };
 
   const onPointerCancel = (): void => {
@@ -1093,7 +1191,10 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
   button.addEventListener("pointerdown", onPointerDown);
   button.addEventListener("click", onClick);
   button.addEventListener("contextmenu", onContextMenu);
+  button.addEventListener("keydown", onBallKeyDown);
   mangaButton.addEventListener("click", onMangaSlotClick);
+  wrap.addEventListener("touchstart", onTouchInteraction, { passive: true });
+  wrap.addEventListener("touchend", onTouchInteraction, { passive: true });
   wrap.addEventListener("mouseenter", onMouseEnter);
   wrap.addEventListener("mouseleave", onMouseLeave);
   wrap.addEventListener("focusin", onFocusIn);
@@ -1124,7 +1225,10 @@ export function init(ctx: FeatureContext): FloatBallDisposer {
     button.removeEventListener("pointerdown", onPointerDown);
     button.removeEventListener("click", onClick);
     button.removeEventListener("contextmenu", onContextMenu);
+    button.removeEventListener("keydown", onBallKeyDown);
     mangaButton.removeEventListener("click", onMangaSlotClick);
+    wrap.removeEventListener("touchstart", onTouchInteraction);
+    wrap.removeEventListener("touchend", onTouchInteraction);
     wrap.removeEventListener("mouseenter", onMouseEnter);
     wrap.removeEventListener("mouseleave", onMouseLeave);
     wrap.removeEventListener("focusin", onFocusIn);

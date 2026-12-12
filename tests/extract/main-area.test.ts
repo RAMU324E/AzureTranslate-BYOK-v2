@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   findMainContent,
@@ -66,5 +66,33 @@ describe("main-area detection", () => {
       </article>`;
     const storyWithInnerH1 = findMainContent(document)!;
     expect(findMainHeadline(document, storyWithInnerH1)).toBeNull();
+  });
+
+  it("scores without cloning DOM subtrees and skips invisible containers", () => {
+    document.body.innerHTML = `
+      <article id="hidden" style="display: none">
+        <p>${"Huge hidden article prose that should not be selected. ".repeat(30)}</p>
+      </article>
+      <article id="visible">
+        <p>${"Visible article prose with sufficient content length. ".repeat(10)}</p>
+      </article>`;
+    const cloneSpy = vi.spyOn(Node.prototype, "cloneNode");
+    try {
+      expect(mainContentScore(document.querySelector("#hidden")!)).toBe(0);
+      expect(findMainContent(document)?.id).toBe("visible");
+      expect(cloneSpy).not.toHaveBeenCalled();
+
+      // Empty <a> elements must not decrement linkTextLen below previous link lengths.
+      document.body.innerHTML = `
+        <article id="with-empty-links">
+          <a href="#1">Link one</a><a href="#2"></a><a href="#3">   </a>
+          <p>${"Substantial prose paragraph following links. ".repeat(10)}</p>
+        </article>`;
+      expect(
+        mainContentScore(document.querySelector("#with-empty-links")!),
+      ).toBeGreaterThan(0);
+    } finally {
+      cloneSpy.mockRestore();
+    }
   });
 });

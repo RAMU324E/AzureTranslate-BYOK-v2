@@ -119,6 +119,20 @@ function hasTag(element: Element, tags: readonly string[]): boolean {
   return tags.some((tag) => tag.toUpperCase() === tagName);
 }
 
+function parentElementCrossingShadow(element: Element): Element | null {
+  if (element.parentElement) return element.parentElement;
+  const root = element.getRootNode();
+  if (root.nodeType === 11 && "host" in root) {
+    return (root as ShadowRoot).host;
+  }
+  return null;
+}
+
+function isContentEditableElement(element: Element): boolean {
+  const value = element.getAttribute("contenteditable");
+  return value !== null && value.toLowerCase() !== "false";
+}
+
 function isVisible(element: Element): boolean {
   let isContents =
     (element as HTMLElement).style?.display?.toLowerCase() === "contents";
@@ -138,14 +152,10 @@ function isVisible(element: Element): boolean {
   // even though their children render normally (e.g. BBC News / Tailwind grids).
   if (!isContents && typeof checkVisibility === "function") {
     try {
-      if (
-        !checkVisibility.call(element, {
-          checkOpacity: true,
-          checkVisibilityCSS: true,
-        })
-      ) {
-        return false;
-      }
+      return checkVisibility.call(element, {
+        checkOpacity: true,
+        checkVisibilityCSS: true,
+      });
     } catch {
       // Older browsers and jsdom use the computed-style fallback below.
     }
@@ -182,7 +192,7 @@ function isVisible(element: Element): boolean {
       // A detached jsdom node may not have a usable Window.
     }
 
-    current = current.parentElement;
+    current = parentElementCrossingShadow(current);
   }
 
   return true;
@@ -197,12 +207,12 @@ function shouldSkipPreLikeElement(element: Element, rule: Rule): boolean {
       current.tagName.toUpperCase() === "IFRAME" ||
       matchesAny(current, rule.excludeSelectors ?? []) ||
       matchesExcludeSelectorRegex(current, rule.excludeSelectorsRegexes) ||
-      current.hasAttribute("contenteditable") ||
+      isContentEditableElement(current) ||
       current.hasAttribute("data-imt")
     ) {
       return true;
     }
-    current = current.parentElement;
+    current = parentElementCrossingShadow(current);
   }
 
   return false;
@@ -218,12 +228,12 @@ function shouldSkipElement(element: Element, rule: Rule): boolean {
       hasTag(current, rule.excludeTags ?? []) ||
       matchesAny(current, rule.excludeSelectors ?? []) ||
       matchesExcludeSelectorRegex(current, rule.excludeSelectorsRegexes) ||
-      current.hasAttribute("contenteditable") ||
+      isContentEditableElement(current) ||
       current.hasAttribute("data-imt")
     ) {
       return true;
     }
-    current = current.parentElement;
+    current = parentElementCrossingShadow(current);
   }
 
   return false;
@@ -240,13 +250,27 @@ function isAtomic(element: Element, rule: Rule): boolean {
   return matchesAny(element, rule.atomicBlockSelectors ?? []);
 }
 
-function containsBlockDescendant(element: Element, rule: Rule): boolean {
-  if (element.children.length === 0) return false;
+function containsBlockDescendant(
+  element: Element,
+  rule: Rule,
+  memo?: Map<Element, boolean>,
+): boolean {
+  const cached = memo?.get(element);
+  if (cached !== undefined) return cached;
+  if (element.children.length === 0) {
+    memo?.set(element, false);
+    return false;
+  }
   for (const child of Array.from(element.children)) {
-    if (isBlockElement(child, rule) || containsBlockDescendant(child, rule)) {
+    if (
+      isBlockElement(child, rule) ||
+      containsBlockDescendant(child, rule, memo)
+    ) {
+      memo?.set(element, true);
       return true;
     }
   }
+  memo?.set(element, false);
   return false;
 }
 
@@ -351,18 +375,51 @@ function splitAtBreaks(nodes: readonly Node[]): Node[][] {
   return groups;
 }
 
+const stableContainerTextIds = new WeakMap<Element, Map<string, string>>();
+
 /** Extract independently translatable paragraphs from a DOM subtree. */
 export function extractParagraphs(root: Node, rule: Rule): Paragraph[] {
   const paragraphs: Paragraph[] = [];
   const idCounts = new Map<string, number>();
+  const containerCounts = new Map<Element, number>();
+  const blockDescendantMemo = new Map<Element, boolean>();
   const minimumLength = rule.paragraphMinTextCount ?? 2;
   const advancedRule = rule as AdvancedPageRule;
 
   const paragraphId = (container: Element, text: string): string => {
+    const containerOccurrence = (containerCounts.get(container) ?? 0) + 1;
+    containerCounts.set(container, containerOccurrence);
+
+    const existingAttr = container.getAttribute("data-imt-id")?.trim();
+    if (existingAttr) {
+      const rememberedMap = stableContainerTextIds.get(container);
+      const remembered = rememberedMap?.get(text);
+      if (remembered && !idCounts.has(remembered)) {
+        idCounts.set(remembered, 1);
+        return remembered;
+      }
+      if (
+        !rememberedMap &&
+        containerOccurrence === 1 &&
+        !idCounts.has(existingAttr)
+      ) {
+        idCounts.set(existingAttr, 1);
+        stableContainerTextIds.set(container, new Map([[text, existingAttr]]));
+        return existingAttr;
+      }
+    }
+
     const baseId = `imt-${stableHash(`${elementPath(container)}\0${text}`)}`;
     const occurrence = (idCounts.get(baseId) ?? 0) + 1;
     idCounts.set(baseId, occurrence);
-    return occurrence === 1 ? baseId : `${baseId}-${occurrence}`;
+    const id = occurrence === 1 ? baseId : `${baseId}-${occurrence}`;
+    let textMap = stableContainerTextIds.get(container);
+    if (!textMap) {
+      textMap = new Map();
+      stableContainerTextIds.set(container, textMap);
+    }
+    textMap.set(text, id);
+    return id;
   };
 
   const addParagraph = (container: Element, nodes: readonly Node[]): void => {
@@ -423,14 +480,42 @@ export function extractParagraphs(root: Node, rule: Rule): Paragraph[] {
   const emitRun = (container: Element, nodes: readonly Node[]): void => {
     if (!nodes.length) return;
 
-    const totalLength = plainText(nodes, rule).trim().length;
+    // When a direct child of a ShadowRoot is a single inline element (no bare
+    // sibling text), use that element inside the ShadowRoot as its container
+    // instead of the light-DOM host.
+    let effectiveContainer = container;
+    let effectiveNodes: readonly Node[] = nodes;
+    const firstRoot = nodes[0]?.getRootNode();
+    if (
+      firstRoot &&
+      firstRoot.nodeType === 11 &&
+      "host" in firstRoot &&
+      (firstRoot as ShadowRoot).host === container
+    ) {
+      const meaningful = nodes.filter(
+        (n) =>
+          n.nodeType === 1 ||
+          (n.nodeType === 3 && Boolean((n.nodeValue ?? "").trim())),
+      );
+      if (
+        meaningful.length === 1 &&
+        meaningful[0]?.nodeType === 1 &&
+        !isStayOriginal(meaningful[0] as Element, rule) &&
+        !isBreak(meaningful[0]!)
+      ) {
+        effectiveContainer = meaningful[0] as Element;
+        effectiveNodes = Array.from(effectiveContainer.childNodes);
+      }
+    }
+
+    const totalLength = plainText(effectiveNodes, rule).trim().length;
     const breakLimit = rule.lineBreakMaxTextCount ?? 0;
     const groups =
-      nodes.some(isBreak) && totalLength > breakLimit
-        ? splitAtBreaks(nodes)
-        : [Array.from(nodes)];
+      effectiveNodes.some(isBreak) && totalLength > breakLimit
+        ? splitAtBreaks(effectiveNodes)
+        : [Array.from(effectiveNodes)];
 
-    for (const group of groups) addParagraph(container, group);
+    for (const group of groups) addParagraph(effectiveContainer, group);
   };
 
   const emitAtomic = (element: Element): void => {
@@ -501,7 +586,7 @@ export function extractParagraphs(root: Node, rule: Rule): Paragraph[] {
       }
       if (
         isBlockElement(element, rule) ||
-        containsBlockDescendant(element, rule)
+        containsBlockDescendant(element, rule, blockDescendantMemo)
       ) {
         flush();
         visitElement(element);
@@ -536,7 +621,7 @@ export function extractParagraphs(root: Node, rule: Rule): Paragraph[] {
 
     if (
       isBlockElement(element, rule) ||
-      containsBlockDescendant(element, rule)
+      containsBlockDescendant(element, rule, blockDescendantMemo)
     ) {
       visitChildren(element, element);
     } else {
@@ -583,8 +668,11 @@ export function extractTitle(doc: Document, rule?: Rule): Paragraph | null {
     return null;
   }
 
+  const existingId = container.getAttribute("data-imt-id")?.trim();
   return {
-    id: `imt-${stableHash(`${elementPath(container)}\0${text}`)}`,
+    id:
+      existingId ||
+      `imt-${stableHash(`${elementPath(container)}\0${text}`)}`,
     container,
     nodes: Array.from(container.childNodes),
     text,

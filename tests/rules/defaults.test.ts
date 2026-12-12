@@ -17,7 +17,7 @@ describe("generalRule", () => {
       expect.arrayContaining([
         ".notranslate",
         "[translate='no']",
-        "[contenteditable]",
+        '[contenteditable]:not([contenteditable="false"])',
         "nav",
         "[role='navigation']",
         ".prism-code",

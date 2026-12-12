@@ -17,10 +17,13 @@ function isIgnored(node: Node, excludeSelectors: readonly string[]): boolean {
   if (element.matches("[data-imt]") || element.closest("[data-imt]")) {
     return true;
   }
-  return excludeSelectors.some(
-    (selector) =>
-      element.matches(selector) || element.closest(selector) !== null,
-  );
+  return excludeSelectors.some((selector) => {
+    try {
+      return element.matches(selector) || element.closest(selector) !== null;
+    } catch {
+      return false;
+    }
+  });
 }
 
 /** Observe page changes, excluding extension-owned and configured subtrees. */

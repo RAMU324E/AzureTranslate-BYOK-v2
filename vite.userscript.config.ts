@@ -3,12 +3,12 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
 const USERSCRIPT_HEADER = `// ==UserScript==
-// @name         双语网页翻译
-// @name:en      Bilingual Web Translator
-// @namespace    https://github.com/bilingual-translator
-// @version      0.0.1
-// @description  在网页原文旁显示译文
-// @description:en Show translations beside the original page text
+// @name         译 BYOK — 双语网页翻译
+// @name:en      BYOK Translate — Bilingual Web Translator
+// @namespace    https://github.com/byok-translate
+// @version      0.2.5
+// @description  在网页原文旁显示双语译文
+// @description:en Show bilingual translations beside the original page text
 // @match        http://*/*
 // @match        https://*/*
 // @exclude      *://*/*.pdf*
@@ -17,9 +17,13 @@ const USERSCRIPT_HEADER = `// ==UserScript==
 // @exclude      *://*/*.ass*
 // @exclude      *://*/*.ssa*
 // @exclude      *://*/*.ttml*
+// @noframes
 // @grant        GM_getValue
 // @grant        GM_setValue
 // @grant        GM_xmlhttpRequest
+// @grant        GM.getValue
+// @grant        GM.setValue
+// @grant        GM.xmlHttpRequest
 // @connect      translate.googleapis.com
 // @run-at       document-idle
 // ==/UserScript==

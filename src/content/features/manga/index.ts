@@ -108,10 +108,33 @@ const CHAPTER_ATTR_FILTER: string[] = [
 
 const imageRecords = new WeakMap<HTMLImageElement, ImageRecord>();
 const PAGE_URL_CACHE_MAX_ENTRIES = 48;
+const PAGE_URL_CACHE_MAX_CHARS = 24 * 1024 * 1024;
 const pageUrlCache = new Map<string, string>();
+let pageUrlCacheChars = 0;
 let cacheGeneration = 0;
 
+interface PersistedComicLoomsExportEntry {
+  key: string;
+  sortKey: number;
+  isComicLooms: true;
+  dataUrl: string;
+}
+
+interface PersistedComicLoomsExportBucket {
+  shadowRoot: ShadowRoot;
+  cacheGen: number;
+  records: Map<string, PersistedComicLoomsExportEntry>;
+}
+
+const persistedComicLoomsExports = new Map<
+  string,
+  PersistedComicLoomsExportBucket
+>();
+
 function getPageUrlCache(url: string): string | undefined {
+  if (!url || (url.startsWith("data:image/") && url.length > 256)) {
+    return undefined;
+  }
   const val = pageUrlCache.get(url);
   if (val !== undefined) {
     pageUrlCache.delete(url);
@@ -121,15 +144,50 @@ function getPageUrlCache(url: string): string | undefined {
 }
 
 function setPageUrlCache(url: string, dataUrl: string): void {
-  if (pageUrlCache.has(url)) {
+  if (!url || !dataUrl) return;
+  if (url.startsWith("data:image/") && url.length > 256) return;
+  if (dataUrl.length > PAGE_URL_CACHE_MAX_CHARS) return;
+  const prev = pageUrlCache.get(url);
+  if (prev !== undefined) {
+    pageUrlCacheChars = Math.max(0, pageUrlCacheChars - prev.length);
     pageUrlCache.delete(url);
   }
   pageUrlCache.set(url, dataUrl);
-  while (pageUrlCache.size > PAGE_URL_CACHE_MAX_ENTRIES) {
+  pageUrlCacheChars += dataUrl.length;
+  while (
+    pageUrlCache.size > PAGE_URL_CACHE_MAX_ENTRIES ||
+    (pageUrlCache.size > 1 && pageUrlCacheChars > PAGE_URL_CACHE_MAX_CHARS)
+  ) {
     const oldest = pageUrlCache.keys().next().value;
     if (oldest === undefined) break;
+    const oldestVal = pageUrlCache.get(oldest);
+    if (oldestVal !== undefined) {
+      pageUrlCacheChars = Math.max(0, pageUrlCacheChars - oldestVal.length);
+    }
     pageUrlCache.delete(oldest);
   }
+}
+
+function clearPageUrlCache(): void {
+  pageUrlCache.clear();
+  pageUrlCacheChars = 0;
+}
+
+function resolveSessionExportMaxChars(): number {
+  if (typeof window === "undefined" || typeof navigator === "undefined") {
+    return 96 * 1024 * 1024;
+  }
+  const isCoarse = Boolean(window.matchMedia?.("(pointer: coarse)")?.matches);
+  const shortSide = Math.min(
+    window.screen?.width || window.innerWidth || 1024,
+    window.screen?.height || window.innerHeight || 1024,
+  );
+  const isMobileUa = /Android|iPhone|iPad|iPod|Mobile/i.test(
+    navigator.userAgent || "",
+  );
+  return isCoarse || isMobileUa || shortSide <= 600
+    ? 32 * 1024 * 1024
+    : 96 * 1024 * 1024;
 }
 
 const AUTO_FOLLOW_STORAGE_KEY = "byok:manga-auto-follow";
@@ -347,9 +405,26 @@ async function readBlobUrlAsDataUrl(blobUrl: string): Promise<string> {
 }
 
 /** Try fast same-origin canvas capture first (for blob:/canvas-readable images), fallback to background anti-hotlink fetch. */
-function tryCaptureDataUrlLocally(img: HTMLImageElement): string {
+export function tryCaptureDataUrlLocally(
+  img: HTMLImageElement,
+  expectedRealUrl?: string,
+): string {
   try {
     const src = img.currentSrc || img.src || "";
+    if (expectedRealUrl) {
+      if (src !== expectedRealUrl) {
+        let sameResolved = false;
+        try {
+          sameResolved =
+            Boolean(src) &&
+            new URL(src, window.location.href).href ===
+              new URL(expectedRealUrl, window.location.href).href;
+        } catch {
+          sameResolved = false;
+        }
+        if (!sameResolved) return "";
+      }
+    }
     if (src.startsWith("data:image/")) return src;
     if (!img.complete || img.naturalWidth < 16 || img.naturalHeight < 16) {
       return "";
@@ -362,13 +437,17 @@ function tryCaptureDataUrlLocally(img: HTMLImageElement): string {
     const c = document.createElement("canvas");
     c.width = img.naturalWidth;
     c.height = img.naturalHeight;
-    const ctx = c.getContext("2d");
-    if (!ctx) return "";
-    ctx.drawImage(img, 0, 0);
-    const out = c.toDataURL("image/jpeg", 0.92);
-    c.width = 0;
-    c.height = 0;
-    return out;
+    try {
+      const ctx = c.getContext("2d");
+      if (!ctx) return "";
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, c.width, c.height);
+      ctx.drawImage(img, 0, 0);
+      return c.toDataURL("image/jpeg", 0.92);
+    } finally {
+      c.width = 0;
+      c.height = 0;
+    }
   } catch {
     return "";
   }
@@ -379,13 +458,13 @@ async function captureLocalOrBlobImageDataUrl(
   realUrl: string,
 ): Promise<string> {
   if (realUrl.startsWith("data:image/")) return realUrl;
-  const direct = tryCaptureDataUrlLocally(img);
+  const direct = tryCaptureDataUrlLocally(img, realUrl);
   if (direct) return direct;
   if (realUrl.startsWith("blob:")) {
     const fromBlob = await readBlobUrlAsDataUrl(realUrl);
     if (fromBlob) return fromBlob;
     await waitForImageDecode(img, 5000);
-    return tryCaptureDataUrlLocally(img);
+    return tryCaptureDataUrlLocally(img, realUrl);
   }
   return "";
 }
@@ -523,6 +602,7 @@ export function initManga(ctx: FeatureContext): () => void {
   let disposed = false;
   let chapterActive = false;
   let chapterRunId = 0;
+  let chapterErrorShownForRun = -1;
   let chapterScope = "all";
   let activeCount = 0;
   let doneCount = 0;
@@ -540,7 +620,10 @@ export function initManga(ctx: FeatureContext): () => void {
   let domObserver: MutationObserver | null = null;
   let lookaheadAbort: AbortController | null = null;
   let lookaheadTimer: number | null = null;
-  const prefetchedNextUrlMap = new Map<string, string | null>();
+  const prefetchedNextUrlMap = new Map<
+    string,
+    { imageUrl: string | null; followingUrl: string | null }
+  >();
   const prefetchedImageUrls = new Set<string>();
   let trackedImages: HTMLImageElement[] = [];
   let trackedSet = new WeakSet<HTMLImageElement>();
@@ -560,9 +643,10 @@ export function initManga(ctx: FeatureContext): () => void {
   let buttonEl: HTMLButtonElement | null = null;
   let badgeEl: HTMLSpanElement | null = null;
 
-  // Exportable translated-page registry (persists across Comic Looms virtualized scroll unmount)
+  // Exportable translated-page registry (persists across Comic Looms virtualized scroll unmount & live config refresh)
   const SESSION_EXPORT_MAX_PAGES = 160;
-  const SESSION_EXPORT_MAX_CHARS = 96 * 1024 * 1024;
+  const SESSION_EXPORT_MAX_CHARS = resolveSessionExportMaxChars();
+  const pageExportKey = `${window.location.origin}${window.location.pathname}`;
   interface SessionExportRecord {
     key: string;
     sortKey: number;
@@ -687,6 +771,7 @@ export function initManga(ctx: FeatureContext): () => void {
     const key = imgExportKeyMap.get(img);
     if (!key) return;
     imgExportKeyMap.delete(img);
+    persistedComicLoomsExports.get(pageExportKey)?.records.delete(key);
     const existing = sessionTranslatedExports.get(key);
     if (existing) {
       sessionExportChars = Math.max(
@@ -698,7 +783,10 @@ export function initManga(ctx: FeatureContext): () => void {
     }
   };
 
-  const clearAllExportableTranslations = (): void => {
+  const clearAllExportableTranslations = (clearPersisted = true): void => {
+    if (clearPersisted) {
+      persistedComicLoomsExports.delete(pageExportKey);
+    }
     if (sessionTranslatedExports.size === 0) return;
     sessionTranslatedExports.clear();
     sessionExportChars = 0;
@@ -867,7 +955,12 @@ export function initManga(ctx: FeatureContext): () => void {
       existing && existing.cacheGen === cacheGeneration
         ? existing.translatedUrl
         : "";
-    const cachedUrl = validExistingUrl || getPageUrlCache(realUrl);
+    const clIdx = getComicLoomsImageIndex(img);
+    const clCachedUrl =
+      clIdx !== null
+        ? sessionTranslatedExports.get(`cl:${clIdx}`)?.dataUrl
+        : undefined;
+    const cachedUrl = validExistingUrl || getPageUrlCache(realUrl) || clCachedUrl;
     if (cachedUrl) {
       applyTranslatedImage(img, cachedUrl, realUrl, cacheGeneration);
       recordExportableTranslation(img, cachedUrl, realUrl);
@@ -957,8 +1050,13 @@ export function initManga(ctx: FeatureContext): () => void {
       }
 
       if (!res?.ok || !res.dataUrl) {
-        if (options.isPriority && res?.error) {
-          showToast(res.error, true);
+        if (res?.error) {
+          if (options.isPriority) {
+            showToast(res.error, true);
+          } else if (chapterErrorShownForRun !== runId) {
+            chapterErrorShownForRun = runId;
+            showToast(res.error, true);
+          }
         }
         return false;
       }
@@ -1098,10 +1196,6 @@ export function initManga(ctx: FeatureContext): () => void {
         for (const node of nodes) {
           if (!(node instanceof HTMLImageElement) || seen.has(node)) continue;
           if (helper?.isBadMangaAncestor?.(node)) continue;
-          if (helper?.isMultiColCoverGrid?.(node)) {
-            skippedCoverGrid = true;
-            continue;
-          }
           const { url: src, fromLazyAttr } = getRealImageUrlInfo(node);
           if (!src || isInvalidMangaImageSrc(src, siteSelectorRules)) continue;
           if (
@@ -1119,7 +1213,11 @@ export function initManga(ctx: FeatureContext): () => void {
       if (found.length > 0) break;
     }
 
-    if (found.length > 0 && helper?.isMultiColCoverGrid?.(found)) {
+    if (
+      found.length > 0 &&
+      (helper?.isMultiColCoverGrid?.(found) ||
+        (found.length < 3 && helper?.isMultiColCoverGrid?.(found[0]!)))
+    ) {
       return { images: [], skippedCoverGrid: true };
     }
 
@@ -1169,10 +1267,6 @@ export function initManga(ctx: FeatureContext): () => void {
           );
       images = smartImages.filter((img) => {
         if (helper?.isBadMangaAncestor?.(img)) return false;
-        if (helper?.isMultiColCoverGrid?.(img)) {
-          skippedCoverGrid = true;
-          return false;
-        }
         if (
           siteSelectorRules.length > 0 &&
           isInvalidMangaImageSrc(getRealImageUrl(img), siteSelectorRules)
@@ -1183,7 +1277,11 @@ export function initManga(ctx: FeatureContext): () => void {
       });
     }
 
-    if (images.length > 0 && helper?.isMultiColCoverGrid?.(images)) {
+    if (
+      images.length > 0 &&
+      (helper?.isMultiColCoverGrid?.(images) ||
+        (images.length < 3 && helper?.isMultiColCoverGrid?.(images[0]!)))
+    ) {
       images = [];
       skippedCoverGrid = true;
     }
@@ -1483,9 +1581,26 @@ export function initManga(ctx: FeatureContext): () => void {
           if (visited.has(nextUrl)) break;
           visited.add(nextUrl);
 
-          // Already parsed this page earlier -> advance smoothly without sleeping or re-fetching HTML
-          if (prefetchedNextUrlMap.has(nextUrl)) {
-            nextUrl = prefetchedNextUrlMap.get(nextUrl) ?? null;
+          // Already parsed this page earlier -> re-queue its image prefetch if previously aborted, without re-fetching HTML
+          const cached:
+            | { imageUrl: string | null; followingUrl: string | null }
+            | undefined = prefetchedNextUrlMap.get(nextUrl);
+          if (cached !== undefined) {
+            if (
+              cached.imageUrl &&
+              !pageUrlCache.has(cached.imageUrl) &&
+              !prefetchedImageUrls.has(cached.imageUrl)
+            ) {
+              void prefetchSinglePageImage(
+                cached.imageUrl,
+                nextUrl,
+                runId,
+                baseOrder + step,
+                100000 + step,
+                controller.signal,
+              );
+            }
+            nextUrl = cached.followingUrl;
             continue;
           }
 
@@ -1527,7 +1642,7 @@ export function initManga(ctx: FeatureContext): () => void {
             nextUrl,
             siteSelectorRules,
           );
-          prefetchedNextUrlMap.set(nextUrl, followingUrl);
+          prefetchedNextUrlMap.set(nextUrl, { imageUrl, followingUrl });
           if (imageUrl) {
             void prefetchSinglePageImage(
               imageUrl,
@@ -2422,11 +2537,26 @@ export function initManga(ctx: FeatureContext): () => void {
 
     if (data.type === "byok_manga_cache_purged") {
       cacheGeneration++;
-      pageUrlCache.clear();
+      clearPageUrlCache();
+      persistedComicLoomsExports.clear();
       prefetchedNextUrlMap.clear();
       prefetchedImageUrls.clear();
-      clearAllExportableTranslations();
+      clearAllExportableTranslations(true);
       updateButtonUi();
+      return;
+    }
+
+    if (data.type === "imt:spa-url-changed") {
+      handleSpaUrlChanged();
+    }
+  };
+
+  const handleSpaUrlChanged = (): void => {
+    if (disposed) return;
+    if (chapterActive) {
+      chapterRouteListener?.();
+    } else if (!siteDecision.excluded) {
+      checkAutoManga();
     }
   };
 
@@ -2497,34 +2627,96 @@ export function initManga(ctx: FeatureContext): () => void {
     if (e.key !== "Alt" || e.repeat || e.ctrlKey || e.metaKey || e.shiftKey) {
       return;
     }
-    const clShadow = getHelper()?.getComicLoomsShadowRoot?.();
-    const clStack = clShadow?.elementsFromPoint?.(lastPointerX, lastPointerY) ?? [];
-    const stack = clStack.length
-      ? [...clStack, ...(document.elementsFromPoint?.(lastPointerX, lastPointerY) ?? [])]
-      : (document.elementsFromPoint?.(lastPointerX, lastPointerY) ?? []);
-    for (const el of stack) {
-      if (el instanceof HTMLImageElement) {
-        const rec = imageRecords.get(el);
-        const peekSrc = rec?.realOrigSrc || rec?.origSrc;
-        if (rec?.active && peekSrc) {
-          peekingImg = el;
-          for (const { el: srcEl, srcset } of rec.pictureSources) {
-            if (srcEl.isConnected) {
-              srcEl.setAttribute("srcset", srcset);
-            }
+    const target =
+      (typeof e.composedPath === "function" ? e.composedPath()[0] : null) ??
+      e.target ??
+      document.activeElement;
+    if (
+      target instanceof HTMLElement &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.isContentEditable)
+    ) {
+      return;
+    }
+
+    const findPeekCandidate = (): HTMLImageElement | null => {
+      const clShadow = getHelper()?.getComicLoomsShadowRoot?.();
+      const clStack =
+        clShadow?.elementsFromPoint?.(lastPointerX, lastPointerY) ?? [];
+      const stack = clStack.length
+        ? [
+            ...clStack,
+            ...(document.elementsFromPoint?.(lastPointerX, lastPointerY) ?? []),
+          ]
+        : (document.elementsFromPoint?.(lastPointerX, lastPointerY) ?? []);
+      for (const el of stack) {
+        if (el instanceof HTMLImageElement) {
+          const rec = imageRecords.get(el);
+          if (rec?.active && (rec.realOrigSrc || rec.origSrc)) {
+            return el;
           }
-          el.src = peekSrc;
-          if (rec.pairedBgEl?.isConnected) {
-            rec.pairedBgEl.style.backgroundImage = rec.origBgImage;
-          }
-          break;
         }
+      }
+      // Bounding-box fallback for overlay-covered translated images
+      let bestImg: HTMLImageElement | null = null;
+      let bestArea = Infinity;
+      const candidates = [
+        ...(getHelper()?.getComicLoomsBigImages?.() ?? []),
+        ...Array.from(
+          document.querySelectorAll<HTMLImageElement>(
+            'img[data-byok-translated="1"]',
+          ),
+        ),
+      ];
+      for (const img of candidates) {
+        if (!img.isConnected) continue;
+        const rec = imageRecords.get(img);
+        if (!rec?.active || !(rec.realOrigSrc || rec.origSrc)) continue;
+        const r = img.getBoundingClientRect();
+        if (
+          r.width < 16 ||
+          r.height < 16 ||
+          !isPointInRect(r, lastPointerX, lastPointerY)
+        ) {
+          continue;
+        }
+        const area = r.width * r.height;
+        if (area < bestArea) {
+          bestArea = area;
+          bestImg = img;
+        }
+      }
+      return bestImg;
+    };
+
+    const targetImg = findPeekCandidate();
+    if (!targetImg) return;
+    if (peekingImg && peekingImg !== targetImg) {
+      restorePeek();
+    }
+    const rec = imageRecords.get(targetImg);
+    const peekSrc = rec?.realOrigSrc || rec?.origSrc;
+    if (rec?.active && peekSrc) {
+      peekingImg = targetImg;
+      for (const { el: srcEl, srcset } of rec.pictureSources) {
+        if (srcEl.isConnected) {
+          srcEl.setAttribute("srcset", srcset);
+        }
+      }
+      targetImg.src = peekSrc;
+      if (rec.pairedBgEl?.isConnected) {
+        rec.pairedBgEl.style.backgroundImage = rec.origBgImage;
       }
     }
   };
 
   const onKeyUp = (e: KeyboardEvent): void => {
     if (e.key === "Alt") restorePeek();
+  };
+
+  const onVisibilityChange = (): void => {
+    if (document.hidden) restorePeek();
   };
 
   // Touch double-tap on translated manga images toggles original / translated view (mobile Alt-peek equivalent)
@@ -2599,6 +2791,43 @@ export function initManga(ctx: FeatureContext): () => void {
 
   // Re-seed exportable translations if initManga remounted after a live config refresh while images stayed translated
   if (window === window.top) {
+    const clShadow = getHelper()?.getComicLoomsShadowRoot?.() ?? null;
+    const persisted = persistedComicLoomsExports.get(pageExportKey);
+    if (persisted) {
+      if (
+        persisted.cacheGen === cacheGeneration &&
+        clShadow &&
+        persisted.shadowRoot === clShadow &&
+        clShadow.host?.isConnected
+      ) {
+        for (const rec of persisted.records.values()) {
+          if (
+            sessionTranslatedExports.size >= SESSION_EXPORT_MAX_PAGES ||
+            (sessionTranslatedExports.size > 0 &&
+              sessionExportChars + rec.dataUrl.length > SESSION_EXPORT_MAX_CHARS)
+          ) {
+            break;
+          }
+          sessionTranslatedExports.set(rec.key, {
+            key: rec.key,
+            sortKey: rec.sortKey,
+            isComicLooms: true,
+            dataUrl: rec.dataUrl,
+            img: null,
+          });
+          sessionExportChars += rec.dataUrl.length;
+        }
+        if (sessionTranslatedExports.size > 0) {
+          syncExportState();
+        }
+      } else if (
+        persisted.cacheGen !== cacheGeneration ||
+        !persisted.shadowRoot.host?.isConnected
+      ) {
+        persistedComicLoomsExports.delete(pageExportKey);
+      }
+    }
+
     const existingTranslatedImgs = [
       ...(getHelper()?.getComicLoomsBigImages?.() ?? []),
       ...Array.from(
@@ -2620,15 +2849,38 @@ export function initManga(ctx: FeatureContext): () => void {
   document.addEventListener("pointerup", onTouchPointerUp, { passive: true });
   document.addEventListener("keydown", onKeyDown, true);
   document.addEventListener("keyup", onKeyUp, true);
+  document.addEventListener("visibilitychange", onVisibilityChange);
   window.addEventListener("blur", restorePeek);
+  window.addEventListener("imt:spa-url-changed", handleSpaUrlChanged);
 
   return () => {
     disposed = true;
     stopImagePicker();
     restorePeek();
     clearAutoFollowTimers();
+    const clShadow = getHelper()?.getComicLoomsShadowRoot?.() ?? null;
+    if (window === window.top && clShadow && clShadow.host?.isConnected) {
+      const savedCl = new Map<string, PersistedComicLoomsExportEntry>();
+      for (const rec of sessionTranslatedExports.values()) {
+        if (rec.isComicLooms) {
+          savedCl.set(rec.key, {
+            key: rec.key,
+            sortKey: rec.sortKey,
+            isComicLooms: true,
+            dataUrl: rec.dataUrl,
+          });
+        }
+      }
+      if (savedCl.size > 0) {
+        persistedComicLoomsExports.set(pageExportKey, {
+          shadowRoot: clShadow,
+          cacheGen: cacheGeneration,
+          records: savedCl,
+        });
+      }
+    }
     stopChapterTranslation(false, false);
-    clearAllExportableTranslations();
+    clearAllExportableTranslations(false);
     if (autoCheckTimer !== null) window.clearTimeout(autoCheckTimer);
     domObserver?.disconnect();
     dockedSlot?.unmount();
@@ -2645,8 +2897,10 @@ export function initManga(ctx: FeatureContext): () => void {
     document.removeEventListener("pointerup", onTouchPointerUp);
     document.removeEventListener("keydown", onKeyDown, true);
     document.removeEventListener("keyup", onKeyUp, true);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
     window.removeEventListener("load", onWindowLoad);
     window.removeEventListener("blur", restorePeek);
+    window.removeEventListener("imt:spa-url-changed", handleSpaUrlChanged);
     window.removeEventListener("byok:translate-manga", onFloatBallManga);
     window.removeEventListener(FLOAT_BALL_PICK_IMAGE_EVENT, onFloatBallPickImage);
     window.removeEventListener(

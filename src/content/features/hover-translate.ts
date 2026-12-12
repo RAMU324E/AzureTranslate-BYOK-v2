@@ -30,7 +30,9 @@ export function init(ctx: FeatureContext): () => void {
   const blockTags = new Set(
     (ctx.rule.allBlockTags ?? []).map((tag) => tag.toUpperCase()),
   );
-  const translated = new WeakSet<Element>();
+  let translated = new WeakSet<Element>();
+  let inFlight = new WeakSet<Element>();
+  let generation = 0;
   let held = false;
   let pending: Element | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -39,6 +41,23 @@ export function init(ctx: FeatureContext): () => void {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
     pending = null;
+  };
+
+  const onPageStateChanged = (event: Event): void => {
+    const detail =
+      event instanceof CustomEvent
+        ? (event.detail as { active?: unknown } | undefined)
+        : undefined;
+    const restoredToOriginal =
+      detail && typeof detail.active === "boolean"
+        ? detail.active === false
+        : !ctx.isTranslated();
+    if (restoredToOriginal) {
+      generation += 1;
+      translated = new WeakSet<Element>();
+      inFlight = new WeakSet<Element>();
+      clearPending();
+    }
   };
 
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -82,7 +101,8 @@ export function init(ctx: FeatureContext): () => void {
     if (
       !container ||
       container.closest("[data-imt]") ||
-      translated.has(container)
+      translated.has(container) ||
+      inFlight.has(container)
     ) {
       clearPending();
       return;
@@ -98,12 +118,24 @@ export function init(ctx: FeatureContext): () => void {
       if (
         !selected ||
         selected.closest("[data-imt]") ||
-        translated.has(selected)
+        translated.has(selected) ||
+        inFlight.has(selected)
       ) {
         return;
       }
-      translated.add(selected);
-      void ctx.translateParagraph(selected).catch(() => undefined);
+      const currentGen = generation;
+      inFlight.add(selected);
+      void ctx
+        .translateParagraph(selected)
+        .then(() => {
+          if (currentGen !== generation) return;
+          inFlight.delete(selected);
+          translated.add(selected);
+        })
+        .catch(() => {
+          if (currentGen !== generation) return;
+          inFlight.delete(selected);
+        });
     }, HOVER_DEBOUNCE_MS);
   };
 
@@ -111,12 +143,15 @@ export function init(ctx: FeatureContext): () => void {
   document.addEventListener("keyup", onKeyUp, true);
   document.addEventListener("mousemove", onMouseMove, true);
   window.addEventListener("blur", onBlur);
+  window.addEventListener("imt:page-state-changed", onPageStateChanged);
 
   return () => {
+    generation += 1;
     clearPending();
     document.removeEventListener("keydown", onKeyDown, true);
     document.removeEventListener("keyup", onKeyUp, true);
     document.removeEventListener("mousemove", onMouseMove, true);
     window.removeEventListener("blur", onBlur);
+    window.removeEventListener("imt:page-state-changed", onPageStateChanged);
   };
 }

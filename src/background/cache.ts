@@ -2,7 +2,8 @@ import type { LangCode } from "../shared/types";
 
 const DATABASE_NAME = "bilingual-translator-cache";
 const STORE_NAME = "translations";
-const DATABASE_VERSION = 1;
+const DATABASE_VERSION = 2;
+const DEFAULT_MAX_ENTRIES = 10_000;
 
 /** Inputs that uniquely identify a cached paragraph translation. */
 export interface TranslationCacheKey {
@@ -33,6 +34,7 @@ interface CacheRecord extends TranslationCacheValue {
 export interface TranslationCacheOptions {
   indexedDB?: IDBFactory | null;
   databaseName?: string;
+  maxEntries?: number;
 }
 
 function requestResult<T>(request: IDBRequest<T>): Promise<T> {
@@ -74,10 +76,21 @@ function isExpired(
   return now - value.ts > maxAgeDays * 86_400_000;
 }
 
-/** IndexedDB cache with an automatic in-memory fallback. */
+function isTransientIdbError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) return false;
+  const name = (error as { name?: unknown }).name;
+  return (
+    name === "InvalidStateError" ||
+    name === "TransactionInactiveError" ||
+    name === "AbortError"
+  );
+}
+
+/** IndexedDB cache with an automatic in-memory fallback and LRU/oldest eviction. */
 export class TranslationCache {
   private databaseFactory: IDBFactory | null;
   private readonly databaseName: string;
+  private readonly maxEntries: number;
   private databasePromise?: Promise<IDBDatabase>;
   private readonly memory = new Map<string, TranslationCacheValue>();
 
@@ -89,6 +102,7 @@ export class TranslationCache {
           : globalThis.indexedDB
         : options.indexedDB;
     this.databaseName = options.databaseName ?? DATABASE_NAME;
+    this.maxEntries = Math.max(1, Math.floor(options.maxEntries ?? DEFAULT_MAX_ENTRIES));
   }
 
   private openDatabase(): Promise<IDBDatabase> {
@@ -106,20 +120,40 @@ export class TranslationCache {
         return;
       }
       request.onupgradeneeded = () => {
-        if (!request.result.objectStoreNames.contains(STORE_NAME)) {
-          const store = request.result.createObjectStore(STORE_NAME, {
-            keyPath: "key",
-          });
+        const db = request.result;
+        const store = db.objectStoreNames.contains(STORE_NAME)
+          ? request.transaction!.objectStore(STORE_NAME)
+          : db.createObjectStore(STORE_NAME, { keyPath: "key" });
+        if (!store.indexNames.contains("ts")) {
           store.createIndex("ts", "ts");
         }
       };
-      request.onsuccess = () => resolve(request.result);
+      request.onsuccess = () => {
+        const db = request.result;
+        db.onclose = () => {
+          if (this.databasePromise === databasePromise) {
+            this.databasePromise = undefined;
+          }
+        };
+        db.onversionchange = () => {
+          db.close();
+          if (this.databasePromise === databasePromise) {
+            this.databasePromise = undefined;
+          }
+        };
+        resolve(db);
+      };
       request.onerror = () =>
         reject(request.error ?? new Error("Could not open translation cache."));
       request.onblocked = () =>
         reject(new Error("Translation cache upgrade was blocked."));
     }).catch((error) => {
-      this.useMemory();
+      if (this.databasePromise === databasePromise) {
+        this.databasePromise = undefined;
+      }
+      if (!isTransientIdbError(error)) {
+        this.useMemory();
+      }
       throw error;
     });
     this.databasePromise = databasePromise;
@@ -131,6 +165,80 @@ export class TranslationCache {
     this.databasePromise = undefined;
   }
 
+  private async withDatabase<T>(
+    operation: (database: IDBDatabase) => Promise<T>,
+  ): Promise<T> {
+    try {
+      const database = await this.openDatabase();
+      return await operation(database);
+    } catch (error) {
+      if (this.databaseFactory && isTransientIdbError(error)) {
+        this.databasePromise = undefined;
+        const database = await this.openDatabase();
+        return await operation(database);
+      }
+      throw error;
+    }
+  }
+
+  private memoryGet(
+    hash: string,
+    maxAgeDays: number | undefined,
+    now: number,
+  ): TranslationCacheValue | undefined {
+    const value = this.memory.get(hash);
+    if (!value) return undefined;
+    if (isExpired(value, maxAgeDays, now)) {
+      this.memory.delete(hash);
+      return undefined;
+    }
+    // Refresh recency for LRU eviction.
+    this.memory.delete(hash);
+    this.memory.set(hash, value);
+    return value;
+  }
+
+  private memorySet(hash: string, value: TranslationCacheValue): void {
+    if (this.memory.has(hash)) {
+      this.memory.delete(hash);
+    }
+    this.memory.set(hash, value);
+    while (this.memory.size > this.maxEntries) {
+      const oldestKey = this.memory.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.memory.delete(oldestKey);
+    }
+  }
+
+  private async evictExcessIdbEntries(database: IDBDatabase): Promise<void> {
+    const transaction = database.transaction(STORE_NAME, "readwrite");
+    const store = transaction.objectStore(STORE_NAME);
+    const total = await requestResult(store.count());
+    let toEvict = total - this.maxEntries;
+    if (toEvict <= 0) {
+      await transactionDone(transaction);
+      return;
+    }
+
+    const source = store.indexNames.contains("ts") ? store.index("ts") : store;
+    await new Promise<void>((resolve, reject) => {
+      const request = source.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor || toEvict <= 0) {
+          resolve();
+          return;
+        }
+        cursor.delete();
+        toEvict -= 1;
+        cursor.continue();
+      };
+      request.onerror = () =>
+        reject(request.error ?? new Error("Cache eviction failed."));
+    });
+    await transactionDone(transaction);
+  }
+
   async get(
     key: TranslationCacheKey,
     maxAgeDays?: number,
@@ -138,24 +246,23 @@ export class TranslationCache {
     const hash = await cacheHash(key);
     const now = Date.now();
     if (!this.databaseFactory) {
-      const value = this.memory.get(hash);
-      return isExpired(value, maxAgeDays, now) ? undefined : value;
+      return this.memoryGet(hash, maxAgeDays, now);
     }
 
     try {
-      const database = await this.openDatabase();
-      const transaction = database.transaction(STORE_NAME, "readonly");
-      const record = await requestResult(
-        transaction.objectStore(STORE_NAME).get(hash) as IDBRequest<
-          CacheRecord | undefined
-        >,
-      );
-      const value = record ? { text: record.text, ts: record.ts } : undefined;
-      return isExpired(value, maxAgeDays, now) ? undefined : value;
+      return await this.withDatabase(async (database) => {
+        const transaction = database.transaction(STORE_NAME, "readonly");
+        const record = await requestResult(
+          transaction.objectStore(STORE_NAME).get(hash) as IDBRequest<
+            CacheRecord | undefined
+          >,
+        );
+        const value = record ? { text: record.text, ts: record.ts } : undefined;
+        return isExpired(value, maxAgeDays, now) ? undefined : value;
+      });
     } catch {
       this.useMemory();
-      const value = this.memory.get(hash);
-      return isExpired(value, maxAgeDays, now) ? undefined : value;
+      return this.memoryGet(hash, maxAgeDays, now);
     }
   }
 
@@ -165,20 +272,22 @@ export class TranslationCache {
   ): Promise<void> {
     const hash = await cacheHash(key);
     if (!this.databaseFactory) {
-      this.memory.set(hash, value);
+      this.memorySet(hash, value);
       return;
     }
 
     try {
-      const database = await this.openDatabase();
-      const transaction = database.transaction(STORE_NAME, "readwrite");
-      transaction
-        .objectStore(STORE_NAME)
-        .put({ key: hash, ...value } satisfies CacheRecord);
-      await transactionDone(transaction);
+      await this.withDatabase(async (database) => {
+        const transaction = database.transaction(STORE_NAME, "readwrite");
+        transaction
+          .objectStore(STORE_NAME)
+          .put({ key: hash, ...value } satisfies CacheRecord);
+        await transactionDone(transaction);
+        await this.evictExcessIdbEntries(database);
+      });
     } catch {
       this.useMemory();
-      this.memory.set(hash, value);
+      this.memorySet(hash, value);
     }
   }
 
@@ -189,31 +298,26 @@ export class TranslationCache {
     const hashes = await Promise.all(keys.map(cacheHash));
     const now = Date.now();
     if (!this.databaseFactory) {
-      return hashes.map((hash) => {
-        const value = this.memory.get(hash);
-        return isExpired(value, maxAgeDays, now) ? undefined : value;
-      });
+      return hashes.map((hash) => this.memoryGet(hash, maxAgeDays, now));
     }
 
     try {
-      const database = await this.openDatabase();
-      const transaction = database.transaction(STORE_NAME, "readonly");
-      const store = transaction.objectStore(STORE_NAME);
-      const records = await Promise.all(
-        hashes.map((hash) =>
-          requestResult(store.get(hash) as IDBRequest<CacheRecord | undefined>),
-        ),
-      );
-      return records.map((record) => {
-        const value = record ? { text: record.text, ts: record.ts } : undefined;
-        return isExpired(value, maxAgeDays, now) ? undefined : value;
+      return await this.withDatabase(async (database) => {
+        const transaction = database.transaction(STORE_NAME, "readonly");
+        const store = transaction.objectStore(STORE_NAME);
+        const records = await Promise.all(
+          hashes.map((hash) =>
+            requestResult(store.get(hash) as IDBRequest<CacheRecord | undefined>),
+          ),
+        );
+        return records.map((record) => {
+          const value = record ? { text: record.text, ts: record.ts } : undefined;
+          return isExpired(value, maxAgeDays, now) ? undefined : value;
+        });
       });
     } catch {
       this.useMemory();
-      return hashes.map((hash) => {
-        const value = this.memory.get(hash);
-        return isExpired(value, maxAgeDays, now) ? undefined : value;
-      });
+      return hashes.map((hash) => this.memoryGet(hash, maxAgeDays, now));
     }
   }
 
@@ -231,20 +335,22 @@ export class TranslationCache {
     );
     if (!this.databaseFactory) {
       for (const { key, text, ts } of records)
-        this.memory.set(key, { text, ts });
+        this.memorySet(key, { text, ts });
       return;
     }
 
     try {
-      const database = await this.openDatabase();
-      const transaction = database.transaction(STORE_NAME, "readwrite");
-      const store = transaction.objectStore(STORE_NAME);
-      for (const record of records) store.put(record satisfies CacheRecord);
-      await transactionDone(transaction);
+      await this.withDatabase(async (database) => {
+        const transaction = database.transaction(STORE_NAME, "readwrite");
+        const store = transaction.objectStore(STORE_NAME);
+        for (const record of records) store.put(record satisfies CacheRecord);
+        await transactionDone(transaction);
+        await this.evictExcessIdbEntries(database);
+      });
     } catch {
       this.useMemory();
       for (const { key, text, ts } of records)
-        this.memory.set(key, { text, ts });
+        this.memorySet(key, { text, ts });
     }
   }
 
@@ -258,25 +364,33 @@ export class TranslationCache {
     }
 
     try {
-      const database = await this.openDatabase();
-      const transaction = database.transaction(STORE_NAME, "readwrite");
-      const store = transaction.objectStore(STORE_NAME);
-      await new Promise<void>((resolve, reject) => {
-        const request = store.openCursor();
-        request.onsuccess = () => {
-          const cursor = request.result;
-          if (!cursor) {
-            resolve();
-            return;
-          }
-          const record = cursor.value as CacheRecord;
-          if (record.ts < cutoff) cursor.delete();
-          cursor.continue();
-        };
-        request.onerror = () =>
-          reject(request.error ?? new Error("Cache purge failed."));
+      await this.withDatabase(async (database) => {
+        const transaction = database.transaction(STORE_NAME, "readwrite");
+        const store = transaction.objectStore(STORE_NAME);
+        const useTsIndex =
+          store.indexNames.contains("ts") &&
+          typeof globalThis.IDBKeyRange !== "undefined";
+        const source = useTsIndex ? store.index("ts") : store;
+        const range = useTsIndex
+          ? globalThis.IDBKeyRange.upperBound(cutoff, true)
+          : undefined;
+        await new Promise<void>((resolve, reject) => {
+          const request = source.openCursor(range);
+          request.onsuccess = () => {
+            const cursor = request.result;
+            if (!cursor) {
+              resolve();
+              return;
+            }
+            const record = cursor.value as CacheRecord;
+            if (useTsIndex || record.ts < cutoff) cursor.delete();
+            cursor.continue();
+          };
+          request.onerror = () =>
+            reject(request.error ?? new Error("Cache purge failed."));
+        });
+        await transactionDone(transaction);
       });
-      await transactionDone(transaction);
     } catch {
       this.useMemory();
       for (const [key, value] of this.memory) {
@@ -304,30 +418,38 @@ export class TranslationCache {
     }
 
     try {
-      const database = await this.openDatabase();
-      const transaction = database.transaction(STORE_NAME, "readwrite");
-      const store = transaction.objectStore(STORE_NAME);
-      let removed = 0;
-      await new Promise<void>((resolve, reject) => {
-        const request = store.openCursor();
-        request.onsuccess = () => {
-          const cursor = request.result;
-          if (!cursor) {
-            resolve();
-            return;
-          }
-          const record = cursor.value as CacheRecord;
-          if (record.ts >= cutoff) {
-            cursor.delete();
-            removed += 1;
-          }
-          cursor.continue();
-        };
-        request.onerror = () =>
-          reject(request.error ?? new Error("Recent cache clear failed."));
+      return await this.withDatabase(async (database) => {
+        const transaction = database.transaction(STORE_NAME, "readwrite");
+        const store = transaction.objectStore(STORE_NAME);
+        const useTsIndex =
+          store.indexNames.contains("ts") &&
+          typeof globalThis.IDBKeyRange !== "undefined";
+        const source = useTsIndex ? store.index("ts") : store;
+        const range = useTsIndex
+          ? globalThis.IDBKeyRange.lowerBound(cutoff, false)
+          : undefined;
+        let removed = 0;
+        await new Promise<void>((resolve, reject) => {
+          const request = source.openCursor(range);
+          request.onsuccess = () => {
+            const cursor = request.result;
+            if (!cursor) {
+              resolve();
+              return;
+            }
+            const record = cursor.value as CacheRecord;
+            if (useTsIndex || record.ts >= cutoff) {
+              cursor.delete();
+              removed += 1;
+            }
+            cursor.continue();
+          };
+          request.onerror = () =>
+            reject(request.error ?? new Error("Recent cache clear failed."));
+        });
+        await transactionDone(transaction);
+        return removed;
       });
-      await transactionDone(transaction);
-      return removed;
     } catch {
       this.useMemory();
       return clearMemoryRecent();
@@ -339,10 +461,11 @@ export class TranslationCache {
     if (!this.databaseFactory) return;
 
     try {
-      const database = await this.openDatabase();
-      const transaction = database.transaction(STORE_NAME, "readwrite");
-      transaction.objectStore(STORE_NAME).clear();
-      await transactionDone(transaction);
+      await this.withDatabase(async (database) => {
+        const transaction = database.transaction(STORE_NAME, "readwrite");
+        transaction.objectStore(STORE_NAME).clear();
+        await transactionDone(transaction);
+      });
     } catch {
       this.useMemory();
     }
@@ -352,9 +475,10 @@ export class TranslationCache {
     if (!this.databaseFactory) return this.memory.size;
 
     try {
-      const database = await this.openDatabase();
-      const transaction = database.transaction(STORE_NAME, "readonly");
-      return await requestResult(transaction.objectStore(STORE_NAME).count());
+      return await this.withDatabase(async (database) => {
+        const transaction = database.transaction(STORE_NAME, "readonly");
+        return await requestResult(transaction.objectStore(STORE_NAME).count());
+      });
     } catch {
       this.useMemory();
       return this.memory.size;

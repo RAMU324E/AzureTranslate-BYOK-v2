@@ -6,6 +6,7 @@ import type { MangaConfig } from "../../shared/types";
 import { Button, Card, Field, Select, Toggle } from "../shared/components";
 import { serviceName, t } from "../shared/i18n";
 import type { KConfigUpdater } from "../shared/k-config";
+import { useDebouncedField } from "./use-debounced-save";
 
 interface MangaPanelProps {
   config: KConfig;
@@ -32,7 +33,10 @@ export function MangaPanel({
   onPatch,
 }: MangaPanelProps): preact.JSX.Element {
   const manga = config.manga;
-  const [cacheStatus, setCacheStatus] = useState<string>("");
+  const [cacheStatus, setCacheStatus] = useState<{
+    text: string;
+    kind: "info" | "success" | "error";
+  } | null>(null);
   const [logText, setLogText] = useState<string>("");
   const [fileSinkEnabled, setFileSinkEnabled] = useState<boolean>(false);
   const [fileSinkStatus, setFileSinkStatus] = useState<string>("");
@@ -43,6 +47,31 @@ export function MangaPanel({
       manga: { ...current.manga, ...patch },
     })).catch(console.error);
   };
+
+  const concurrencyField = useDebouncedField(
+    String(manga.concurrency),
+    (raw) => {
+      const n = Number(raw);
+      if (Number.isFinite(n) && n >= 1 && n <= 20) {
+        updateManga({ concurrency: Math.round(n) });
+      }
+    },
+  );
+  const customFontField = useDebouncedField(manga.customFont, (customFont) =>
+    updateManga({ customFont }),
+  );
+  const fontScaleField = useDebouncedField(String(manga.fontScale), (raw) => {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 0.75 && parsed <= 1.35) {
+      updateManga({ fontScale: parsed });
+    }
+  });
+  const customSitesField = useDebouncedField(manga.customSites, (customSites) =>
+    updateManga({ customSites }),
+  );
+  const glossaryField = useDebouncedField(manga.glossary, (glossary) =>
+    updateManga({ glossary }),
+  );
 
   const loadDebugLogs = async (): Promise<void> => {
     try {
@@ -102,7 +131,7 @@ export function MangaPanel({
   ];
 
   const purgeCache = async (maxAgeMs: number): Promise<void> => {
-    setCacheStatus(t("manga.purging"));
+    setCacheStatus({ text: t("manga.purging"), kind: "info" });
     try {
       const res = (await browser.runtime.sendMessage({
         type: "byok_purge_manga_cache",
@@ -113,17 +142,21 @@ export function MangaPanel({
           maxAgeMs > 0
             ? t("manga.purgeRangeRecent")
             : t("manga.purgeRangeAll");
-        setCacheStatus(
-          t("manga.purgeDone", {
+        setCacheStatus({
+          text: t("manga.purgeDone", {
             range,
             count: String(res.removed ?? 0),
           }),
-        );
+          kind: "success",
+        });
       } else {
-        setCacheStatus(res?.error || t("manga.purgeFailed"));
+        setCacheStatus({
+          text: res?.error || t("manga.purgeFailed"),
+          kind: "error",
+        });
       }
     } catch {
-      setCacheStatus(t("manga.purgeFailed"));
+      setCacheStatus({ text: t("manga.purgeFailed"), kind: "error" });
     }
   };
 
@@ -176,6 +209,7 @@ export function MangaPanel({
               <Toggle
                 checked={manga.enabled}
                 label={t("manga.enableToggle")}
+                hideLabel
                 onChange={(enabled) => updateManga({ enabled })}
               />
             </div>
@@ -241,13 +275,10 @@ export function MangaPanel({
                 type="number"
                 min="1"
                 max="20"
-                value={manga.concurrency}
-                onInput={(e) => {
-                  const n = Number(e.currentTarget.value);
-                  if (Number.isFinite(n) && n >= 1 && n <= 20) {
-                    updateManga({ concurrency: Math.round(n) });
-                  }
-                }}
+                value={concurrencyField.value}
+                onFocus={concurrencyField.onFocus}
+                onInput={(e) => concurrencyField.onInput(e.currentTarget.value)}
+                onBlur={concurrencyField.onBlur}
               />
             </div>
           </div>
@@ -283,10 +314,12 @@ export function MangaPanel({
                   id="manga-custom-font"
                   type="text"
                   placeholder={t("manga.customFontPlaceholder")}
-                  value={manga.customFont}
+                  value={customFontField.value}
+                  onFocus={customFontField.onFocus}
                   onInput={(e) =>
-                    updateManga({ customFont: e.currentTarget.value })
+                    customFontField.onInput(e.currentTarget.value)
                   }
+                  onBlur={customFontField.onBlur}
                 />
               </div>
             </div>
@@ -295,7 +328,9 @@ export function MangaPanel({
             <div class="setting-row-label">
               <label for="manga-font-scale">
                 {t("manga.fontScale", {
-                  percent: String(Math.round(manga.fontScale * 100)),
+                  percent: String(
+                    Math.round((Number(fontScaleField.value) || manga.fontScale) * 100),
+                  ),
                 })}
               </label>
               <small>{t("manga.fontScaleDesc")}</small>
@@ -307,10 +342,10 @@ export function MangaPanel({
                 min="0.75"
                 max="1.35"
                 step="0.05"
-                value={manga.fontScale}
-                onInput={(e) =>
-                  updateManga({ fontScale: Number(e.currentTarget.value) || 1 })
-                }
+                value={fontScaleField.value}
+                onFocus={fontScaleField.onFocus}
+                onInput={(e) => fontScaleField.onInput(e.currentTarget.value)}
+                onBlur={fontScaleField.onBlur}
               />
             </div>
           </div>
@@ -329,10 +364,10 @@ export function MangaPanel({
             <textarea
               id="manga-custom-sites"
               placeholder={"manga.example.com\n*.my-manga-site.com\n-news.example.com"}
-              value={manga.customSites}
-              onInput={(e) =>
-                updateManga({ customSites: e.currentTarget.value })
-              }
+              value={customSitesField.value}
+              onFocus={customSitesField.onFocus}
+              onInput={(e) => customSitesField.onInput(e.currentTarget.value)}
+              onBlur={customSitesField.onBlur}
             />
           </Field>
           <Field
@@ -342,8 +377,10 @@ export function MangaPanel({
             <textarea
               id="manga-glossary"
               placeholder={t("manga.glossaryPlaceholder")}
-              value={manga.glossary}
-              onInput={(e) => updateManga({ glossary: e.currentTarget.value })}
+              value={glossaryField.value}
+              onFocus={glossaryField.onFocus}
+              onInput={(e) => glossaryField.onInput(e.currentTarget.value)}
+              onBlur={glossaryField.onBlur}
             />
           </Field>
         </div>
@@ -366,7 +403,18 @@ export function MangaPanel({
             </div>
           </div>
           {cacheStatus && (
-            <p class="ui-status ui-status-success">{cacheStatus}</p>
+            <p
+              role={cacheStatus.kind === "error" ? "alert" : "status"}
+              class={
+                cacheStatus.kind === "error"
+                  ? "ui-status ui-status-error"
+                  : cacheStatus.kind === "success"
+                    ? "ui-status ui-status-success"
+                    : "ui-status"
+              }
+            >
+              {cacheStatus.text}
+            </p>
           )}
 
           <details class="ui-disclosure">

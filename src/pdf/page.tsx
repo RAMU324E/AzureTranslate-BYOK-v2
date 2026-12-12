@@ -1,4 +1,5 @@
 import { TextLayer, type PDFDocumentProxy, type RenderTask } from "pdfjs-dist";
+import type { TextContent } from "pdfjs-dist/types/src/display/api";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 import type { TranslationMode } from "../shared/types";
@@ -39,13 +40,24 @@ export function PdfPageView({
   const shellRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const textLayerRef = useRef<HTMLDivElement>(null);
+  const textContentCacheRef = useRef<{
+    documentId: number;
+    content: TextContent;
+  }>();
   const [visible, setVisible] = useState(false);
   const [size, setSize] = useState<PageSize>({
     width: 612 * zoom,
     height: 792 * zoom,
   });
   const [paragraphs, setParagraphs] = useState<PositionedPdfParagraph[]>([]);
+  const [extracted, setExtracted] = useState(false);
   const [error, setError] = useState(false);
+
+  useEffect(() => {
+    setExtracted(false);
+    setParagraphs([]);
+    textContentCacheRef.current = undefined;
+  }, [document, documentId]);
 
   useEffect(() => {
     const element = shellRef.current;
@@ -68,15 +80,61 @@ export function PdfPageView({
     return () => observer.disconnect();
   }, [onVisible, pageNumber]);
 
+  // Lightweight text extraction runs for visible pages or when eager (Translate All / Export),
+  // without allocating full-DPR offscreen canvases.
   useEffect(() => {
     if (!visible && !eager) return;
+    let active = true;
+
+    void (async () => {
+      try {
+        setError(false);
+        const page = await document.getPage(pageNumber);
+        if (!active) return;
+        const viewport = page.getViewport({ scale: zoom });
+        setSize({ width: viewport.width, height: viewport.height });
+
+        let textContent =
+          textContentCacheRef.current?.documentId === documentId
+            ? textContentCacheRef.current.content
+            : undefined;
+        if (!textContent) {
+          textContent = await page.getTextContent();
+          if (!active) return;
+          textContentCacheRef.current = { documentId, content: textContent };
+        }
+
+        const nextParagraphs = extractPdfParagraphs(textContent, viewport).map(
+          (paragraph, index): PositionedPdfParagraph => ({
+            ...paragraph,
+            id: `pdf-${documentId}-${pageNumber}-${index + 1}`,
+            pageNumber,
+            viewportWidth: viewport.width,
+            viewportHeight: viewport.height,
+          }),
+        );
+        setParagraphs(nextParagraphs);
+        setExtracted(true);
+        onReady(pageNumber, nextParagraphs);
+      } catch (cause) {
+        if (active && !isCancellation(cause)) setError(true);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [document, documentId, eager, onReady, pageNumber, visible, zoom]);
+
+  // Heavy canvas & TextLayer painting only runs for pages that actually entered the viewport.
+  useEffect(() => {
+    if (!visible) return;
     let active = true;
     let renderTask: RenderTask | undefined;
     let textLayer: TextLayer | undefined;
 
     void (async () => {
       try {
-        setError(false);
         const page = await document.getPage(pageNumber);
         if (!active) return;
         const viewport = page.getViewport({ scale: zoom });
@@ -100,27 +158,21 @@ export function PdfPageView({
               ? undefined
               : [outputScale, 0, 0, outputScale, 0, 0],
         });
-        const textContent = await page.getTextContent();
-        if (!active) return;
+        let textContent =
+          textContentCacheRef.current?.documentId === documentId
+            ? textContentCacheRef.current.content
+            : undefined;
+        if (!textContent) {
+          textContent = await page.getTextContent();
+          if (!active) return;
+          textContentCacheRef.current = { documentId, content: textContent };
+        }
         textLayer = new TextLayer({
           textContentSource: textContent,
           container: textContainer,
           viewport,
         });
         await Promise.all([renderTask.promise, textLayer.render()]);
-        if (!active) return;
-
-        const nextParagraphs = extractPdfParagraphs(textContent, viewport).map(
-          (paragraph, index): PositionedPdfParagraph => ({
-            ...paragraph,
-            id: `pdf-${documentId}-${pageNumber}-${index + 1}`,
-            pageNumber,
-            viewportWidth: viewport.width,
-            viewportHeight: viewport.height,
-          }),
-        );
-        setParagraphs(nextParagraphs);
-        onReady(pageNumber, nextParagraphs);
       } catch (cause) {
         if (active && !isCancellation(cause)) setError(true);
       }
@@ -131,7 +183,7 @@ export function PdfPageView({
       renderTask?.cancel();
       textLayer?.cancel();
     };
-  }, [document, documentId, eager, onReady, pageNumber, visible, zoom]);
+  }, [document, documentId, pageNumber, visible, zoom]);
 
   const safeTheme = theme.replace(/[^a-zA-Z0-9_-]/gu, "") || "none";
 
@@ -186,7 +238,7 @@ export function PdfPageView({
             );
           })}
         </div>
-        {!paragraphs.length && !error && (visible || eager) && (
+        {!extracted && !error && visible && (
           <p class="pdf-page-status">
             {pdfT("rendering", { page: pageNumber })}
           </p>

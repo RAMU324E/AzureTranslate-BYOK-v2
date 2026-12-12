@@ -257,4 +257,133 @@ describe("TranslationController", () => {
     window.removeEventListener("imt:page-state-changed", onState);
     controller.destroy();
   });
+
+  it("lazy-connects port, does not wipe active translations on unrelated config updates, and leaves no styles or mask on removeAll", async () => {
+    vi.useFakeTimers();
+    document.body.innerHTML =
+      "<article><p>This article verifies lazy port connect and selective updates.</p></article>";
+    const baseCfg = Object.assign(config(), {
+      translationMask: true,
+      globalCustomCss: ".custom-test-css { color: green; }",
+    }) as AdvancedPageConfig;
+    const rule = { ...generalRule, isTranslateTitle: false };
+    const controller = new TranslationController(baseCfg, rule);
+
+    // Lazy connect: constructor must not open a port on idle tabs.
+    expect(browserMock.runtime.connect).not.toHaveBeenCalled();
+
+    controller.start("main");
+    await vi.advanceTimersByTimeAsync(150);
+    expect(browserMock.runtime.connect).toHaveBeenCalledTimes(1);
+
+    const req = portPosts.find(
+      (item): item is { type: "translate"; requestId: string; paragraphs: Array<{ id: string }> } =>
+        (item as { type?: string }).type === "translate",
+    )!;
+    portListeners[0]?.({
+      type: "translateResult",
+      requestId: req.requestId,
+      results: req.paragraphs.map(({ id }) => ({ id, text: "已翻译内容" })),
+      done: true,
+    });
+    expect(document.querySelector('[data-imt="target"]')?.textContent).toBe(
+      "已翻译内容",
+    );
+
+    // Updating unrelated UI fields (uiTheme / floatBall / manga) and live typography/theme must NOT wipe or re-translate.
+    const postsBefore = portPosts.length;
+    controller.update(
+      {
+        ...baseCfg,
+        uiTheme: "dark",
+        floatBall: { enabled: true, position: "left" },
+        translationColor: "#336699",
+        translationFontSize: "19px",
+        translationThemePatterns: { highlight: ["http://localhost:*/*"] },
+      },
+      rule,
+    );
+    await vi.advanceTimersByTimeAsync(150);
+    const targetAfterUpdate = document.querySelector<HTMLElement>(
+      '[data-imt="target"]',
+    );
+    expect(targetAfterUpdate?.textContent).toBe("已翻译内容");
+    expect(targetAfterUpdate?.classList.contains("imt-theme-highlight")).toBe(
+      true,
+    );
+    expect(
+      targetAfterUpdate?.style.getPropertyValue("--imt-target-color"),
+    ).toBe("#336699");
+    expect(
+      targetAfterUpdate?.style.getPropertyValue("--imt-target-font-size"),
+    ).toBe("19px");
+    expect(portPosts.length).toBe(postsBefore);
+
+    // Disconnect on an active but idle translated tab (0 in-flight requests) must NOT schedule a reconnect.
+    disconnectListeners[0]?.();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(browserMock.runtime.connect).toHaveBeenCalledTimes(1);
+
+    // removeAll() must NOT re-inject <style> or keep imt-translation-mask on <html>.
+    controller.removeAll();
+    expect(document.querySelector('style[data-imt="style"]')).toBeNull();
+    expect(
+      document.documentElement.classList.contains("imt-translation-mask"),
+    ).toBe(false);
+
+    controller.destroy();
+  });
+
+  it("hover-translates any hovered container even on sites with page-level rule.selectors and batches immediate mode", async () => {
+    vi.useFakeTimers();
+    document.body.innerHTML = `
+      <div class="outside-selector"><p id="hovered">Hovering this paragraph outside selectors must still work cleanly.</p></div>
+      <div class="markdown-body">
+        <p>First immediate paragraph with enough English words.</p>
+        <p>Second immediate paragraph with enough English words.</p>
+        <p>Third immediate paragraph with enough English words.</p>
+      </div>`;
+    const selectorRule = {
+      ...generalRule,
+      isTranslateTitle: false,
+      selectors: [".markdown-body"],
+    };
+    const advanced = Object.assign(config(), {
+      translateToPageEndImmediately: true,
+    }) as AdvancedPageConfig;
+
+    const controller = new TranslationController(advanced, selectorRule);
+    const hovered = document.querySelector("#hovered")!;
+    const hoverPromise = controller.translateParagraph(hovered);
+    await vi.advanceTimersByTimeAsync(10);
+
+    const hoverReq = portPosts.find(
+      (item): item is { type: "translate"; requestId: string; paragraphs: Array<{ id: string; text: string }> } =>
+        (item as { type?: string }).type === "translate",
+    );
+    expect(hoverReq?.paragraphs[0]?.text).toContain("Hovering this paragraph");
+    portListeners[0]?.({
+      type: "translateResult",
+      requestId: hoverReq!.requestId,
+      results: [{ id: hoverReq!.paragraphs[0]!.id, text: "悬停译文" }],
+      done: true,
+    });
+    await hoverPromise;
+    expect(hovered.querySelector('[data-imt="target"]')?.textContent).toBe(
+      "悬停译文",
+    );
+
+    // Immediate mode must batch the 3 paragraphs into one chunk request rather than 3 single-item requests.
+    portPosts.length = 0;
+    controller.start("main");
+    await vi.advanceTimersByTimeAsync(20);
+    const immediateReqs = portPosts.filter(
+      (item): item is { type: "translate"; paragraphs: Array<{ id: string }> } =>
+        (item as { type?: string }).type === "translate",
+    );
+    expect(immediateReqs).toHaveLength(1);
+    expect(immediateReqs[0]?.paragraphs).toHaveLength(3);
+
+    controller.destroy();
+  });
 });

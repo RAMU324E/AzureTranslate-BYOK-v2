@@ -9,7 +9,7 @@ export const generalRule: Rule = {
     ".notranslate",
     "[translate='no']",
     "[translate='no' i]",
-    "[contenteditable]",
+    '[contenteditable]:not([contenteditable="false"])',
     "nav",
     "[role='navigation']",
     // Code block frameworks

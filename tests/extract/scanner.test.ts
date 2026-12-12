@@ -440,4 +440,69 @@ describe("paragraph scanner rules", () => {
     wrapper.append(decoded);
     expect(wrapper.innerHTML).toBe("按 <code>回车键</code> 继续。");
   });
+
+  it("reuses data-imt-id across feed prepends so existing posts are not re-hashed", () => {
+    const doc = load(
+      "<div class='feed'><article><p>Existing post text</p></article></div>",
+    );
+    const first = extractParagraphs(doc.body, rule());
+    expect(first).toHaveLength(1);
+    const originalId = first[0]!.id;
+    first[0]!.container.setAttribute("data-imt-id", originalId);
+
+    const prepended = doc.createElement("article");
+    prepended.innerHTML = "<p>Brand new post at top</p>";
+    doc.querySelector(".feed")!.prepend(prepended);
+
+    const second = extractParagraphs(doc.body, rule());
+    expect(second).toHaveLength(2);
+    expect(second[1]!.text).toBe("Existing post text");
+    expect(second[1]!.id).toBe(originalId);
+
+    // In-place text mutation on a reused container must produce a fresh ID instead of staying stuck on originalId.
+    first[0]!.container.textContent = "Mutated SPA post text";
+    const third = extractParagraphs(doc.body, rule());
+    const mutated = third.find((p) => p.text === "Mutated SPA post text");
+    expect(mutated).toBeDefined();
+    expect(mutated!.id).not.toBe(originalId);
+  });
+
+  it("does not unwrap stay-original direct ShadowRoot children like <code>", () => {
+    const doc = load("");
+    const host = doc.createElement("code-badge");
+    doc.body.append(host);
+    const shadow = host.attachShadow({ mode: "open" });
+    shadow.innerHTML = "<code>const secret = 42;</code>";
+
+    const result = extractParagraphs(
+      doc.body,
+      rule({ shadowRootSelectors: ["code-badge"] }),
+    );
+    expect(result).toEqual([]);
+  });
+
+  it("crosses ShadowRoot host boundaries for visibility and skip checks, and allows contenteditable='false'", () => {
+    const doc = load(
+      '<p contenteditable="false">Editable false should translate.</p><p contenteditable="true">Editable true should skip.</p>',
+    );
+    const hiddenHost = doc.createElement("hidden-card");
+    hiddenHost.style.display = "none";
+    const hiddenShadow = hiddenHost.attachShadow({ mode: "open" });
+    hiddenShadow.innerHTML = "<p>Hidden shadow text</p>";
+    doc.body.append(hiddenHost);
+
+    const excludedHost = doc.createElement("excluded-card");
+    excludedHost.className = "notranslate";
+    const excludedShadow = excludedHost.attachShadow({ mode: "open" });
+    excludedShadow.innerHTML = "<p>Excluded shadow text</p>";
+    doc.body.append(excludedHost);
+
+    const result = extractParagraphs(
+      doc.body,
+      rule({ shadowRootSelectors: ["hidden-card", "excluded-card"] }),
+    );
+    expect(result.map((p) => p.text)).toEqual([
+      "Editable false should translate.",
+    ]);
+  });
 });

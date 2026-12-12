@@ -9,7 +9,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const browserMock = vi.hoisted(() => {
   const messageListeners = new Set<(message: unknown) => void>();
-  const activatedListeners = new Set<(info: { tabId: number }) => void>();
+  const activatedListeners = new Set<
+    (info: { tabId: number; windowId?: number }) => void
+  >();
   const updatedListeners = new Set<
     (
       tabId: number,
@@ -35,13 +37,16 @@ const browserMock = vi.hoisted(() => {
     tabs: {
       query: vi.fn(),
       get: vi.fn(),
+      getCurrent: vi.fn(),
       sendMessage: vi.fn(),
       onActivated: {
-        addListener: vi.fn((listener: (info: { tabId: number }) => void) =>
-          activatedListeners.add(listener),
+        addListener: vi.fn(
+          (listener: (info: { tabId: number; windowId?: number }) => void) =>
+            activatedListeners.add(listener),
         ),
-        removeListener: vi.fn((listener: (info: { tabId: number }) => void) =>
-          activatedListeners.delete(listener),
+        removeListener: vi.fn(
+          (listener: (info: { tabId: number; windowId?: number }) => void) =>
+            activatedListeners.delete(listener),
         ),
       },
       onUpdated: {
@@ -83,15 +88,17 @@ let storage: Record<string, unknown>;
 let writeTextMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  window.history.replaceState(null, "", "/");
   storage = { config: withKDefaults(DEFAULT_CONFIG), kSidePanelHistory: [] };
   browserMock.messageListeners.clear();
   browserMock.activatedListeners.clear();
   browserMock.updatedListeners.clear();
   browserMock.runtime.openOptionsPage.mockReset();
+  browserMock.tabs.getCurrent.mockReset().mockResolvedValue(undefined);
   browserMock.tabs.query
     .mockReset()
     .mockResolvedValue([
-      { id: 8, title: "Article", url: "https://example.com/article" },
+      { id: 8, windowId: 1, title: "Article", url: "https://example.com/article" },
     ]);
   browserMock.tabs.get
     .mockReset()
@@ -268,5 +275,96 @@ describe("SidePanel", () => {
     expect(screen.getByRole("tab", { name: "Quick Translate" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "AI Ask" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Explain this" })).toBeTruthy();
+  });
+
+  it("uses ?sourceTabId and non-extension fallback tab, filters windowId, surfaces real errors, and avoids initial history writes", async () => {
+    window.history.replaceState(null, "", "/?sourceTabId=77");
+    const assistant: AssistantClient = {
+      complete: vi.fn().mockRejectedValue(new Error("Invalid API key 401")),
+      supportsStreaming: vi.fn().mockResolvedValue(false),
+    };
+    browserMock.tabs.sendMessage.mockImplementation(async (id, message) => {
+      if (id === 77 && message.type === "getSelectionText") {
+        return { text: "mobile selection" };
+      }
+      return { text: "" };
+    });
+
+    const view = render(<SidePanel assistant={assistant} />);
+    const source = await screen.findByLabelText("输入要翻译的文字");
+
+    // Must not write kSidePanelHistory on initial load
+    expect(browserMock.storage.local.set).not.toHaveBeenCalled();
+
+    // Activate tab in another window -> must be ignored
+    for (const listener of browserMock.activatedListeners) {
+      listener({ tabId: 99, windowId: 2 });
+    }
+
+    fireEvent.click(screen.getByRole("button", { name: "解释这段" }));
+    await screen.findByText("Invalid API key 401");
+    expect(browserMock.tabs.sendMessage).toHaveBeenCalledWith(77, {
+      type: "getSelectionText",
+    });
+
+    // Switch back to translate tab and verify actual error is surfaced
+    fireEvent.click(screen.getByRole("tab", { name: "文本快译" }));
+    fireEvent.input(source, { target: { value: "hello" } });
+    fireEvent.click(screen.getByRole("button", { name: "翻译文字" }));
+    await screen.findByText("Invalid API key 401");
+    view.unmount();
+
+    // When opened as standalone extension tab without query param, fall back to most recently accessed web tab
+    window.history.replaceState(null, "", "/");
+    browserMock.tabs.getCurrent.mockResolvedValue({ id: 50, windowId: 1 });
+    browserMock.tabs.query.mockImplementation(async (query) => {
+      if (query.active) {
+        return [
+          {
+            id: 50,
+            windowId: 1,
+            url: "chrome-extension://abc/src/ui/sidepanel/index.html",
+          },
+        ];
+      }
+      return [
+        {
+          id: 50,
+          windowId: 1,
+          url: "chrome-extension://abc/src/ui/sidepanel/index.html",
+          lastAccessed: 300,
+        },
+        {
+          id: 12,
+          windowId: 1,
+          url: "https://older.example.com",
+          lastAccessed: 100,
+        },
+        {
+          id: 34,
+          windowId: 1,
+          url: "https://recent.example.com",
+          lastAccessed: 200,
+        },
+      ];
+    });
+    browserMock.tabs.sendMessage.mockImplementation(async (id, message) => {
+      if (id === 34 && message.type === "getSelectionText") {
+        return { text: "recent tab text" };
+      }
+      return { text: "" };
+    });
+
+    const okAssistant: AssistantClient = {
+      complete: vi.fn().mockResolvedValue("fallback explanation"),
+      supportsStreaming: vi.fn().mockResolvedValue(false),
+    };
+    render(<SidePanel assistant={okAssistant} />);
+    await screen.findByLabelText("输入要翻译的文字");
+    fireEvent.click(screen.getByRole("button", { name: "解释这段" }));
+    await screen.findByText("fallback explanation");
+    expect(browserMock.tabs.sendMessage).toHaveBeenCalledWith(34, {
+      type: "getSelectionText",
+    });
   });
 });

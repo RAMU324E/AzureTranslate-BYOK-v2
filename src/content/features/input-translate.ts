@@ -2,7 +2,7 @@ import {
   DEFAULT_INPUT_LANGUAGE_ALIASES,
   withKDefaults,
 } from "../../shared/k-types";
-import { isSameLang, normalizeLang } from "../../shared/lang";
+import { isSameLang, LANGUAGE_CODES, normalizeLang } from "../../shared/lang";
 import type { Config, LangCode } from "../../shared/types";
 import { languageName, setUiLocaleOverride, t } from "../../ui/shared/i18n";
 import { detectTextLanguage } from "../extract/language";
@@ -391,13 +391,49 @@ function readLanguagePrefix(
   };
 }
 
+const NON_TEXT_INPUT_TYPES = new Set([
+  "password",
+  "email",
+  "number",
+  "date",
+  "time",
+  "datetime-local",
+  "month",
+  "week",
+  "hidden",
+  "file",
+  "checkbox",
+  "radio",
+  "range",
+  "color",
+  "submit",
+  "button",
+  "reset",
+  "image",
+]);
+
+const TARGET_LANGUAGE_CODES = LANGUAGE_CODES.filter(
+  (code): code is Exclude<LangCode, "auto"> => code !== "auto",
+);
+const TARGET_LANGUAGE_SET = new Set(
+  TARGET_LANGUAGE_CODES.map((code) => code.toLowerCase()),
+);
+
 function findEditable(target: EventTarget | null): EditableField | null {
   if (!(target instanceof Element)) return null;
   const field = target.closest(
     "input, textarea, [contenteditable]:not([contenteditable='false'])",
   );
+  if (field instanceof HTMLInputElement) {
+    const type = (
+      field.getAttribute("type") ||
+      field.type ||
+      "text"
+    ).toLowerCase();
+    if (NON_TEXT_INPUT_TYPES.has(type)) return null;
+    return field;
+  }
   if (
-    field instanceof HTMLInputElement ||
     field instanceof HTMLTextAreaElement ||
     field instanceof HTMLElement
   ) {
@@ -448,7 +484,11 @@ function replaceInputValue(
   translation: string,
 ): void {
   field.focus();
-  field.setSelectionRange(0, field.value.length);
+  try {
+    field.setSelectionRange(0, field.value.length);
+  } catch {
+    // Some input types or detached elements reject setSelectionRange.
+  }
   let inserted: boolean;
   try {
     inserted = document.execCommand("insertText", false, translation);
@@ -474,6 +514,13 @@ function replaceContentEditable(field: HTMLElement, translation: string): void {
   range.selectNodeContents(field);
   selection?.removeAllRanges();
   selection?.addRange(range);
+  let inserted: boolean;
+  try {
+    inserted = document.execCommand("insertText", false, translation);
+  } catch {
+    inserted = false;
+  }
+  if (inserted) return;
   selection?.deleteFromDocument();
   const text = document.createTextNode(translation);
   range.insertNode(text);
@@ -504,11 +551,54 @@ export function init(ctx: FeatureContext): () => void {
   let pending: PendingTranslation | null = null;
   let disposed = false;
   let targetBar: HTMLElement | null = null;
+  let errorNotice: HTMLElement | null = null;
+  let errorNoticeTimer: ReturnType<typeof setTimeout> | undefined;
   let focusOutTimer: ReturnType<typeof setTimeout> | undefined;
 
   const hideTargetBar = (): void => {
     targetBar?.remove();
     targetBar = null;
+  };
+
+  const hideErrorNotice = (): void => {
+    if (errorNoticeTimer !== undefined) {
+      clearTimeout(errorNoticeTimer);
+      errorNoticeTimer = undefined;
+    }
+    errorNotice?.remove();
+    errorNotice = null;
+  };
+
+  const showErrorNotice = (field: EditableField, message: string): void => {
+    hideErrorNotice();
+    const host = document.createElement("div");
+    host.dataset.imt = "input-error";
+    const rect = field.getBoundingClientRect();
+    host.style.cssText = [
+      "position:fixed",
+      `left:${Math.max(8, rect.left)}px`,
+      `top:${Math.max(8, rect.top - 38)}px`,
+      "z-index:2147483647",
+      "pointer-events:none",
+    ].join(";");
+    const shadow = host.attachShadow({ mode: "open" });
+    const style = document.createElement("style");
+    style.textContent =
+      ":host{font:12px/1.4 system-ui,sans-serif}.msg{max-width:300px;padding:6px 10px;border-radius:8px;color:#fff;background:#b91c1c;box-shadow:0 4px 12px rgb(0 0 0 / 24%);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}";
+    const box = document.createElement("div");
+    box.className = "msg";
+    box.setAttribute("role", "alert");
+    box.textContent = message;
+    shadow.append(style, box);
+    document.documentElement.append(host);
+    errorNotice = host;
+    errorNoticeTimer = setTimeout(() => {
+      errorNoticeTimer = undefined;
+      if (errorNotice === host) {
+        host.remove();
+        errorNotice = null;
+      }
+    }, 3_000);
   };
 
   const showTargetBar = (field: EditableField): void => {
@@ -530,7 +620,7 @@ export function init(ctx: FeatureContext): () => void {
     automatic.value = "auto-target";
     automatic.textContent = t("common.auto");
     select.append(automatic);
-    for (const language of ["en", "zh-CN", "zh-TW", "ja", "ko"] as const) {
+    for (const language of TARGET_LANGUAGE_CODES) {
       const option = document.createElement("option");
       option.value = language;
       option.textContent = languageName(language);
@@ -633,9 +723,13 @@ export function init(ctx: FeatureContext): () => void {
           replaceContentEditable(field, translation);
         }
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (!operation.cancelled) operation.restore();
         if (pending === operation) pending = null;
+        if (!disposed && !operation.cancelled) {
+          const detail = error instanceof Error ? error.message.trim() : "";
+          showErrorNotice(field, detail || t("common.failed"));
+        }
       });
   };
 
@@ -651,6 +745,37 @@ export function init(ctx: FeatureContext): () => void {
       ? "//"
       : config.input.startingTriggerKey;
 
+  const hasSingleSlashLanguagePrefix = (
+    value: string,
+    requireBody: boolean,
+  ): boolean => {
+    if (
+      config.input.startingTriggerKey !== "/" ||
+      !value.startsWith("/") ||
+      value.startsWith("//")
+    ) {
+      return false;
+    }
+    const rest = value.slice(1);
+    const alias = readAliasToken(rest, config.input.languageAliases, false);
+    if (alias) {
+      return !requireBody || rest.slice(alias.length).trim().length > 0;
+    }
+    const separator = rest.search(/\s/u);
+    if (separator <= 0) return false;
+    const token = rest.slice(0, separator).toLowerCase();
+    if (!TARGET_LANGUAGE_SET.has(token)) return false;
+    return !requireBody || rest.slice(separator + 1).trim().length > 0;
+  };
+
+  const matchesStartingTrigger = (
+    value: string,
+    requireBody: boolean,
+  ): boolean =>
+    allowStarting &&
+    (value.startsWith(startingPrefix) ||
+      hasSingleSlashLanguagePrefix(value, requireBody));
+
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === "Escape" && pending) {
       event.preventDefault();
@@ -663,11 +788,7 @@ export function init(ctx: FeatureContext): () => void {
     if (!field) return;
     const value = fieldValue(field);
 
-    if (
-      event.key === "Enter" &&
-      allowStarting &&
-      value.startsWith(startingPrefix)
-    ) {
+    if (event.key === "Enter" && matchesStartingTrigger(value, true)) {
       event.preventDefault();
       keyTimes.delete(field);
       translate(field, value);
@@ -677,7 +798,7 @@ export function init(ctx: FeatureContext): () => void {
     const trailingKey = normalizedTriggerKey(config.input.trailingTriggerKey);
     if (event.key !== trailingKey) {
       keyTimes.delete(field);
-      if (!allowStarting || !value.startsWith(startingPrefix)) {
+      if (!matchesStartingTrigger(value, false)) {
         hideTargetBar();
       }
       return;
@@ -685,6 +806,8 @@ export function init(ctx: FeatureContext): () => void {
 
     if (!allowTrailing || !value.trim()) return;
 
+    const trailingCount = Math.max(1, config.input.trailingTriggerCount);
+    const priorCount = trailingCount - 1;
     const now = Date.now();
     const times = (keyTimes.get(field) ?? []).filter(
       (time) => now - time <= config.input.trailingTriggerTimeoutMs,
@@ -695,31 +818,27 @@ export function init(ctx: FeatureContext): () => void {
     // Only surface the optional target-language bar once the user is clearly chaining
     // repeated trigger presses (e.g. 2nd rapid space before 3rd), never on a single space.
     if (
-      config.input.trailingTriggerCount >= 3 &&
-      times.length === config.input.trailingTriggerCount - 1 &&
+      trailingCount >= 3 &&
+      times.length === priorCount &&
       value.endsWith(trailingKey)
     ) {
       showTargetBar(field);
     }
 
     if (
-      value.endsWith(
-        trailingKey.repeat(config.input.trailingTriggerCount - 1),
-      ) &&
+      value.endsWith(trailingKey.repeat(priorCount)) &&
       isRepeatedKeyTrigger(
         times,
-        config.input.trailingTriggerCount,
+        trailingCount,
         config.input.trailingTriggerTimeoutMs,
       )
     ) {
       event.preventDefault();
       keyTimes.delete(field);
+      const stripLength = trailingKey.length * priorCount;
       translate(
         field,
-        value.slice(
-          0,
-          -trailingKey.length * (config.input.trailingTriggerCount - 1),
-        ),
+        stripLength > 0 ? value.slice(0, -stripLength) : value,
       );
     }
   };
@@ -727,7 +846,7 @@ export function init(ctx: FeatureContext): () => void {
   const onInput = (event: Event): void => {
     const field = findEditable(event.target);
     if (!field) return;
-    if (allowStarting && fieldValue(field).startsWith(startingPrefix)) {
+    if (matchesStartingTrigger(fieldValue(field), false)) {
       showTargetBar(field);
     } else if (targetBar) {
       hideTargetBar();
@@ -756,6 +875,7 @@ export function init(ctx: FeatureContext): () => void {
     }
     cancelPending();
     hideTargetBar();
+    hideErrorNotice();
     document.removeEventListener("keydown", onKeyDown, true);
     document.removeEventListener("input", onInput, true);
     document.removeEventListener("focusout", onFocusOut, true);

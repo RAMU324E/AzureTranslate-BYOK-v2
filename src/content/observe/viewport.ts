@@ -48,7 +48,7 @@ export function observeViewport(
   onVisible: (ids: string[]) => void,
   options: ViewportObserverOptions = {},
 ): ViewportObserver {
-  const idsByElement = new Map<Element, string>();
+  const idsByElement = new Map<Element, Set<string>>();
   const visibleIds = new Set<string>();
   let idleHandle: number | undefined;
   let timerHandle: ReturnType<typeof setTimeout> | undefined;
@@ -85,13 +85,16 @@ export function observeViewport(
             if (!entry.isIntersecting) {
               continue;
             }
-            const id = idsByElement.get(entry.target);
-            if (!id) {
+            const ids = idsByElement.get(entry.target);
+            if (!ids || ids.size === 0) {
               continue;
             }
-            visibleIds.add(id);
+            for (const id of ids) {
+              visibleIds.add(id);
+            }
             hasVisibleEntry = true;
             observer?.unobserve(entry.target);
+            idsByElement.delete(entry.target);
           }
           if (hasVisibleEntry) {
             schedule();
@@ -106,9 +109,17 @@ export function observeViewport(
       return;
     }
     const normalized = normalizeContainer(input, id);
-    idsByElement.set(normalized.container, normalized.id);
+    let ids = idsByElement.get(normalized.container);
+    const alreadyObserved = ids !== undefined && ids.size > 0;
+    if (!ids) {
+      ids = new Set<string>();
+      idsByElement.set(normalized.container, ids);
+    }
+    ids.add(normalized.id);
     if (observer) {
-      observer.observe(normalized.container);
+      if (!alreadyObserved) {
+        observer.observe(normalized.container);
+      }
     } else {
       visibleIds.add(normalized.id);
       schedule();
@@ -116,13 +127,27 @@ export function observeViewport(
   };
 
   const remove = (containerOrId: Element | string): void => {
-    for (const [container, id] of idsByElement) {
-      if (containerOrId !== container && containerOrId !== id) {
+    if (isElement(containerOrId)) {
+      const ids = idsByElement.get(containerOrId);
+      if (ids) {
+        for (const id of ids) {
+          visibleIds.delete(id);
+        }
+      }
+      observer?.unobserve(containerOrId);
+      idsByElement.delete(containerOrId);
+      return;
+    }
+
+    visibleIds.delete(containerOrId);
+    for (const [container, ids] of [...idsByElement.entries()]) {
+      if (!ids.delete(containerOrId)) {
         continue;
       }
-      observer?.unobserve(container);
-      idsByElement.delete(container);
-      visibleIds.delete(id);
+      if (ids.size === 0) {
+        observer?.unobserve(container);
+        idsByElement.delete(container);
+      }
     }
   };
 

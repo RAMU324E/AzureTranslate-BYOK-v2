@@ -56,19 +56,27 @@ const translationModePatternSchema = z.object({
   dualMatches: z.array(z.string()).default([]),
   translationMatches: z.array(z.string()).default([]),
 });
+function isHttpOrHttpsUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+const httpUrlSchema = z
+  .string()
+  .url()
+  .refine(isHttpOrHttpsUrl, "URL must use HTTP or HTTPS");
+
 const remoteRuleSubscriptionSchema = z.object({
-  url: z
-    .string()
-    .url()
-    .refine(
-      (value) => value.startsWith("https://") || value.startsWith("http://"),
-      "Remote rule URL must use HTTP or HTTPS",
-    ),
+  url: httpUrlSchema,
   enabled: z.boolean().default(true),
 });
 
 /** Runtime schema for persisted service settings. */
-const serviceConfigBaseSchema: z.ZodType<ServiceConfig> = z.object({
+const serviceConfigObjectSchema = z.object({
   kind: z.enum([
     "openai-compatible",
     "openai-responses",
@@ -98,11 +106,11 @@ const serviceConfigBaseSchema: z.ZodType<ServiceConfig> = z.object({
   name: z.string().optional(),
   enabled: z.boolean().optional(),
   apiKey: z.string().optional(),
-  baseUrl: z.string().url().optional(),
+  baseUrl: httpUrlSchema.optional(),
   model: z.string().optional(),
   prompt: z.string().optional(),
   apiPath: z.string().optional(),
-  temperature: z.number().optional(),
+  temperature: z.number().min(0).max(2).optional(),
   maxTokens: z.number().int().positive().optional(),
   timeoutMs: z.number().int().positive().optional(),
   method: z.string().optional(),
@@ -132,7 +140,7 @@ const serviceConfigBaseSchema: z.ZodType<ServiceConfig> = z.object({
 });
 
 export const serviceConfigSchema: z.ZodType<ServiceConfig> =
-  serviceConfigBaseSchema;
+  serviceConfigObjectSchema;
 
 /** Runtime schema for built-in and user site rules. */
 export const ruleSchema: z.ZodType<Rule> = z.object({
@@ -232,14 +240,140 @@ const DEFAULT_SHORTCUTS: Record<string, string> = {
   openAiWritingModal: "",
 };
 
-/** Runtime schema for the complete local configuration, including defaults. */
-export const configSchema: z.ZodType<Config> = z.object({
+const translationLanguagePairSchema = z.object({
+  from: langCodeSchema,
+  to: langCodeSchema,
+});
+
+const inputObjectSchema = z.object({
+  enabled: z.boolean().default(true),
+  trigger: z.enum(["//", "space3"]).default("//"),
+  targetLanguage: langCodeSchema.optional(),
+  triggerMode: z.enum(["prefix", "trailing", "both"]).default("both"),
+  startingTriggerKey: z.string().min(1).default("/"),
+  trailingTriggerKey: z.string().min(1).default(" "),
+  trailingTriggerCount: z.number().int().positive().default(3),
+  trailingTriggerTimeoutMs: z.number().int().positive().default(1500),
+  languageAliases: z
+    .record(z.string(), z.array(z.string()))
+    .default(DEFAULT_INPUT_LANGUAGE_ALIASES),
+  showTargetBar: z.boolean().default(false),
+  autoTargetLanguage: z.boolean().default(false),
+});
+
+const hoverObjectSchema = z.object({
+  enabled: z.boolean().default(false),
+  holdKey: z.enum(["Alt", "Ctrl", "Shift"]).default("Alt"),
+});
+
+const selectionObjectSchema = z.object({
+  enabled: z.boolean().default(true),
+  dictionary: z.boolean().default(true),
+  autoRead: z.boolean().default(false),
+  triggerMode: z
+    .enum(["icon-hover", "icon-click", "direct"])
+    .default("icon-click"),
+  enabledPatterns: z.array(z.string()).default(["<all_urls>"]),
+  voiceByLanguage: z.record(z.string(), z.string()).default({}),
+});
+
+const floatBallObjectSchema = z.object({
+  enabled: z.boolean().default(true),
+  position: z.enum(["left", "right"]).default("right"),
+});
+
+const subtitleObjectSchema = z.object({
+  enabled: z.boolean().default(true),
+  youtube: z.boolean().default(true),
+  preTranslation: z.boolean().default(true),
+  fontSize: z.number().min(10).max(72).default(24),
+  sourceColor: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/i)
+    .default("#ffffff"),
+  translationColor: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/i)
+    .default("#ffffff"),
+  backgroundColor: z
+    .string()
+    .regex(/^#[0-9a-f]{6}$/i)
+    .default("#080808"),
+  backgroundOpacity: z.number().min(0).max(1).default(0.75),
+  position: z.enum(["top", "center", "bottom"]).default("bottom"),
+  mode: z.enum(["dual", "translation-only", "source-only"]).default("dual"),
+  offsetX: z.number().default(0),
+  offsetY: z.number().default(0),
+  asrEnabled: z.boolean().default(true),
+  asrApiUrl: z
+    .string()
+    .refine(
+      (value) => value === "" || isHttpOrHttpsUrl(value),
+      "ASR API URL must be empty or use HTTP or HTTPS",
+    )
+    .default("https://api.groq.com/openai/v1/audio/transcriptions"),
+  asrApiKey: z.string().default(""),
+  asrModel: z.string().default("whisper-large-v3-turbo"),
+  asrLanguage: z.string().default("auto"),
+});
+
+const mangaObjectSchema = z.object({
+  enabled: z.boolean().default(true),
+  visionService: z.string().default(""),
+  direction: z.enum(["vertical", "horizontal", "auto"]).default("vertical"),
+  fontFamily: z
+    .enum(["default", "rounded", "serif", "yahei", "custom"])
+    .default("default"),
+  customFont: z.string().default(""),
+  fontScale: z.number().min(0.75).max(1.35).default(1),
+  preloadScreens: z.string().default("all"),
+  concurrency: z.number().int().min(1).max(20).default(10),
+  glossary: z.string().default(""),
+  customSites: z.string().default(""),
+  debugFileLog: z.boolean().default(false),
+});
+
+const pdfObjectSchema = z.object({
+  interceptLinks: z.boolean().default(false),
+  mode: z.enum(["dual", "translation"]).default("dual"),
+  theme: z.string().default("none"),
+});
+
+const sidePanelObjectSchema = z.object({
+  enabled: z.boolean().default(true),
+  service: z.string().optional(),
+  targetLanguage: langCodeSchema.optional(),
+  historyLimit: z.number().int().positive().default(50),
+});
+
+const aiWritingObjectSchema = z.object({
+  enabled: z.boolean().default(true),
+  service: z.string().optional(),
+  targetLanguage: langCodeSchema.optional(),
+  prompts: z
+    .object({
+      summarize: z.string().default(DEFAULT_AI_WRITING_PROMPTS.summarize),
+      polish: z.string().default(DEFAULT_AI_WRITING_PROMPTS.polish),
+      translate: z.string().default(DEFAULT_AI_WRITING_PROMPTS.translate),
+      suggestions: z.string().default(DEFAULT_AI_WRITING_PROMPTS.suggestions),
+    })
+    .default(DEFAULT_AI_WRITING_PROMPTS),
+});
+
+const searchEnhancementObjectSchema = z.object({
+  enabled: z.boolean().default(false),
+});
+
+const cacheObjectSchema = z.object({
+  enabled: z.boolean().default(true),
+  maxAgeDays: z.number().int().positive().default(30),
+});
+
+const configObjectSchema = z.object({
   version: z.number().int().nonnegative().default(CONFIG_VERSION),
   targetLanguage: langCodeSchema.default("zh-CN"),
   sourceLanguage: langCodeSchema.default("auto"),
-  translationLanguagePairs: z
-    .array(z.object({ from: langCodeSchema, to: langCodeSchema }))
-    .optional(),
+  translationLanguagePairs: z.array(translationLanguagePairSchema).optional(),
   translationMode: z.enum(["dual", "translation"]).default("dual"),
   theme: z.string().default("none"),
   uiTheme: z.enum(["system", "light", "dark"]).default("system"),
@@ -266,149 +400,46 @@ export const configSchema: z.ZodType<Config> = z.object({
   glossaries: z.array(glossarySchema).default([]),
   userRules: z.array(ruleSchema).default([]),
   uiLanguage: z.enum(["auto", "zh-CN", "zh-TW", "ja", "en"]).default("auto"),
-  input: z
-    .object({
-      enabled: z.boolean().default(true),
-      trigger: z.enum(["//", "space3"]).default("//"),
-      targetLanguage: langCodeSchema.optional(),
-      triggerMode: z.enum(["prefix", "trailing", "both"]).default("both"),
-      startingTriggerKey: z.string().min(1).default("/"),
-      trailingTriggerKey: z.string().min(1).default(" "),
-      trailingTriggerCount: z.number().int().positive().default(3),
-      trailingTriggerTimeoutMs: z.number().int().positive().default(1500),
-      languageAliases: z
-        .record(z.string(), z.array(z.string()))
-        .default(DEFAULT_INPUT_LANGUAGE_ALIASES),
-      showTargetBar: z.boolean().default(false),
-      autoTargetLanguage: z.boolean().default(false),
-    })
-    .default({
-      enabled: true,
-      trigger: "//",
-      triggerMode: "both",
-      startingTriggerKey: "/",
-      trailingTriggerKey: " ",
-      trailingTriggerCount: 3,
-      trailingTriggerTimeoutMs: 1500,
-      languageAliases: DEFAULT_INPUT_LANGUAGE_ALIASES,
-      showTargetBar: false,
-      autoTargetLanguage: false,
-    }),
-  hover: z
-    .object({
-      enabled: z.boolean().default(false),
-      holdKey: z.enum(["Alt", "Ctrl", "Shift"]).default("Alt"),
-    })
-    .default({ enabled: false, holdKey: "Alt" }),
-  selection: z
-    .object({
-      enabled: z.boolean().default(true),
-      dictionary: z.boolean().default(true),
-      autoRead: z.boolean().default(false),
-      triggerMode: z
-        .enum(["icon-hover", "icon-click", "direct"])
-        .default("icon-click"),
-      enabledPatterns: z.array(z.string()).default(["<all_urls>"]),
-      voiceByLanguage: z.record(z.string(), z.string()).default({}),
-    })
-    .default({
-      enabled: true,
-      dictionary: true,
-      autoRead: false,
-      triggerMode: "icon-click",
-      enabledPatterns: ["<all_urls>"],
-      voiceByLanguage: {},
-    }),
-  floatBall: z
-    .object({
-      enabled: z.boolean().default(true),
-      position: z.enum(["left", "right"]).default("right"),
-    })
-    .default({ enabled: true, position: "right" }),
-  subtitle: z
-    .object({
-      enabled: z.boolean().default(true),
-      youtube: z.boolean().default(true),
-      preTranslation: z.boolean().default(true),
-      fontSize: z.number().min(10).max(72).default(24),
-      sourceColor: z
-        .string()
-        .regex(/^#[0-9a-f]{6}$/i)
-        .default("#ffffff"),
-      translationColor: z
-        .string()
-        .regex(/^#[0-9a-f]{6}$/i)
-        .default("#ffffff"),
-      backgroundColor: z
-        .string()
-        .regex(/^#[0-9a-f]{6}$/i)
-        .default("#080808"),
-      backgroundOpacity: z.number().min(0).max(1).default(0.75),
-      position: z.enum(["top", "center", "bottom"]).default("bottom"),
-      mode: z.enum(["dual", "translation-only", "source-only"]).default("dual"),
-      offsetX: z.number().default(0),
-      offsetY: z.number().default(0),
-      asrEnabled: z.boolean().default(true),
-      asrApiUrl: z
-        .string()
-        .default("https://api.groq.com/openai/v1/audio/transcriptions"),
-      asrApiKey: z.string().default(""),
-      asrModel: z.string().default("whisper-large-v3-turbo"),
-      asrLanguage: z.string().default("auto"),
-    })
-    .default(DEFAULT_SUBTITLE_CONFIG),
-  manga: z
-    .object({
-      enabled: z.boolean().default(true),
-      visionService: z.string().default(""),
-      direction: z.enum(["vertical", "horizontal", "auto"]).default("vertical"),
-      fontFamily: z
-        .enum(["default", "rounded", "serif", "yahei", "custom"])
-        .default("default"),
-      customFont: z.string().default(""),
-      fontScale: z.number().min(0.75).max(1.35).default(1),
-      preloadScreens: z.string().default("all"),
-      concurrency: z.number().int().min(1).max(20).default(10),
-      glossary: z.string().default(""),
-      customSites: z.string().default(""),
-      debugFileLog: z.boolean().default(false),
-    })
-    .default(DEFAULT_MANGA_CONFIG),
-  pdf: z
-    .object({
-      interceptLinks: z.boolean().default(false),
-      mode: z.enum(["dual", "translation"]).default("dual"),
-      theme: z.string().default("none"),
-    })
-    .default({ interceptLinks: false, mode: "dual", theme: "none" }),
-  sidePanel: z
-    .object({
-      enabled: z.boolean().default(true),
-      service: z.string().optional(),
-      targetLanguage: langCodeSchema.optional(),
-      historyLimit: z.number().int().positive().default(50),
-    })
-    .default({ enabled: true, historyLimit: 50 }),
-  aiWriting: z
-    .object({
-      enabled: z.boolean().default(true),
-      service: z.string().optional(),
-      targetLanguage: langCodeSchema.optional(),
-      prompts: z
-        .object({
-          summarize: z.string().default(DEFAULT_AI_WRITING_PROMPTS.summarize),
-          polish: z.string().default(DEFAULT_AI_WRITING_PROMPTS.polish),
-          translate: z.string().default(DEFAULT_AI_WRITING_PROMPTS.translate),
-          suggestions: z
-            .string()
-            .default(DEFAULT_AI_WRITING_PROMPTS.suggestions),
-        })
-        .default(DEFAULT_AI_WRITING_PROMPTS),
-    })
-    .default({
-      enabled: true,
-      prompts: DEFAULT_AI_WRITING_PROMPTS,
-    }),
+  input: inputObjectSchema.default({
+    enabled: true,
+    trigger: "//",
+    triggerMode: "both",
+    startingTriggerKey: "/",
+    trailingTriggerKey: " ",
+    trailingTriggerCount: 3,
+    trailingTriggerTimeoutMs: 1500,
+    languageAliases: DEFAULT_INPUT_LANGUAGE_ALIASES,
+    showTargetBar: false,
+    autoTargetLanguage: false,
+  }),
+  hover: hoverObjectSchema.default({ enabled: false, holdKey: "Alt" }),
+  selection: selectionObjectSchema.default({
+    enabled: true,
+    dictionary: true,
+    autoRead: false,
+    triggerMode: "icon-click",
+    enabledPatterns: ["<all_urls>"],
+    voiceByLanguage: {},
+  }),
+  floatBall: floatBallObjectSchema.default({
+    enabled: true,
+    position: "right",
+  }),
+  subtitle: subtitleObjectSchema.default(DEFAULT_SUBTITLE_CONFIG),
+  manga: mangaObjectSchema.default(DEFAULT_MANGA_CONFIG),
+  pdf: pdfObjectSchema.default({
+    interceptLinks: false,
+    mode: "dual",
+    theme: "none",
+  }),
+  sidePanel: sidePanelObjectSchema.default({
+    enabled: true,
+    historyLimit: 50,
+  }),
+  aiWriting: aiWritingObjectSchema.default({
+    enabled: true,
+    prompts: DEFAULT_AI_WRITING_PROMPTS,
+  }),
   translationModeUrlPattern: translationModePatternSchema.default({
     dualMatches: [],
     translationMatches: [],
@@ -434,16 +465,12 @@ export const configSchema: z.ZodType<Config> = z.object({
   translationLineHeight: z.union([z.string(), z.number()]).optional(),
   globalCustomCss: z.string().default(""),
   remoteRules: z.array(remoteRuleSubscriptionSchema).default([]),
-  searchEnhancement: z
-    .object({ enabled: z.boolean().default(false) })
-    .default({ enabled: false }),
-  cache: z
-    .object({
-      enabled: z.boolean().default(true),
-      maxAgeDays: z.number().int().positive().default(30),
-    })
-    .default({ enabled: true, maxAgeDays: 30 }),
+  searchEnhancement: searchEnhancementObjectSchema.default({ enabled: false }),
+  cache: cacheObjectSchema.default({ enabled: true, maxAgeDays: 30 }),
 });
+
+/** Runtime schema for the complete local configuration, including defaults. */
+export const configSchema: z.ZodType<Config> = configObjectSchema;
 
 /** Defaults used when no configuration has been stored. */
 export const DEFAULT_CONFIG: Config = configSchema.parse({});
@@ -601,28 +628,142 @@ registerConfigMigration(2, (config) => {
   };
 });
 
-/** Upgrade unknown stored data and validate it as the current configuration. */
-export function migrateConfig(value: unknown): Config {
-  let current: Record<string, unknown> = isRecord(value) ? { ...value } : {};
-  let version =
-    typeof current.version === "number" && Number.isInteger(current.version)
-      ? current.version
-      : 0;
+const RECOVERABLE_OBJECT_SHAPES: Record<
+  string,
+  Record<string, z.ZodTypeAny>
+> = {
+  input: inputObjectSchema.shape,
+  hover: hoverObjectSchema.shape,
+  selection: selectionObjectSchema.shape,
+  floatBall: floatBallObjectSchema.shape,
+  subtitle: subtitleObjectSchema.shape,
+  manga: mangaObjectSchema.shape,
+  pdf: pdfObjectSchema.shape,
+  sidePanel: sidePanelObjectSchema.shape,
+  aiWriting: aiWritingObjectSchema.shape,
+  translationModeUrlPattern: translationModePatternSchema.shape,
+  translationModeLanguagePattern: translationModePatternSchema.shape,
+  searchEnhancement: searchEnhancementObjectSchema.shape,
+  cache: cacheObjectSchema.shape,
+};
 
-  while (version < CONFIG_VERSION) {
-    const migrate = migrationHooks.get(version);
-    current = migrate ? migrate(current) : { ...current, version: version + 1 };
-    version += 1;
-    current.version = version;
+const RECOVERABLE_ARRAY_ITEMS: Record<string, z.ZodTypeAny> = {
+  userRules: ruleSchema,
+  remoteRules: remoteRuleSubscriptionSchema,
+  glossaries: glossarySchema,
+  translationLanguagePairs: translationLanguagePairSchema,
+  alwaysTranslateLangs: langCodeSchema,
+  neverTranslateLangs: langCodeSchema,
+};
+
+function recoverObjectFields(
+  shape: Record<string, z.ZodTypeAny>,
+  raw: Record<string, unknown>,
+): Record<string, unknown> {
+  const recovered: Record<string, unknown> = {};
+  for (const [key, fieldSchema] of Object.entries(shape)) {
+    if (!(key in raw)) continue;
+    const res = fieldSchema.safeParse(raw[key]);
+    if (res.success) {
+      recovered[key] = res.data;
+    }
   }
+  return recovered;
+}
 
-  const parsed = configSchema.parse(current);
+function recoverServiceEntry(raw: unknown): ServiceConfig | undefined {
+  const full = serviceConfigObjectSchema.safeParse(raw);
+  if (full.success) return full.data;
+  if (!isRecord(raw)) return undefined;
+  const kindRes = serviceConfigObjectSchema.shape.kind.safeParse(raw.kind);
+  if (!kindRes.success) return undefined;
+  const partial = recoverObjectFields(serviceConfigObjectSchema.shape, raw);
+  const reparsed = serviceConfigObjectSchema.safeParse(partial);
+  return reparsed.success ? reparsed.data : undefined;
+}
+
+function ensureDefaultServices(parsed: Config): Config {
   for (const [id, fallback] of Object.entries(DEFAULT_SERVICES)) {
     if (!(id in parsed.services)) {
       parsed.services[id] = { ...fallback };
     }
   }
   return parsed;
+}
+
+/** Upgrade unknown stored data and validate it as the current configuration. */
+export function migrateConfig(value: unknown): Config {
+  let current: Record<string, unknown> = isRecord(value) ? { ...value } : {};
+  let version =
+    typeof current.version === "number" &&
+    Number.isInteger(current.version) &&
+    current.version >= 0
+      ? current.version
+      : 0;
+
+  while (version < CONFIG_VERSION) {
+    const migrate = migrationHooks.get(version);
+    try {
+      current = migrate ? migrate(current) : { ...current, version: version + 1 };
+    } catch {
+      current = { ...current, version: version + 1 };
+    }
+    version += 1;
+    current.version = version;
+  }
+
+  const fast = configObjectSchema.safeParse(current);
+  if (fast.success) {
+    return ensureDefaultServices(fast.data);
+  }
+
+  const recovered: Record<string, unknown> = {};
+  for (const [key, fieldSchema] of Object.entries(configObjectSchema.shape)) {
+    if (!(key in current)) continue;
+    const rawValue = current[key];
+    const direct = (fieldSchema as z.ZodTypeAny).safeParse(rawValue);
+    if (direct.success) {
+      recovered[key] = direct.data;
+      continue;
+    }
+
+    if (key === "services" && isRecord(rawValue)) {
+      const services: Record<string, ServiceConfig> = {};
+      for (const [svcId, svcRaw] of Object.entries(rawValue)) {
+        const recoveredSvc = recoverServiceEntry(svcRaw);
+        if (recoveredSvc) {
+          services[svcId] = recoveredSvc;
+        }
+      }
+      recovered.services = services;
+      continue;
+    }
+
+    const nestedShape = RECOVERABLE_OBJECT_SHAPES[key];
+    if (nestedShape && isRecord(rawValue)) {
+      const partialObj = recoverObjectFields(nestedShape, rawValue);
+      const reparsed = (fieldSchema as z.ZodTypeAny).safeParse(partialObj);
+      if (reparsed.success) {
+        recovered[key] = reparsed.data;
+      }
+      continue;
+    }
+
+    const itemSchema = RECOVERABLE_ARRAY_ITEMS[key];
+    if (itemSchema && Array.isArray(rawValue)) {
+      const validItems = rawValue
+        .map((item) => itemSchema.safeParse(item))
+        .filter((res) => res.success)
+        .map((res) => res.data);
+      const reparsed = (fieldSchema as z.ZodTypeAny).safeParse(validItems);
+      if (reparsed.success) {
+        recovered[key] = reparsed.data;
+      }
+    }
+  }
+
+  const parsed = configObjectSchema.parse(recovered);
+  return ensureDefaultServices(parsed);
 }
 
 /** Read, migrate, default, and validate configuration from local storage. */

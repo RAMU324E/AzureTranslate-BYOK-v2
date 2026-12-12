@@ -186,6 +186,9 @@ describe("selection translation", () => {
   it("validates dictionary data, site patterns, and language voices", () => {
     expect(isSingleWord("mother-in-law")).toBe(true);
     expect(isSingleWord("two words")).toBe(false);
+    expect(isSingleWord("図書館")).toBe(true);
+    expect(isSingleWord("今日はとてもいい天気ですね")).toBe(false);
+    expect(isSingleWord("a".repeat(31))).toBe(false);
     expect(
       parseDictionaryResponse(
         '{"word":"run","parts":[{"partOfSpeech":"verb","definitions":["跑"],"examples":[]}]}',
@@ -260,7 +263,7 @@ describe("selection translation", () => {
     dispose();
   });
 
-  it("falls back to plain translation when AI dictionary assistant throws", async () => {
+  it("falls back to plain translation when AI dictionary assistant throws a non-auth error, and stops retry cascade on 401/429", async () => {
     const paragraph = document.createElement("p");
     paragraph.textContent = "ephemeral";
     document.body.append(paragraph);
@@ -280,7 +283,7 @@ describe("selection translation", () => {
       toString: () => "ephemeral",
     } as unknown as Selection);
     const assistant = {
-      complete: vi.fn().mockRejectedValue(new Error("401 unauthorized")),
+      complete: vi.fn().mockRejectedValue(new Error("Dictionary mode unavailable")),
     };
     const translateText = vi.fn().mockResolvedValue("短暂的");
     const dispose = init(
@@ -314,6 +317,42 @@ describe("selection translation", () => {
     expect(assistant.complete).toHaveBeenCalledOnce();
     expect(translateText).toHaveBeenCalledWith("ephemeral", "en", "zh-CN");
     dispose();
+
+    // Terminal 401/429 auth failure must NOT cascade into fallbackTranslate
+    const authAssistant = {
+      complete: vi.fn().mockRejectedValue(new Error("401 unauthorized")),
+    };
+    const authFallback = vi.fn().mockResolvedValue("should not be called");
+    const disposeAuth = init(
+      {
+        config: {
+          sourceLanguage: "en",
+          targetLanguage: "zh-CN",
+          service: "openai-compatible",
+          selection: {
+            enabled: true,
+            dictionary: true,
+            triggerMode: "direct",
+          },
+        } as unknown as FeatureContext["config"],
+        rule: { matches: ["<all_urls>"] },
+        translateText: authFallback,
+        translateParagraph: vi.fn(),
+        toggleTranslate: vi.fn(),
+        isTranslated: vi.fn(),
+      },
+      { assistant: authAssistant },
+    );
+    paragraph.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    const authHost = document.querySelector<HTMLElement>('[data-imt="selection"]')!;
+    await vi.waitFor(() =>
+      expect(authHost.shadowRoot!.querySelector(".result")!.textContent).toBe(
+        "401 unauthorized",
+      ),
+    );
+    expect(authAssistant.complete).toHaveBeenCalledOnce();
+    expect(authFallback).not.toHaveBeenCalled();
+    disposeAuth();
   });
 
   it("copies clean newline-formatted dictionary text and shows temporary copied feedback", async () => {
@@ -490,5 +529,109 @@ describe("selection translation", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("does not trigger fallbackTranslate when cancelled/closed/timed out and avoids duplicate fallback when canStream is false", async () => {
+    const paragraph = document.createElement("p");
+    paragraph.textContent = "multiple words here";
+    document.body.append(paragraph);
+    vi.spyOn(window, "getSelection").mockReturnValue({
+      anchorNode: paragraph.firstChild,
+      focusNode: paragraph.firstChild,
+      rangeCount: 1,
+      getRangeAt: () =>
+        ({
+          getBoundingClientRect: () => ({
+            right: 60,
+            bottom: 30,
+            width: 40,
+            height: 12,
+          }),
+        }) as unknown as Range,
+      toString: () => "multiple words here",
+    } as unknown as Selection);
+
+    // 1) Closing the popup before a pending stream rejects must NOT trigger fallbackTranslate
+    let rejectStream: ((err: Error) => void) | undefined;
+    const translateText1 = vi.fn().mockResolvedValue("should not fire");
+    const dispose1 = init(
+      {
+        config: {
+          sourceLanguage: "en",
+          targetLanguage: "zh-CN",
+          service: "openai-compatible",
+          selection: {
+            enabled: true,
+            dictionary: false,
+            triggerMode: "direct",
+          },
+        } as unknown as FeatureContext["config"],
+        rule: { matches: ["<all_urls>"] },
+        translateText: translateText1,
+        translateParagraph: vi.fn(),
+        toggleTranslate: vi.fn(),
+        isTranslated: vi.fn(),
+      },
+      {
+        assistant: {
+          complete: vi.fn(),
+          supportsStreaming: vi.fn().mockResolvedValue(true),
+          stream: vi.fn(
+            () =>
+              new Promise<string>((_resolve, reject) => {
+                rejectStream = reject;
+              }),
+          ),
+        },
+      },
+    );
+    paragraph.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    await Promise.resolve();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    rejectStream?.(new Error("Stream disconnected"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(translateText1).not.toHaveBeenCalled();
+    dispose1();
+
+    // 2) When supportsStreaming returns false and fallbackTranslate fails, it is NOT called twice
+    const translateText2 = vi
+      .fn()
+      .mockRejectedValue(new Error("Backend failure"));
+    const dispose2 = init(
+      {
+        config: {
+          sourceLanguage: "en",
+          targetLanguage: "zh-CN",
+          service: "openai-compatible",
+          selection: {
+            enabled: true,
+            dictionary: false,
+            triggerMode: "direct",
+          },
+        } as unknown as FeatureContext["config"],
+        rule: { matches: ["<all_urls>"] },
+        translateText: translateText2,
+        translateParagraph: vi.fn(),
+        toggleTranslate: vi.fn(),
+        isTranslated: vi.fn(),
+      },
+      {
+        assistant: {
+          complete: vi.fn(),
+          supportsStreaming: vi.fn().mockResolvedValue(false),
+          stream: vi.fn(),
+        },
+      },
+    );
+    paragraph.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    const host2 = document.querySelector<HTMLElement>('[data-imt="selection"]')!;
+    await vi.waitFor(() =>
+      expect(host2.shadowRoot!.querySelector(".result")!.textContent).toBe(
+        "Backend failure",
+      ),
+    );
+    expect(translateText2).toHaveBeenCalledTimes(1);
+    dispose2();
   });
 });

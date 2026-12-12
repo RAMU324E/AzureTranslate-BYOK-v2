@@ -74,4 +74,23 @@ describe("SubtitleRenderer", () => {
   it("converts configured background colors", () => {
     expect(hexToRgba("#080808", 0.75)).toBe("rgba(8, 8, 8, 0.75)");
   });
+
+  it("renders overlapping multi-speaker cues together", () => {
+    const video = document.createElement("video");
+    document.body.append(video);
+    const renderer = new SubtitleRenderer(video, DEFAULT_SUBTITLE_CONFIG);
+    renderer.setCues([
+      { start: 0, end: 3, text: "Speaker A", translation: "说话人 A" },
+      { start: 1, end: 4, text: "Speaker B", translation: "说话人 B" },
+    ]);
+    renderer.renderAt(1.5);
+    const root = renderer.host.shadowRoot;
+    expect(root?.querySelector(".source")?.textContent).toBe(
+      "Speaker A\nSpeaker B",
+    );
+    expect(root?.querySelector(".translation")?.textContent).toBe(
+      "说话人 A\n说话人 B",
+    );
+    renderer.dispose();
+  });
 });

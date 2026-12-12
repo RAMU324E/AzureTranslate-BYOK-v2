@@ -6,9 +6,33 @@ import type { FeatureContext } from "../context";
 
 export const MAX_CUES_PER_BATCH = 50;
 export const MAX_CHARS_PER_BATCH = 4_000;
+export const MAX_UNPUNCTUATED_CUES = 3;
+export const MAX_UNPUNCTUATED_DURATION_SECONDS = 10;
+export const MAX_UNPUNCTUATED_CHARS = 120;
+export const MAX_CONCURRENT_TRANSLATIONS = 4;
 export const DEFAULT_ROLLING_WINDOW_SECONDS = 60;
 
 const SENTENCE_END = /[.!?。！？…][\]})"'”’]*$/;
+const CJK_TAIL =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}。！？，、；：」』】）]$/u;
+const CJK_HEAD =
+  /^[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}「『【（]/u;
+
+function joinCueTexts(texts: readonly string[]): string {
+  let result = "";
+  for (const raw of texts) {
+    const part = raw.trim();
+    if (!part) continue;
+    if (!result) {
+      result = part;
+    } else if (CJK_TAIL.test(result) && CJK_HEAD.test(part)) {
+      result += part;
+    } else {
+      result += ` ${part}`;
+    }
+  }
+  return result;
+}
 
 function validCue(cue: SubtitleCue): boolean {
   return (
@@ -52,26 +76,49 @@ export function batchCueSentences(
   let current: SubtitleCue[] = [];
   let chars = 0;
 
+  const effectiveMaxCues = Math.min(maxCues, MAX_UNPUNCTUATED_CUES);
+  const effectiveMaxChars = Math.min(maxChars, MAX_UNPUNCTUATED_CHARS);
+
   const flush = (): void => {
     if (!current.length) return;
     batches.push({
       id: current.length === 1 ? current[0].id : undefined,
       start: current[0].start,
       end: current[current.length - 1].end,
-      text: current.map((cue) => cue.text.trim()).join(" "),
+      text: joinCueTexts(current.map((cue) => cue.text)),
     });
     current = [];
     chars = 0;
   };
 
   for (const cue of cues) {
-    const nextChars = chars + (current.length ? 1 : 0) + cue.text.length;
-    if (current.length && (current.length >= maxCues || nextChars > maxChars)) {
+    const trimmed = cue.text.trim();
+    const prevText = current.length ? current[current.length - 1]!.text.trim() : "";
+    const sepLen =
+      current.length && !(CJK_TAIL.test(prevText) && CJK_HEAD.test(trimmed))
+        ? 1
+        : 0;
+    const nextChars = chars + sepLen + trimmed.length;
+    const nextDuration = current.length
+      ? cue.end - current[0]!.start
+      : cue.end - cue.start;
+
+    if (
+      current.length &&
+      (current.length >= effectiveMaxCues ||
+        nextChars > effectiveMaxChars ||
+        nextDuration > MAX_UNPUNCTUATED_DURATION_SECONDS)
+    ) {
       flush();
     }
+    const addedSep =
+      current.length &&
+      !(CJK_TAIL.test(current[current.length - 1]!.text.trim()) && CJK_HEAD.test(trimmed))
+        ? 1
+        : 0;
     current.push(cue);
-    chars += (current.length > 1 ? 1 : 0) + cue.text.length;
-    if (SENTENCE_END.test(cue.text.trim())) flush();
+    chars += addedSep + trimmed.length;
+    if (SENTENCE_END.test(trimmed)) flush();
   }
   flush();
   return batches;
@@ -155,6 +202,12 @@ export class SubtitleEngine {
     await this.translateIndices(indices, this.generation);
   }
 
+  dispose(): void {
+    this.generation += 1;
+    this.listeners.clear();
+    this.cues = [];
+  }
+
   activeCue(currentTime: number): BilingualSubtitleCue | undefined {
     const cue = this.cues.find(
       (item) => item.start <= currentTime && currentTime < item.end,
@@ -187,10 +240,15 @@ export class SubtitleEngine {
     if (batch.length) batches.push(batch);
 
     for (const item of batches) {
-      await Promise.all(
-        item.map(async (index) => {
+      if (generation !== this.generation) return;
+      let cursor = 0;
+      const workerCount = Math.min(MAX_CONCURRENT_TRANSLATIONS, item.length);
+      const runWorker = async (): Promise<void> => {
+        while (cursor < item.length) {
+          if (generation !== this.generation) return;
+          const index = item[cursor++]!;
           const cue = this.cues[index];
-          if (!cue) return;
+          if (!cue || cue.translation !== undefined) continue;
           try {
             const translation = await this.translate(cue.text);
             if (generation === this.generation && this.cues[index] === cue) {
@@ -199,7 +257,10 @@ export class SubtitleEngine {
           } catch {
             // A failed cue remains untranslated and can be retried on the next window update.
           }
-        }),
+        }
+      };
+      await Promise.all(
+        Array.from({ length: workerCount }, () => runWorker()),
       );
       if (generation !== this.generation) return;
       this.emit();

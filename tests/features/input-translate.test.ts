@@ -673,4 +673,124 @@ describe("input translation", () => {
     );
     dispose();
   });
+
+  it("ignores password and non-text inputs", async () => {
+    const translateText = vi.fn().mockResolvedValue("leaked");
+    const dispose = init(context(translateText));
+
+    for (const type of ["password", "email", "number", "date", "checkbox"]) {
+      const input = document.createElement("input");
+      input.type = type;
+      input.value = "//secret";
+      document.body.append(input);
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+      );
+    }
+
+    await Promise.resolve();
+    expect(translateText).not.toHaveBeenCalled();
+    dispose();
+  });
+
+  it("triggers on single-slash language prefix /ja text, lists all languages in targetBar, handles trailingTriggerCount=1, uses execCommand on contentEditable, and surfaces errors", async () => {
+    const translateText = vi
+      .fn()
+      .mockResolvedValueOnce("こんにちは")
+      .mockResolvedValueOnce("translated-once")
+      .mockResolvedValueOnce("rich-replaced")
+      .mockRejectedValueOnce(new Error("429 Too Many Requests"));
+
+    const dispose = init({
+      ...context(translateText),
+      config: {
+        sourceLanguage: "auto",
+        targetLanguage: "zh-CN",
+        input: {
+          enabled: true,
+          trigger: "//",
+          startingTriggerKey: "/",
+          showTargetBar: true,
+        },
+      } as unknown as FeatureContext["config"],
+    });
+
+    const input = document.createElement("textarea");
+    input.value = "/ja hello";
+    document.body.append(input);
+    input.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    const select = document
+      .querySelector('[data-imt="input-target"]')
+      ?.shadowRoot?.querySelector("select");
+    expect(select).not.toBeNull();
+    expect(select!.options.length).toBeGreaterThan(10);
+
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+    );
+    await vi.waitFor(() => expect(input.value).toBe("こんにちは"));
+    expect(translateText).toHaveBeenNthCalledWith(1, "hello", "auto", "ja");
+    dispose();
+
+    // trailingTriggerCount === 1 should NOT slice(0, -0) to empty string
+    const disposeCount1 = init({
+      ...context(translateText),
+      config: {
+        sourceLanguage: "auto",
+        targetLanguage: "zh-CN",
+        input: {
+          enabled: true,
+          triggerMode: "trailing",
+          trailingTriggerKey: "Tab",
+          trailingTriggerCount: 1,
+        },
+      } as unknown as FeatureContext["config"],
+    });
+    const singleInput = document.createElement("input");
+    singleInput.value = "hello world";
+    document.body.append(singleInput);
+    singleInput.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Tab" }),
+    );
+    await vi.waitFor(() => expect(singleInput.value).toBe("translated-once"));
+    expect(translateText).toHaveBeenNthCalledWith(
+      2,
+      "hello world",
+      "auto",
+      "zh-CN",
+    );
+    disposeCount1();
+
+    // contentEditable prefers document.execCommand("insertText")
+    const execSpy = vi.fn().mockReturnValue(true);
+    Object.defineProperty(document, "execCommand", {
+      configurable: true,
+      value: execSpy,
+    });
+    const disposeEditable = init(context(translateText));
+    const editable = document.createElement("div");
+    editable.setAttribute("contenteditable", "true");
+    editable.textContent = "//rich text";
+    document.body.append(editable);
+    editable.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+    );
+    await vi.waitFor(() =>
+      expect(execSpy).toHaveBeenCalledWith("insertText", false, "rich-replaced"),
+    );
+
+    // Failed translation surfaces an error notice instead of swallowing silently
+    const failInput = document.createElement("input");
+    failInput.value = "//will fail";
+    document.body.append(failInput);
+    failInput.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
+    );
+    await vi.waitFor(() => {
+      const notice = document.querySelector('[data-imt="input-error"]');
+      expect(notice?.shadowRoot?.textContent).toContain("429 Too Many Requests");
+    });
+    disposeEditable();
+    expect(document.querySelector('[data-imt="input-error"]')).toBeNull();
+  });
 });

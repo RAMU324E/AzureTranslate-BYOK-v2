@@ -5,16 +5,64 @@ interface UrlListener {
   timer?: ReturnType<typeof setTimeout>;
 }
 
+interface RuntimeMessageEvent {
+  addListener(listener: (message: unknown) => void): void;
+  removeListener(listener: (message: unknown) => void): void;
+}
+
+interface ChromeRuntimeLike {
+  onMessage?: RuntimeMessageEvent;
+}
+
+interface NavigationApiLike {
+  addEventListener?(type: string, listener: EventListener): void;
+  removeEventListener?(type: string, listener: EventListener): void;
+}
+
 interface UrlController {
   listeners: Set<UrlListener>;
   originalPushState: History["pushState"];
   originalReplaceState: History["replaceState"];
   patchedPushState: History["pushState"];
   patchedReplaceState: History["replaceState"];
-  notify: () => void;
+  notify: (hintUrl?: string) => void;
+  eventNotify: EventListener;
+  runtimeMessageListener?: (message: unknown) => void;
+  runtimeOnMessage?: RuntimeMessageEvent;
+  navigationApi?: NavigationApiLike;
 }
 
 const controllers = new WeakMap<Window, UrlController>();
+
+function getRuntimeOnMessage(): RuntimeMessageEvent | undefined {
+  try {
+    const rt = (
+      globalThis as unknown as {
+        chrome?: { runtime?: ChromeRuntimeLike };
+        browser?: { runtime?: ChromeRuntimeLike };
+      }
+    );
+    return rt.chrome?.runtime?.onMessage ?? rt.browser?.runtime?.onMessage;
+  } catch {
+    return undefined;
+  }
+}
+
+function getNavigationApi(win: Window): NavigationApiLike | undefined {
+  try {
+    const nav = (win as unknown as { navigation?: NavigationApiLike }).navigation;
+    if (
+      nav &&
+      typeof nav.addEventListener === "function" &&
+      typeof nav.removeEventListener === "function"
+    ) {
+      return nav;
+    }
+  } catch {
+    // Ignore restricted Window access.
+  }
+  return undefined;
+}
 
 function createController(win: Window): UrlController {
   const history = win.history;
@@ -22,14 +70,18 @@ function createController(win: Window): UrlController {
   const originalReplaceState = history.replaceState;
   const listeners = new Set<UrlListener>();
 
-  const notify = (): void => {
+  const notify = (hintUrl?: string): void => {
     for (const listener of listeners) {
       if (listener.timer !== undefined) {
         clearTimeout(listener.timer);
       }
       listener.timer = setTimeout(() => {
         listener.timer = undefined;
-        const url = win.location.href;
+        const currentUrl = win.location.href;
+        const url =
+          currentUrl !== listener.lastUrl
+            ? currentUrl
+            : (hintUrl ?? currentUrl);
         if (url === listener.lastUrl) {
           return;
         }
@@ -37,6 +89,10 @@ function createController(win: Window): UrlController {
         listener.callback(url);
       }, listener.delayMs);
     }
+  };
+
+  const eventNotify: EventListener = () => {
+    notify();
   };
 
   const patchedPushState: History["pushState"] = function (
@@ -56,6 +112,32 @@ function createController(win: Window): UrlController {
     notify();
   };
 
+  const runtimeOnMessage = getRuntimeOnMessage();
+  let runtimeMessageListener: ((message: unknown) => void) | undefined;
+  if (runtimeOnMessage) {
+    runtimeMessageListener = (message: unknown): void => {
+      if (
+        typeof message === "object" &&
+        message !== null &&
+        (message as { type?: unknown }).type === "imt:spa-url-changed"
+      ) {
+        const incomingUrl = (message as { url?: unknown }).url;
+        notify(typeof incomingUrl === "string" ? incomingUrl : undefined);
+      }
+    };
+    try {
+      runtimeOnMessage.addListener(runtimeMessageListener);
+    } catch {
+      runtimeMessageListener = undefined;
+    }
+  }
+
+  const navigationApi = getNavigationApi(win);
+  if (navigationApi) {
+    navigationApi.addEventListener?.("navigatesuccess", eventNotify);
+    navigationApi.addEventListener?.("currententrychange", eventNotify);
+  }
+
   const controller: UrlController = {
     listeners,
     originalPushState,
@@ -63,16 +145,20 @@ function createController(win: Window): UrlController {
     patchedPushState,
     patchedReplaceState,
     notify,
+    eventNotify,
+    runtimeMessageListener,
+    runtimeOnMessage,
+    navigationApi,
   };
   history.pushState = patchedPushState;
   history.replaceState = patchedReplaceState;
-  win.addEventListener("popstate", notify);
-  win.addEventListener("hashchange", notify);
+  win.addEventListener("popstate", eventNotify);
+  win.addEventListener("hashchange", eventNotify);
   controllers.set(win, controller);
   return controller;
 }
 
-/** Subscribe to debounced history, popstate, and hash URL changes. */
+/** Subscribe to debounced history, popstate, Navigation API, background SPA, and hash URL changes. */
 export function onUrlChange(
   callback: (url: string) => void,
   delayMs = 500,
@@ -95,8 +181,27 @@ export function onUrlChange(
       return;
     }
 
-    win.removeEventListener("popstate", controller.notify);
-    win.removeEventListener("hashchange", controller.notify);
+    win.removeEventListener("popstate", controller.eventNotify);
+    win.removeEventListener("hashchange", controller.eventNotify);
+    if (controller.navigationApi) {
+      controller.navigationApi.removeEventListener?.(
+        "navigatesuccess",
+        controller.eventNotify,
+      );
+      controller.navigationApi.removeEventListener?.(
+        "currententrychange",
+        controller.eventNotify,
+      );
+    }
+    if (controller.runtimeOnMessage && controller.runtimeMessageListener) {
+      try {
+        controller.runtimeOnMessage.removeListener(
+          controller.runtimeMessageListener,
+        );
+      } catch {
+        // Extension context may already be invalidated.
+      }
+    }
     if (win.history.pushState === controller.patchedPushState) {
       win.history.pushState = controller.originalPushState;
     }

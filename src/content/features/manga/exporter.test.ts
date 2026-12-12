@@ -6,7 +6,10 @@ import {
   buildTranslatedMangaPdf,
   buildTranslatedMangaZip,
   computeCrc32,
+  convertDataUrlToJpeg,
   decodeDataUrlBytes,
+  MAX_SAFE_CANVAS_DIM,
+  parseBaselineJpegDimensions,
   sanitizeExportFilename,
   triggerBlobDownload,
 } from "./exporter";
@@ -175,6 +178,97 @@ describe("manga exporter", () => {
       revokeSpy.mockRestore();
       clickSpy.mockRestore();
       vi.useRealTimers();
+    }
+  });
+
+  it("skips canvas re-encoding for valid baseline RGB JPEGs and downscales ultra-tall canvases exceeding 16384px", async () => {
+    // Construct minimal valid 8-bit 3-component baseline JPEG (SOI + SOF0 640x480 + EOI)
+    const baselineJpeg = new Uint8Array([
+      0xff, 0xd8,
+      0xff, 0xc0, 0x00, 0x11, 0x08, 0x01, 0xe0, 0x02, 0x80, 0x03,
+      0x01, 0x11, 0x00, 0x02, 0x11, 0x00, 0x03, 0x11, 0x00,
+      0xff, 0xd9,
+    ]);
+    expect(parseBaselineJpegDimensions(baselineJpeg)).toEqual({
+      width: 640,
+      height: 480,
+    });
+    // Truncated JPEG (missing EOI 0xFF 0xD9), desynced marker byte, or too-short SOF0 must return null
+    expect(parseBaselineJpegDimensions(baselineJpeg.slice(0, -2))).toBeNull();
+    const desyncedJpeg = new Uint8Array([0xff, 0xd8, 0x12, 0x34, ...baselineJpeg.slice(2)]);
+    expect(parseBaselineJpegDimensions(desyncedJpeg)).toBeNull();
+    const shortSof0 = new Uint8Array([
+      0xff, 0xd8,
+      0xff, 0xc0, 0x00, 0x08, 0x08, 0x01, 0xe0, 0x02, 0x80, 0x03,
+      0xff, 0xd9,
+    ]);
+    expect(parseBaselineJpegDimensions(shortSof0)).toBeNull();
+    const base64Jpeg = btoa(String.fromCharCode(...baselineJpeg));
+    const createElemSpy = vi.spyOn(document, "createElement");
+    const fast = await convertDataUrlToJpeg(`data:image/jpeg;base64,${base64Jpeg}`);
+    expect(fast.width).toBe(640);
+    expect(fast.height).toBe(480);
+    expect(fast.jpegBytes).toEqual(baselineJpeg);
+    expect(createElemSpy).not.toHaveBeenCalledWith("canvas");
+    createElemSpy.mockRestore();
+
+    // Non-JPEG ultra-tall image (800 x 32768) must downscale to <= MAX_SAFE_CANVAS_DIM (16384)
+    const origImage = globalThis.Image;
+    let allocatedW = 0;
+    let allocatedH = 0;
+    const origCreate = document.createElement.bind(document);
+    vi.spyOn(document, "createElement").mockImplementation(((tag: string) => {
+      if (tag === "canvas") {
+        let cw = 0;
+        let ch = 0;
+        return {
+          get width() {
+            return cw;
+          },
+          set width(v: number) {
+            if (v > 0) allocatedW = v;
+            cw = v;
+          },
+          get height() {
+            return ch;
+          },
+          set height(v: number) {
+            if (v > 0) allocatedH = v;
+            ch = v;
+          },
+          getContext: () => ({
+            fillStyle: "",
+            fillRect: vi.fn(),
+            drawImage: vi.fn(),
+          }),
+          toDataURL: () => TINY_JPEG_DATA_URL,
+        } as unknown as HTMLCanvasElement;
+      }
+      return origCreate(tag);
+    }) as typeof document.createElement);
+
+    class FakeTallImage {
+      decoding = "sync";
+      naturalWidth = 800;
+      naturalHeight = 32768;
+      width = 800;
+      height = 32768;
+      onload: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      set src(_val: string) {
+        queueMicrotask(() => this.onload?.());
+      }
+    }
+    (globalThis as unknown as { Image: unknown }).Image = FakeTallImage;
+    try {
+      const res = await convertDataUrlToJpeg(TINY_PNG_DATA_URL);
+      expect(allocatedH).toBe(MAX_SAFE_CANVAS_DIM);
+      expect(allocatedW).toBe(400);
+      expect(res.height).toBe(MAX_SAFE_CANVAS_DIM);
+      expect(res.width).toBe(400);
+    } finally {
+      (globalThis as unknown as { Image: unknown }).Image = origImage;
+      vi.restoreAllMocks();
     }
   });
 });

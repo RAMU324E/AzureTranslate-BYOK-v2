@@ -43,7 +43,7 @@ export function extractPdfParagraphs(
   );
   if (!items.length) return [];
 
-  const lines = buildLines(items, viewport.width);
+  const lines = buildLines(items, viewport.width, viewport.scale);
   const columns = detectColumns(lines, viewport.width);
   if (!columns) return mergeParagraphLines(lines);
 
@@ -109,7 +109,12 @@ function positionItem(
   };
 }
 
-function buildLines(items: PositionedTextItem[], pageWidth: number): PdfLine[] {
+function buildLines(
+  items: PositionedTextItem[],
+  pageWidth: number,
+  viewportScale: number,
+): PdfLine[] {
+  const minBaselineTolerance = 2 * Math.max(0.25, viewportScale);
   const rows: PositionedTextItem[][] = [];
   for (const item of [...items].sort((a, b) =>
     a.baseline === b.baseline ? a.bbox.x - b.bbox.x : a.baseline - b.baseline,
@@ -119,7 +124,10 @@ function buildLines(items: PositionedTextItem[], pageWidth: number): PdfLine[] {
       return (
         anchor !== undefined &&
         Math.abs(anchor.baseline - item.baseline) <=
-          Math.max(2, Math.min(anchor.fontSize, item.fontSize) * 0.35)
+          Math.max(
+            minBaselineTolerance,
+            Math.min(anchor.fontSize, item.fontSize) * 0.35,
+          )
       );
     });
     if (row) row.push(item);
@@ -255,10 +263,39 @@ function mergeBand(
   ];
 }
 
+function estimateColumnX(lines: readonly PdfLine[]): number {
+  const xs = lines.map((line) => line.bbox.x).sort((a, b) => a - b);
+  if (xs.length <= 2) return xs[0] ?? 0;
+
+  const fontSize = median(lines.map((line) => line.fontSize));
+  const tolerance = Math.max(1, fontSize * 0.45);
+  const clusters: Array<{ anchor: number; count: number; sum: number }> = [];
+  for (const x of xs) {
+    const last = clusters.at(-1);
+    if (last && x - last.anchor <= tolerance) {
+      last.count += 1;
+      last.sum += x;
+    } else {
+      clusters.push({ anchor: x, count: 1, sum: x });
+    }
+  }
+
+  const minSupport = Math.max(2, Math.ceil(xs.length * 0.2));
+  const leftSupported = clusters.find((entry) => entry.count >= minSupport);
+  if (leftSupported) return leftSupported.sum / leftSupported.count;
+
+  const modal = clusters.reduce((best, entry) =>
+    entry.count > best.count ? entry : best,
+  );
+  if (modal.count >= 2) return modal.sum / modal.count;
+
+  return xs[Math.floor(xs.length * 0.2)] ?? xs[0] ?? 0;
+}
+
 function mergeParagraphLines(input: PdfLine[]): PdfParagraph[] {
   const lines = [...input].sort(byTop);
   if (!lines.length) return [];
-  const columnX = Math.min(...lines.map((line) => line.bbox.x));
+  const columnX = estimateColumnX(lines);
   const groups: PdfLine[][] = [];
   let group: PdfLine[] = [];
 

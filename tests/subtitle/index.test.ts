@@ -453,4 +453,58 @@ describe("subtitle feature initialization", () => {
       restoreYt();
     }
   });
+
+  it("excludes decorative muted autoplay loop videos from ASR pill and cleans up detached SPA video sessions", async () => {
+    const restoreUrl = setTestUrl("https://www.twitch.tv/videos/98765");
+    try {
+      const decorative = createPlayableVideo();
+      decorative.loop = true;
+      decorative.muted = true;
+      decorative.controls = false;
+
+      const normal = createPlayableVideo();
+      const trackEl = document.createElement("track");
+      trackEl.kind = "subtitles";
+      Object.defineProperty(trackEl, "track", {
+        configurable: true,
+        value: {
+          mode: "showing",
+          cues: {
+            0: { id: "c1", startTime: 0, endTime: 2, text: "Stream caption." },
+            length: 1,
+          },
+        },
+      });
+      normal.append(trackEl);
+
+      const dispose = initSubtitles({
+        config: {
+          subtitle: {
+            enabled: true,
+            youtube: true,
+            preTranslation: true,
+            asrEnabled: true,
+          },
+          sourceLanguage: "en",
+          targetLanguage: "zh-CN",
+          neverTranslateSites: [],
+          alwaysTranslateSites: [],
+        },
+        translateText: vi.fn(async (text: string) => `ZH:${text}`),
+      } as unknown as FeatureContext);
+
+      // Only the non-decorative video gets an ASR pill
+      expect(document.querySelectorAll('[data-byok="video-asr-btn"]')).toHaveLength(1);
+      expect(document.querySelector('[data-imt="subtitle-overlay"]')).not.toBeNull();
+
+      // Detaching the <video> on a non-YouTube SPA disposes the subtitle session & overlay
+      normal.remove();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(document.querySelector('[data-imt="subtitle-overlay"]')).toBeNull();
+
+      dispose();
+    } finally {
+      restoreUrl();
+    }
+  });
 });

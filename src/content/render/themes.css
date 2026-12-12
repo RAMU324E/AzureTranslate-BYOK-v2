@@ -1,6 +1,5 @@
 :root,
 :host {
-  --imt-target-color: inherit;
   --imt-target-font-size: inherit;
   --imt-target-line-height: inherit;
   --imt-accent-color: #c25a43;
@@ -85,7 +84,7 @@ br[data-imt="br"].imt-source-hidden {
 }
 
 .imt-theme-highlight {
-  color: #26211e !important;
+  color: var(--imt-target-color, #26211e) !important;
   background: var(--imt-highlight-bg) !important;
   border-radius: 0.16em;
   padding-inline: 0.16em;
@@ -119,7 +118,7 @@ br[data-imt="br"].imt-source-hidden {
 
 .imt-theme-paper {
   display: block !important;
-  color: #26211e !important;
+  color: var(--imt-target-color, #26211e) !important;
   background: var(--imt-paper-bg) !important;
   border: 1px solid var(--imt-paper-border) !important;
   border-radius: 0.3em;
@@ -205,16 +204,20 @@ br[data-imt="br"].imt-source-hidden {
 }
 
 .imt-theme-blur,
-.imt-translation-mask .imt-target {
+.imt-translation-mask .imt-target:not(.imt-loading, .imt-error),
+:host(.imt-translation-mask) .imt-target:not(.imt-loading, .imt-error) {
   filter: blur(0.32em);
   transition: filter 120ms ease;
 }
 
 .imt-theme-blur:hover,
 .imt-theme-blur:focus-within,
-.imt-translation-mask .imt-target:hover,
-.imt-translation-mask .imt-target:focus-within,
-.imt-translation-mask .imt-target[data-imt-editing="true"] {
+.imt-translation-mask .imt-target:not(.imt-loading, .imt-error):hover,
+.imt-translation-mask .imt-target:not(.imt-loading, .imt-error):focus-within,
+.imt-translation-mask .imt-target[data-imt-editing="true"],
+:host(.imt-translation-mask) .imt-target:not(.imt-loading, .imt-error):hover,
+:host(.imt-translation-mask) .imt-target:not(.imt-loading, .imt-error):focus-within,
+:host(.imt-translation-mask) .imt-target[data-imt-editing="true"] {
   filter: none;
 }
 

@@ -835,4 +835,36 @@ describe("initLiveDomSubtitles", () => {
     expect(skippedHarness.sent).toHaveLength(0);
     disposeSkipped();
   });
+
+  it("enforces maxWait cap so continuous chat mutations never starve caption translation", async () => {
+    const harness = createMockPort((req) => `ZH:${req.paragraphs[0]!.text}`);
+    const dispose = initLiveDomSubtitles(createContext(), {
+      url: "https://www.tiktok.com/@creator/live",
+      openPort: () => harness.port,
+    });
+
+    const container = document.createElement("div");
+    container.className = "DivInfoPosition-a";
+    const caption = document.createElement("div");
+    caption.className = "DivVideoClosedCaption-a";
+    caption.textContent = "Live stream caption must not starve.";
+    container.appendChild(caption);
+    document.body.appendChild(container);
+
+    // Emit noisy chat mutations every 150ms (faster than 250ms debounce) for 1500ms
+    for (let i = 0; i < 10; i += 1) {
+      const chat = document.createElement("div");
+      chat.textContent = `chat-${i}`;
+      document.body.appendChild(chat);
+      await vi.advanceTimersByTimeAsync(150);
+    }
+    await flushMicrotasks();
+
+    expect(harness.sent.length).toBeGreaterThanOrEqual(1);
+    expect(
+      caption.querySelector(`[${LIVE_CAPTION_ATTR}="${LIVE_CAPTION_VALUE}"]`)
+        ?.textContent,
+    ).toBe("ZH:Live stream caption must not starve.");
+    dispose();
+  });
 });

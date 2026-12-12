@@ -193,5 +193,29 @@ describe("SubtitleFilePage i18n", () => {
     expect(sentMessages[0].service).toBe("bing");
     expect(sentMessages[0].to).toBe("ja");
     expect(screen.getByText("[ja] Hello world")).toBeTruthy();
+
+    // Switching target language clears old translations and re-translates cleanly
+    fireEvent.change(targetSelect, { target: { value: "ko" } });
+    expect(screen.getByText("共 2 条字幕，已翻译 0 条")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "翻译全部字幕" }));
+    await screen.findByText("[ko] Hello world");
+    expect(sentMessages).toHaveLength(2);
+    expect(sentMessages[1].to).toBe("ko");
+
+    // Clicking Translate again when all cues are already translated re-translates instead of no-oping
+    fireEvent.click(screen.getByRole("button", { name: "翻译全部字幕" }));
+    await waitFor(() => expect(sentMessages).toHaveLength(3));
+
+    // Verify >= 1 hour timestamps format as HH:MM:SS.mmm
+    const longFile = new File(
+      ["WEBVTT\n\n01:02:03.500 --> 01:02:05.000\nOver one hour cue\n"],
+      "movie.vtt",
+      { type: "text/vtt" },
+    );
+    fireEvent.drop(mainEl, {
+      dataTransfer: { files: [longFile] },
+    });
+    await screen.findByText("movie.vtt");
+    expect(screen.getByText("01:02:03.500")).toBeTruthy();
   });
 });

@@ -71,6 +71,30 @@ describe("userscript runtime", () => {
     expect(requestUrl).toContain("translate.googleapis.com");
     expect(requestUrl).toContain("q=hello");
   });
+
+  it("uses POST and chunking for long texts to avoid HTTP 414", async () => {
+    const methods: string[] = [];
+    const bodies: string[] = [];
+    const gm: UserscriptGmApi = {
+      getValue: (_key, fallback) => fallback,
+      setValue: vi.fn(),
+      xmlHttpRequest: (details) => {
+        methods.push(details.method);
+        bodies.push(details.data ?? "");
+        details.onload({
+          status: 200,
+          response: [[["分段译文", "chunk"]], null, "en"],
+        });
+      },
+    };
+    const runtime = new GmUserscriptRuntime(gm);
+    const longText = "word ".repeat(1_300).trim();
+    const result = await runtime.translateText(longText, "en", "zh-CN");
+    expect(methods.length).toBeGreaterThanOrEqual(2);
+    expect(methods.every((m) => m === "POST")).toBe(true);
+    expect(bodies.every((b) => b.startsWith("q="))).toBe(true);
+    expect(result).toContain("分段译文");
+  });
 });
 
 describe("userscript page translation", () => {
@@ -91,7 +115,6 @@ describe("userscript page translation", () => {
       getConfig: async () => config,
       saveConfig: async (patch) => ({ ...config, ...patch }),
       translateText: async () => "这是译文。",
-      sendMessage: async () => config,
     };
     const controller = new UserscriptPageController(
       runtime,

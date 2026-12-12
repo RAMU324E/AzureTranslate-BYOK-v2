@@ -1,4 +1,5 @@
 import type {
+  JsonValue,
   LangCode,
   RateLimit,
   ReasoningEffort,
@@ -41,6 +42,7 @@ export interface GeminiServiceOptions {
   promptUser?: string;
   temperature?: number;
   maxTokens?: number;
+  headers?: Record<string, string>;
   stream?: boolean;
   reasoningEffort?: ReasoningEffort;
   ignoreResRegexs?: string[];
@@ -51,6 +53,15 @@ export interface GeminiServiceOptions {
 }
 
 interface GeminiResponse {
+  error?: {
+    code?: number;
+    message?: string;
+    status?: string;
+  };
+  promptFeedback?: {
+    blockReason?: string;
+    blockReasonMessage?: string;
+  };
   candidates?: Array<{
     content?: { parts?: Array<{ text?: unknown; thought?: unknown }> };
     finishReason?: string;
@@ -61,6 +72,56 @@ interface GeminiResponse {
   };
 }
 
+const GEMINI_BLOCKED_FINISH_REASONS = new Set([
+  "SAFETY",
+  "RECITATION",
+  "PROHIBITED_CONTENT",
+  "BLOCKLIST",
+  "SPII",
+]);
+
+function checkGeminiResponse(data: GeminiResponse, serviceId: string): void {
+  if (data.error) {
+    const code = data.error.code;
+    const kind =
+      code === 401 || code === 403
+        ? "auth"
+        : code === 429
+          ? "rate_limit"
+          : "network";
+    const retryable =
+      code === 429 || (typeof code === "number" && code >= 500);
+    throw new TranslateError(
+      kind,
+      data.error.message || data.error.status || "Gemini returned an error.",
+      {
+        serviceId,
+        retryable,
+        details: data.error as unknown as JsonValue,
+      },
+    );
+  }
+  const blockReason = data.promptFeedback?.blockReason;
+  if (blockReason && blockReason !== "BLOCK_REASON_UNSPECIFIED") {
+    throw new TranslateError(
+      "refused",
+      `Gemini blocked the prompt (${blockReason}).`,
+      { serviceId, retryable: false },
+    );
+  }
+  const finishReason = data.candidates?.[0]?.finishReason;
+  if (
+    finishReason &&
+    GEMINI_BLOCKED_FINISH_REASONS.has(finishReason.toUpperCase())
+  ) {
+    throw new TranslateError(
+      "refused",
+      `Gemini blocked the response (${finishReason}).`,
+      { serviceId, retryable: false },
+    );
+  }
+}
+
 function responseText(data: GeminiResponse): string | undefined {
   const content = data.candidates?.[0]?.content?.parts
     ?.filter((part) => part.thought !== true)
@@ -68,6 +129,10 @@ function responseText(data: GeminiResponse): string | undefined {
     .filter((text): text is string => typeof text === "string")
     .join("");
   return content || undefined;
+}
+
+export function isGeminiThinkingModel(model: string): boolean {
+  return /gemini-(?:2\.5|[34])|thinking/i.test(model);
 }
 
 export interface GeminiThinkingResolution {
@@ -81,15 +146,23 @@ export function resolveGeminiThinking(
   model: string,
   effort?: ReasoningEffort,
 ): GeminiThinkingResolution | undefined {
-  if (!effort || effort === "default") return undefined;
+  if (!effort || effort === "default" || !isGeminiThinkingModel(model)) {
+    return undefined;
+  }
   if (/gemini-[34]/i.test(model)) {
+    const isPro = /pro/i.test(model);
     switch (effort) {
       case "none":
       case "minimal":
-        return {
-          thinkingConfig: { thinkingLevel: "MINIMAL" },
-          reserveTokens: 0,
-        };
+        return isPro
+          ? {
+              thinkingConfig: { thinkingLevel: "LOW" },
+              reserveTokens: 1_024,
+            }
+          : {
+              thinkingConfig: { thinkingLevel: "MINIMAL" },
+              reserveTokens: 0,
+            };
       case "low":
         return {
           thinkingConfig: { thinkingLevel: "LOW" },
@@ -134,6 +207,20 @@ export function resolveGeminiThinking(
   };
 }
 
+function shouldRetryGeminiThinking400(bodyText: string): boolean {
+  if (!bodyText.trim()) return true;
+  if (
+    /api[_ -]?key|permission|quota|token count exceeds|exceeds the maximum number of tokens/i.test(
+      bodyText,
+    )
+  ) {
+    return false;
+  }
+  return /thinking|budget|level|unknown name|unrecognized|not supported|invalid|bad param/i.test(
+    bodyText,
+  );
+}
+
 /** Gemini generateContent adapter with optional SSE streaming. */
 export class GeminiService extends BaseService {
   private readonly apiKey?: string;
@@ -143,6 +230,7 @@ export class GeminiService extends BaseService {
   private readonly promptUser?: string;
   private readonly temperature?: number;
   private readonly maxTokens: number;
+  private readonly headers: Record<string, string>;
   private readonly stream: boolean;
   private readonly refusalPatterns: RegExp[];
   private readonly timeoutMs: number;
@@ -173,6 +261,7 @@ export class GeminiService extends BaseService {
     this.promptUser = options.promptUser;
     this.temperature = options.temperature;
     this.maxTokens = options.maxTokens ?? 4_096;
+    this.headers = options.headers ?? {};
     this.stream = options.stream ?? false;
     this.refusalPatterns = buildRefusalPatterns(options.ignoreResRegexs);
     this.timeoutMs = options.timeoutMs ?? 101_000;
@@ -199,6 +288,20 @@ export class GeminiService extends BaseService {
     return `${normalizedBase}/models/${encodeURIComponent(this.model)}:${method}${query}`;
   }
 
+  private buildHeaders(): Record<string, string> {
+    return {
+      "Content-Type": "application/json",
+      ...(this.apiKey ? { "x-goog-api-key": this.apiKey } : {}),
+      ...this.headers,
+    };
+  }
+
+  private resolvedTemperature(): number | undefined {
+    if (this.temperature !== undefined) return this.temperature;
+    // Gemini 3+ models warn against forcing temperature: 0.
+    return /gemini-[34]/i.test(this.model) ? undefined : 0;
+  }
+
   private async runAssistant(
     request: AssistantRequest,
     signal: AbortSignal,
@@ -208,13 +311,14 @@ export class GeminiService extends BaseService {
     const method = useStream ? "streamGenerateContent" : "generateContent";
     const params = new URLSearchParams();
     if (useStream) params.set("alt", "sse");
-    if (this.apiKey) params.set("key", this.apiKey);
     const query = params.size ? `?${params}` : "";
     const url = this.endpointUrl(method, query);
+    const headers = this.buildHeaders();
     const resolvedThinking = resolveGeminiThinking(
       this.model,
       this.reasoningEffort,
     );
+    const temperature = this.resolvedTemperature();
     const buildBody = (includeThinking: boolean): string => {
       const thinking = includeThinking ? resolvedThinking : undefined;
       const maxOutputTokens =
@@ -230,7 +334,7 @@ export class GeminiService extends BaseService {
           parts: [{ text: message.content }],
         })),
         generationConfig: {
-          temperature: this.temperature ?? 0,
+          ...(temperature !== undefined ? { temperature } : {}),
           maxOutputTokens,
           ...(thinking !== undefined
             ? { thinkingConfig: thinking.thinkingConfig }
@@ -243,7 +347,7 @@ export class GeminiService extends BaseService {
       url,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: buildBody(true),
       },
       signal,
@@ -251,17 +355,20 @@ export class GeminiService extends BaseService {
       this.id,
     );
     if (response.status === 400 && resolvedThinking !== undefined) {
-      response = await fetchWithTimeout(
-        url,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: buildBody(false),
-        },
-        signal,
-        this.timeoutMs,
-        this.id,
-      );
+      const errBody = await response.clone().text().catch(() => "");
+      if (shouldRetryGeminiThinking400(errBody)) {
+        response = await fetchWithTimeout(
+          url,
+          {
+            method: "POST",
+            headers,
+            body: buildBody(false),
+          },
+          signal,
+          this.timeoutMs,
+          this.id,
+        );
+      }
     }
     if (!response.ok) throw await responseError(response, this.id);
 
@@ -271,8 +378,11 @@ export class GeminiService extends BaseService {
           this.id,
           (event) => {
             try {
-              return responseText(JSON.parse(event) as GeminiResponse);
+              const parsed = JSON.parse(event) as GeminiResponse;
+              checkGeminiResponse(parsed, this.id);
+              return responseText(parsed);
             } catch (error) {
+              if (error instanceof TranslateError) throw error;
               throw new TranslateError(
                 "parse",
                 "Gemini stream returned invalid JSON.",
@@ -280,26 +390,35 @@ export class GeminiService extends BaseService {
               );
             }
           },
-          options,
+          { ...options, signal, idleTimeoutMs: this.timeoutMs },
         )
-      : responseText(
-          (await parseJsonResponse(response, this.id)) as GeminiResponse,
-        );
-    if (!content) {
+      : (() => {
+          return undefined;
+        })();
+    let finalContent = content;
+    if (!useStream) {
+      const parsed = (await parseJsonResponse(
+        response,
+        this.id,
+      )) as GeminiResponse;
+      checkGeminiResponse(parsed, this.id);
+      finalContent = responseText(parsed);
+    }
+    if (!finalContent) {
       throw new TranslateError(
         "parse",
         "Gemini response is missing text content.",
         { serviceId: this.id, retryable: false },
       );
     }
-    if (matchesRefusal(content, this.refusalPatterns)) {
+    if (matchesRefusal(finalContent, this.refusalPatterns)) {
       throw new TranslateError(
         "refused",
         "Assistant response matched a refusal pattern.",
         { serviceId: this.id, retryable: false },
       );
     }
-    return content;
+    return finalContent;
   }
 
   async translate(
@@ -313,13 +432,14 @@ export class GeminiService extends BaseService {
     const method = this.stream ? "streamGenerateContent" : "generateContent";
     const params = new URLSearchParams();
     if (this.stream) params.set("alt", "sse");
-    if (this.apiKey) params.set("key", this.apiKey);
     const query = params.size ? `?${params}` : "";
     const url = this.endpointUrl(method, query);
+    const headers = this.buildHeaders();
     const resolvedThinking = resolveGeminiThinking(
       this.model,
       this.reasoningEffort,
     );
+    const temperature = this.resolvedTemperature();
     const buildTranslateBody = (includeThinking: boolean): string => {
       const thinking = includeThinking ? resolvedThinking : undefined;
       const maxOutputTokens =
@@ -353,7 +473,7 @@ export class GeminiService extends BaseService {
           },
         ],
         generationConfig: {
-          temperature: this.temperature ?? 0,
+          ...(temperature !== undefined ? { temperature } : {}),
           maxOutputTokens,
           ...(thinking !== undefined
             ? { thinkingConfig: thinking.thinkingConfig }
@@ -366,7 +486,7 @@ export class GeminiService extends BaseService {
       url,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: buildTranslateBody(true),
       },
       signal,
@@ -374,48 +494,54 @@ export class GeminiService extends BaseService {
       this.id,
     );
     if (response.status === 400 && resolvedThinking !== undefined) {
-      response = await fetchWithTimeout(
-        url,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: buildTranslateBody(false),
-        },
-        signal,
-        this.timeoutMs,
-        this.id,
-      );
+      const errBody = await response.clone().text().catch(() => "");
+      if (shouldRetryGeminiThinking400(errBody)) {
+        response = await fetchWithTimeout(
+          url,
+          {
+            method: "POST",
+            headers,
+            body: buildTranslateBody(false),
+          },
+          signal,
+          this.timeoutMs,
+          this.id,
+        );
+      }
     }
     if (!response.ok) throw await responseError(response, this.id);
 
     let data: GeminiResponse = {};
-    const content = this.stream
-      ? await readSse(
-          response,
-          this.id,
-          (event) => {
-            try {
-              return responseText(JSON.parse(event) as GeminiResponse);
-            } catch (error) {
-              throw new TranslateError(
-                "parse",
-                "Gemini stream returned invalid JSON.",
-                {
-                  serviceId: this.id,
-                  retryable: false,
-                  cause: error,
-                },
-              );
-            }
-          },
-          options,
-        )
-      : responseText(
-          (data = (await parseJsonResponse(
-            response,
-            this.id,
-          )) as GeminiResponse),
-        );
+    let content: string | undefined;
+    if (this.stream) {
+      content = await readSse(
+        response,
+        this.id,
+        (event) => {
+          try {
+            const parsed = JSON.parse(event) as GeminiResponse;
+            checkGeminiResponse(parsed, this.id);
+            return responseText(parsed);
+          } catch (error) {
+            if (error instanceof TranslateError) throw error;
+            throw new TranslateError(
+              "parse",
+              "Gemini stream returned invalid JSON.",
+              {
+                serviceId: this.id,
+                retryable: false,
+                cause: error,
+              },
+            );
+          }
+        },
+        { ...options, signal, idleTimeoutMs: this.timeoutMs },
+      );
+    } else {
+      data = (await parseJsonResponse(response, this.id)) as GeminiResponse;
+      checkGeminiResponse(data, this.id);
+      content = responseText(data);
+    }
     if (!content) {
       throw new TranslateError(
         "parse",

@@ -9,6 +9,28 @@ interface AssDialogueLine {
   cueIndex: number;
   fields: string[];
   textIndex: number;
+  rawText: string;
+  cleanText: string;
+  leadingTags: string;
+}
+
+const ASS_LEADING_TAGS_RE = /^(?:\{[^}]*\})+/;
+const ASS_OVERRIDE_TAG_RE = /\{[^}]*\}/g;
+
+function extractAssText(rawText: string): {
+  leadingTags: string;
+  cleanText: string;
+} {
+  const leadingMatch = ASS_LEADING_TAGS_RE.exec(rawText);
+  const leadingTags = leadingMatch ? leadingMatch[0] : "";
+  const cleanText = rawText
+    .replace(ASS_OVERRIDE_TAG_RE, "")
+    .replace(/\\[Nn]/g, "\n");
+  return { leadingTags, cleanText };
+}
+
+function escapeAssText(value: string): string {
+  return value.replace(/\r\n?/g, "\n").replace(/\n/g, "\\N");
 }
 
 interface AssRawLine {
@@ -98,15 +120,24 @@ export function parseAss(input: string): AssDocument {
     const fields = splitFields(dialogue[2], format.length);
     const start = parseAssTimestamp(fields[startIndex] ?? "");
     const end = parseAssTimestamp(fields[endIndex] ?? "");
-    const text = fields[textIndex] ?? "";
-    if (start === null || end === null || end <= start || !text.trim()) {
+    const rawText = fields[textIndex] ?? "";
+    const { leadingTags, cleanText } = extractAssText(rawText);
+    if (start === null || end === null || end <= start || !cleanText.trim()) {
       lines.push({ type: "raw", value: line });
       continue;
     }
     const cueIndex = cues.length;
-    cues.push({ id: String(cueIndex + 1), start, end, text });
+    cues.push({ id: String(cueIndex + 1), start, end, text: cleanText });
     fields[0] = `${dialogue[1]}${fields[0] ?? ""}`;
-    lines.push({ type: "dialogue", cueIndex, fields, textIndex });
+    lines.push({
+      type: "dialogue",
+      cueIndex,
+      fields,
+      textIndex,
+      rawText,
+      cleanText,
+      leadingTags,
+    });
   }
   return { cues, lines, newline, trailingNewline };
 }
@@ -121,12 +152,24 @@ export function serializeAss(
     if (line.type === "raw") return line.value;
     const fields = [...line.fields];
     const cue = cues[line.cueIndex] ?? document.cues[line.cueIndex];
+    const sourceAss =
+      cue.text === line.cleanText ? line.rawText : escapeAssText(cue.text);
+    const translatedAss =
+      cue.translation !== undefined
+        ? escapeAssText(cue.translation)
+        : undefined;
+    const restoredTranslation =
+      translatedAss !== undefined
+        ? line.leadingTags && !translatedAss.startsWith(line.leadingTags)
+          ? `${line.leadingTags}${translatedAss}`
+          : translatedAss
+        : sourceAss;
     const text =
       mode === "translation-only"
-        ? (cue.translation ?? cue.text)
-        : cue.translation
-          ? `${cue.text}\\N${cue.translation}`
-          : cue.text;
+        ? restoredTranslation
+        : translatedAss
+          ? `${sourceAss}\\N${translatedAss}`
+          : sourceAss;
     fields[line.textIndex] = text;
     return fields.join(",");
   });

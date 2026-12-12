@@ -1,8 +1,10 @@
 import {
+  ASSISTANT_PORT_NAME,
   createAssistantClient,
-  runAssistant,
   type AssistantClient,
+  type AssistantRequest,
 } from "../../shared/k-assistant";
+import { detectLang } from "../../shared/lang";
 import type { LangCode } from "../../shared/types";
 import { languageName, setUiLocaleOverride, t } from "../../ui/shared/i18n";
 import type { FeatureContext } from "./context";
@@ -33,6 +35,112 @@ export interface SelectionOptions {
 export const DICTIONARY_PROMPT = `Return ONLY raw compact JSON (no markdown fences, no commentary) with exact keys: {"word":"","phonetic":"","parts":[{"partOfSpeech":"","definitions":[""],"examples":[""]}]}. Format "phonetic" as standard IPA wrapped in slashes (e.g. "/kəmˈpaɪld/", or kana reading for Japanese words). Localize "partOfSpeech" into the target language (e.g. "形容词", "动词" for Chinese; "adj.", "verb" for English). Give 1-2 crisp, accurate definitions in the target language without wordy filler or redundant synonym notes. Each "examples" array (at most 1 short item per part) must hold one natural, idiomatic sentence in the original word's language followed by its concise target-language translation in parentheses (e.g. "The compiled binary runs twice as fast. （编译后的二进制文件运行速度快了一倍。）").`;
 
 const SELECTION_TIMEOUT_MS = 35_000;
+const TERMINAL_API_ERROR_RE =
+  /\b(401|403|429)\b|unauthorized|forbidden|invalid[\s_-]?api[\s_-]?key|api[\s_-]?key|rate[\s_-]?limit|quota|insufficient_quota/i;
+
+function isTerminalApiError(error: unknown): boolean {
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  return TERMINAL_API_ERROR_RE.test(msg);
+}
+
+function isCancelledError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === "AbortError";
+}
+
+interface CancellableStream {
+  promise: Promise<string>;
+  cancel(): void;
+}
+
+function streamViaAssistantPort(
+  request: AssistantRequest,
+  onPartial: (text: string) => void,
+): CancellableStream {
+  const runtime = (
+    globalThis as unknown as {
+      chrome?: {
+        runtime?: {
+          connect(options: { name: string }): {
+            postMessage(message: unknown): void;
+            disconnect(): void;
+            onMessage: {
+              addListener(listener: (message: unknown) => void): void;
+              removeListener(listener: (message: unknown) => void): void;
+            };
+            onDisconnect: { addListener(listener: () => void): void };
+          };
+        };
+      };
+    }
+  ).chrome?.runtime;
+  if (!runtime?.connect) {
+    return {
+      promise: Promise.reject(new Error("Extension runtime is unavailable.")),
+      cancel: () => undefined,
+    };
+  }
+
+  const requestId = `sel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  const port = runtime.connect({ name: ASSISTANT_PORT_NAME });
+  let settled = false;
+  let latestText = "";
+
+  const disconnectSafely = (): void => {
+    try {
+      port.disconnect();
+    } catch {
+      // ignore already-disconnected port
+    }
+  };
+
+  let rejectPromise: ((error: Error) => void) | undefined;
+  const promise = new Promise<string>((resolve, reject) => {
+    rejectPromise = reject;
+    const onMessage = (message: unknown): void => {
+      if (!isRecord(message) || message.type !== "assistantPartial") return;
+      if (message.requestId !== requestId) return;
+      if (typeof message.error === "string" && message.error) {
+        settled = true;
+        port.onMessage.removeListener(onMessage);
+        disconnectSafely();
+        reject(new Error(message.error));
+        return;
+      }
+      if (typeof message.text === "string") {
+        latestText = message.text;
+        onPartial(message.text);
+      }
+      if (message.done === true) {
+        settled = true;
+        port.onMessage.removeListener(onMessage);
+        disconnectSafely();
+        resolve(latestText);
+      }
+    };
+
+    port.onMessage.addListener(onMessage);
+    port.onDisconnect.addListener(() => {
+      port.onMessage.removeListener(onMessage);
+      if (!settled) {
+        settled = true;
+        reject(new Error("Assistant stream disconnected."));
+      }
+    });
+    port.postMessage({ type: "assistantRequest", requestId, request });
+  });
+
+  return {
+    promise,
+    cancel: () => {
+      if (settled) return;
+      settled = true;
+      disconnectSafely();
+      rejectPromise?.(
+        new DOMException("Assistant request cancelled.", "AbortError"),
+      );
+    },
+  };
+}
 
 function isExtensionContextInvalidated(error?: unknown): boolean {
   if (error) {
@@ -49,9 +157,14 @@ function isExtensionContextInvalidated(error?: unknown): boolean {
   }
 }
 
-function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  onTimeout?: () => void,
+): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
+      onTimeout?.();
       reject(new Error(t("selection.timeout")));
     }, ms);
     promise.then(
@@ -115,8 +228,12 @@ function formatResultText(container: HTMLElement): string {
 
 async function copyText(text: string): Promise<void> {
   if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return;
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall back to execCommand copy when clipboard API is blocked.
+    }
   }
 
   const textarea = document.createElement("textarea");
@@ -126,7 +243,9 @@ async function copyText(text: string): Promise<void> {
   document.body.append(textarea);
   textarea.select();
   try {
-    document.execCommand("copy");
+    if (!document.execCommand("copy")) {
+      throw new Error("Copy command rejected.");
+    }
   } finally {
     textarea.remove();
   }
@@ -160,11 +279,13 @@ export function init(
     return () => undefined;
   }
 
-  const assistant = options.assistant ?? createAssistantClient();
+  const customAssistant = options.assistant;
+  const assistant = customAssistant ?? createAssistantClient();
   const speech = options.speech ?? globalThis.speechSynthesis;
 
   let host: HTMLDivElement | null = null;
   let requestNumber = 0;
+  let cancelActiveStream: (() => void) | undefined;
   let copyResetTimer: ReturnType<typeof setTimeout> | undefined;
   let touchSelectionTimer: ReturnType<typeof setTimeout> | undefined;
   let lastTouchEndAt = 0;
@@ -179,6 +300,8 @@ export function init(
 
   const close = (): void => {
     requestNumber += 1;
+    cancelActiveStream?.();
+    cancelActiveStream = undefined;
     clearTouchSelectionTimer();
     selectionDirty = false;
     if (copyResetTimer !== undefined) {
@@ -266,6 +389,8 @@ export function init(
         .trigger:hover { background: var(--sel-accent-hover); }
         .panel {
           width: min(320px, calc(100vw - 24px));
+          max-height: min(60vh, 420px);
+          overflow-y: auto;
           border: 1px solid var(--sel-border);
           border-radius: 10px;
           padding: 12px;
@@ -373,7 +498,12 @@ export function init(
         return;
       }
       setLoadingUi();
+      cancelActiveStream?.();
+      cancelActiveStream = undefined;
       const currentRequest = ++requestNumber;
+      let timedOut = false;
+      const isStale = (): boolean =>
+        timedOut || host !== selectionHost || requestNumber !== currentRequest;
       const isAi = supportsAiDictionary(config);
       const useDictionary =
         config.selection.dictionary && isSingleWord(text) && isAi;
@@ -391,44 +521,85 @@ export function init(
         );
 
       const onPartial = (partial: string): void => {
-        if (host !== selectionHost || requestNumber !== currentRequest) return;
+        if (isStale()) return;
         const trimmed = partial.trim();
         if (!trimmed) return;
         result.classList.remove("is-loading", "is-error");
         result.textContent = partial;
       };
 
+      const shouldNotFallback = (err: unknown): boolean =>
+        isStale() ||
+        isCancelledError(err) ||
+        isExtensionContextInvalidated(err) ||
+        isTerminalApiError(err);
+
+      const runStreaming = async (): Promise<string> => {
+        let canStream = false;
+        try {
+          canStream = await assistant.supportsStreaming!(config.service);
+        } catch (err) {
+          if (shouldNotFallback(err)) throw err;
+          return fallbackTranslate();
+        }
+        if (isStale()) {
+          throw new DOMException("Selection request cancelled.", "AbortError");
+        }
+        if (!canStream) {
+          return fallbackTranslate();
+        }
+        const request: AssistantRequest = {
+          kind: "translate",
+          text,
+          service: config.service,
+          from: config.sourceLanguage,
+          to: config.targetLanguage,
+        };
+        try {
+          if (!customAssistant) {
+            const handle = streamViaAssistantPort(request, onPartial);
+            cancelActiveStream = handle.cancel;
+            try {
+              return await handle.promise;
+            } finally {
+              if (cancelActiveStream === handle.cancel) {
+                cancelActiveStream = undefined;
+              }
+            }
+          }
+          return await assistant.stream!(request, onPartial);
+        } catch (err) {
+          if (shouldNotFallback(err)) throw err;
+          return fallbackTranslate();
+        }
+      };
+
       const targetLabel = `${languageName(config.targetLanguage)} (${config.targetLanguage})`;
       const rawRequest = useDictionary
-        ? runAssistant(assistant, {
-            kind: "dictionary",
-            text,
-            instruction: `${DICTIONARY_PROMPT} Target language: ${targetLabel}. Write "partOfSpeech", every definition, and every parenthetical example translation strictly in ${targetLabel}.`,
-            service: config.service,
-            from: config.sourceLanguage,
-            to: config.targetLanguage,
-          }).catch((err) => {
-            if (isExtensionContextInvalidated(err)) throw err;
-            return fallbackTranslate();
-          })
-        : useStreamingTranslate
-          ? runAssistant(
-              assistant,
-              {
-                kind: "translate",
-                text,
-                service: config.service,
-                from: config.sourceLanguage,
-                to: config.targetLanguage,
-              },
-              onPartial,
-            ).catch((err) => {
-              if (isExtensionContextInvalidated(err)) throw err;
+        ? assistant
+            .complete({
+              kind: "dictionary",
+              text,
+              instruction: `${DICTIONARY_PROMPT} Target language: ${targetLabel}. Write "partOfSpeech", every definition, and every parenthetical example translation strictly in ${targetLabel}.`,
+              service: config.service,
+              from: config.sourceLanguage,
+              to: config.targetLanguage,
+            })
+            .catch((err) => {
+              if (shouldNotFallback(err)) {
+                throw err;
+              }
               return fallbackTranslate();
             })
+        : useStreamingTranslate
+          ? runStreaming()
           : fallbackTranslate();
 
-      void withTimeout(rawRequest, SELECTION_TIMEOUT_MS)
+      void withTimeout(rawRequest, SELECTION_TIMEOUT_MS, () => {
+        timedOut = true;
+        cancelActiveStream?.();
+        cancelActiveStream = undefined;
+      })
         .then((translation) => {
           if (host === selectionHost && requestNumber === currentRequest) {
             result.classList.remove("is-loading", "is-error");
@@ -628,8 +799,17 @@ export function init(
   };
 }
 
+const CJK_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+
 export function isSingleWord(text: string): boolean {
-  return /^[\p{L}\p{M}]+(?:[-'’][\p{L}\p{M}]+)*$/u.test(text.trim());
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  const chars = Array.from(trimmed);
+  if (chars.length > 30) return false;
+  if (CJK_SCRIPT_RE.test(trimmed)) {
+    return chars.length <= 4 && /^[\p{L}\p{M}]+$/u.test(trimmed);
+  }
+  return /^[\p{L}\p{M}]+(?:[-'’][\p{L}\p{M}]+)*$/u.test(trimmed);
 }
 
 export function parseDictionaryResponse(
@@ -720,6 +900,26 @@ export function selectVoice(
   );
 }
 
+function detectSpeechLanguage(text: string): string {
+  const detected = detectLang(text);
+  if (detected !== "auto") return detected;
+  if (/[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(text)) return "ja";
+  if (/\p{Script=Hangul}/u.test(text)) return "ko";
+  if (/\p{Script=Han}/u.test(text)) return "zh-CN";
+  if (/\p{Script=Cyrillic}/u.test(text)) return "ru";
+  if (/\p{Script=Arabic}/u.test(text)) return "ar";
+  if (/\p{Script=Thai}/u.test(text)) return "th";
+  const docLang = document.documentElement.lang?.trim() || "";
+  if (/\p{Script=Latin}/u.test(text)) {
+    const base = docLang.toLowerCase().split("-")[0] ?? "";
+    if (["en", "fr", "de", "es", "pt", "it", "vi"].includes(base)) {
+      return docLang;
+    }
+    return "en";
+  }
+  return docLang || "en";
+}
+
 export function speakText(
   text: string,
   language: LangCode,
@@ -727,13 +927,14 @@ export function speakText(
   speech: SpeechSynthesis | undefined = globalThis.speechSynthesis,
 ): void {
   if (!speech || typeof SpeechSynthesisUtterance === "undefined") return;
+  const resolvedLang =
+    language === "auto" ? detectSpeechLanguage(text) : language;
   const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang =
-    language === "auto" ? document.documentElement.lang : language;
+  utterance.lang = resolvedLang;
   const voice = selectVoice(
     speech.getVoices(),
     utterance.lang,
-    voiceByLanguage[language],
+    voiceByLanguage[resolvedLang] ?? voiceByLanguage[language],
   );
   if (voice) utterance.voice = voice;
   speech.cancel();

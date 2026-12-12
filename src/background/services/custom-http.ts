@@ -25,19 +25,80 @@ export interface CustomHttpServiceOptions {
   rateLimit?: Partial<RateLimit>;
 }
 
+const PLACEHOLDER_RE = /^\{\{(text|from|to)\}\}/;
+const STANDALONE_QUOTED_PLACEHOLDER_RE = /^(['"])\{\{(text|from|to)\}\}\1/;
+
 export function renderBodyTemplate(
   template: string,
   values: { text: string; from: string; to: string },
 ): string {
-  return template.replace(
-    /(["']){{(text|from|to)}}\1|{{(text|from|to)}}/g,
-    (
-      _match,
-      _quote: string | undefined,
-      quotedKey: string | undefined,
-      bareKey: string | undefined,
-    ) => JSON.stringify(values[(quotedKey ?? bareKey) as keyof typeof values]),
-  );
+  let out = "";
+  let inString = false;
+  let i = 0;
+
+  while (i < template.length) {
+    if (!inString) {
+      const standalone = STANDALONE_QUOTED_PLACEHOLDER_RE.exec(
+        template.slice(i),
+      );
+      if (standalone) {
+        const key = standalone[2] as keyof typeof values;
+        out += JSON.stringify(values[key]);
+        i += standalone[0].length;
+        continue;
+      }
+    }
+
+    const ch = template[i];
+    if (inString && ch === "\\" && i + 1 < template.length) {
+      out += template.slice(i, i + 2);
+      i += 2;
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = !inString;
+      out += ch;
+      i += 1;
+      continue;
+    }
+
+    if (ch === "{") {
+      const placeholder = PLACEHOLDER_RE.exec(template.slice(i));
+      if (placeholder) {
+        const key = placeholder[1] as keyof typeof values;
+        const encoded = JSON.stringify(values[key]);
+        out += inString ? encoded.slice(1, -1) : encoded;
+        i += placeholder[0].length;
+        continue;
+      }
+    }
+
+    out += ch;
+    i += 1;
+  }
+
+  return out;
+}
+
+function assertHttpUrl(url: string, serviceId: string): void {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new TranslateError(
+      "invalid_config",
+      "Custom HTTP url must be a valid http:// or https:// URL.",
+      { serviceId, retryable: false },
+    );
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new TranslateError(
+      "invalid_config",
+      "Custom HTTP url must use http:// or https://.",
+      { serviceId, retryable: false },
+    );
+  }
 }
 
 export function readJsonPath(value: unknown, path: string): unknown {
@@ -101,15 +162,20 @@ export class CustomHttpService extends BaseService {
         { serviceId: this.id, retryable: false },
       );
     }
+    assertHttpUrl(
+      this.url.replace(/{{(?:text|from|to)}}/g, "placeholder"),
+      this.id,
+    );
 
     const results = await mapWithConcurrency(
       request.texts,
       this.rateLimit.concurrency,
       async (text) => {
-        const renderedUrl = this.url
-          ?.replace(/{{text}}/g, () => encodeURIComponent(text))
+        const renderedUrl = this.url!
+          .replace(/{{text}}/g, () => encodeURIComponent(text))
           .replace(/{{from}}/g, () => encodeURIComponent(request.from))
           .replace(/{{to}}/g, () => encodeURIComponent(request.to));
+        assertHttpUrl(renderedUrl, this.id);
         const sendsBody = this.method !== "GET" && this.method !== "HEAD";
         const body = sendsBody
           ? renderBodyTemplate(this.bodyTemplate, {
@@ -131,10 +197,15 @@ export class CustomHttpService extends BaseService {
         }
 
         const response = await fetchWithTimeout(
-          renderedUrl as string,
+          renderedUrl,
           {
             method: this.method,
-            headers: { "Content-Type": "application/json", ...this.headers },
+            headers: {
+              ...(body === undefined
+                ? {}
+                : { "Content-Type": "application/json" }),
+              ...this.headers,
+            },
             ...(body === undefined ? {} : { body }),
           },
           signal,

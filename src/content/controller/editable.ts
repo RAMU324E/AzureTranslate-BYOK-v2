@@ -1,5 +1,7 @@
 import browser from "webextension-polyfill";
 
+import { getParagraphIdForTarget } from "../render/inject";
+
 export const TRANSLATION_OVERRIDES_KEY = "imt.translationOverrides.v1";
 
 type OverrideSites = Record<string, Record<string, string>>;
@@ -60,7 +62,9 @@ export function installEditableTranslations(
     target.removeAttribute("data-imt-editing");
     editing = undefined;
     if (save) {
-      const id = target.closest("[data-imt-id]")?.getAttribute("data-imt-id");
+      const id =
+        getParagraphIdForTarget(target) ??
+        target.closest("[data-imt-id]")?.getAttribute("data-imt-id");
       if (id) void options.save(id, target.textContent ?? "");
     }
   };

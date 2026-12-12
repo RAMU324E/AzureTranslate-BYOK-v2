@@ -7,9 +7,11 @@ import {
   isTranslated,
   markTranslated,
   removeAll,
+  removeTranslation,
   renderTranslation,
   setError,
   setLoading,
+  setMask,
   setMode,
 } from "../../src/content/render/inject";
 import type { Paragraph } from "../../src/shared/types";
@@ -250,6 +252,189 @@ describe("renderTranslation", () => {
 
     setMode(document, "dual");
     expect(target.dataset.imtInline).toBe("true");
+  });
+
+  it("renders sibling <br>-split paragraphs in one shared container without clobbering", () => {
+    document.body.innerHTML = "<div>First line<br>Second line</div>";
+    const container = document.querySelector("div")!;
+    const p1: Paragraph = {
+      id: "line-1",
+      container,
+      nodes: [container.childNodes[0]!],
+      text: "First line",
+      placeholders: new Map(),
+    };
+    const p2: Paragraph = {
+      id: "line-2",
+      container,
+      nodes: [container.childNodes[2]!],
+      text: "Second line",
+      placeholders: new Map(),
+    };
+
+    renderTranslation(p1, translationFragment("第一行"), {
+      mode: "dual",
+      theme: "none",
+      wrapperTag: "font",
+      prefix: "smart",
+    });
+    renderTranslation(p2, translationFragment("第二行"), {
+      mode: "dual",
+      theme: "none",
+      wrapperTag: "font",
+      prefix: "smart",
+    });
+
+    const targets = container.querySelectorAll('[data-imt="target"]');
+    expect(targets).toHaveLength(2);
+    expect(targets[0]?.textContent).toBe("第一行");
+    expect(targets[1]?.textContent).toBe("第二行");
+
+    removeTranslation(p1);
+    const remaining = container.querySelectorAll('[data-imt="target"]');
+    expect(remaining).toHaveLength(1);
+    expect(remaining[0]?.textContent).toBe("第二行");
+  });
+
+  it("injects styles into ShadowRoot, switches modes, and removes Shadow DOM translations on removeAll(document)", () => {
+    const host = document.createElement("shadow-card");
+    document.body.append(host);
+    const shadow = host.attachShadow({ mode: "open" });
+    shadow.innerHTML = "<p>Shadow prose</p>";
+    const p = shadow.querySelector("p")!;
+    const paragraph: Paragraph = {
+      id: "shadow-1",
+      container: p,
+      nodes: [...p.childNodes],
+      text: "Shadow prose",
+      placeholders: new Map(),
+    };
+
+    injectStyles(document, [".custom-shadow-rule { opacity: 0.9; }"]);
+    renderTranslation(paragraph, translationFragment("影子正文"), {
+      mode: "dual",
+      theme: "none",
+      wrapperTag: "font",
+      prefix: "smart",
+    });
+
+    expect(shadow.querySelector('style[data-imt="style"]')?.textContent).toContain(
+      ".custom-shadow-rule",
+    );
+    expect(shadow.querySelector('[data-imt="target"]')?.textContent).toBe(
+      "影子正文",
+    );
+
+    setMask(document, true);
+    expect(host.classList.contains("imt-translation-mask")).toBe(true);
+
+    setMode(document, "translation");
+    expect(
+      shadow
+        .querySelector('[data-imt="source"]')
+        ?.classList.contains("imt-source-hidden"),
+    ).toBe(true);
+
+    removeAll(document);
+    expect(shadow.querySelector('[data-imt="target"]')).toBeNull();
+    expect(shadow.querySelector('style[data-imt="style"]')).toBeNull();
+    expect(host.classList.contains("imt-translation-mask")).toBe(false);
+    expect(shadow.innerHTML).toBe("<p>Shadow prose</p>");
+  });
+
+  it("supports setMode(shadowRoot) and removeAll(shadowRoot) for bare-text direct ShadowRoot children", () => {
+    const host = document.createElement("bare-shadow");
+    document.body.append(host);
+    const shadow = host.attachShadow({ mode: "open" });
+    const textNode = document.createTextNode("Bare shadow text");
+    shadow.append(textNode);
+    const paragraph: Paragraph = {
+      id: "bare-shadow-1",
+      container: host,
+      nodes: [textNode],
+      text: "Bare shadow text",
+      placeholders: new Map(),
+    };
+
+    renderTranslation(paragraph, translationFragment("纯影子文本"), {
+      mode: "dual",
+      theme: "none",
+      wrapperTag: "font",
+      prefix: "smart",
+    });
+
+    // Must render inside shadowRoot, NOT invisible light DOM of host.
+    expect(host.querySelector('[data-imt="target"]')).toBeNull();
+    expect(shadow.querySelector('[data-imt="target"]')?.textContent).toBe(
+      "纯影子文本",
+    );
+
+    setMode(shadow, "translation");
+    expect(
+      shadow
+        .querySelector('[data-imt="source"]')
+        ?.classList.contains("imt-source-hidden"),
+    ).toBe(true);
+
+    removeAll(shadow);
+    expect(shadow.querySelector('[data-imt="target"]')).toBeNull();
+    expect(shadow.textContent).toBe("Bare shadow text");
+  });
+
+  it("translates <title> via document.title without appending nodes inside <title>", () => {
+    document.title = "Original Title";
+    const titleEl = document.querySelector("title")!;
+    const paragraph: Paragraph = {
+      id: "title-1",
+      container: titleEl,
+      nodes: [...titleEl.childNodes],
+      text: "Original Title",
+      placeholders: new Map(),
+    };
+
+    setLoading(paragraph);
+    expect(titleEl.querySelector('[data-imt="loading"]')).toBeNull();
+
+    renderTranslation(paragraph, translationFragment("原始标题"), {
+      mode: "dual",
+      theme: "none",
+      wrapperTag: "font",
+      prefix: "smart",
+    });
+    expect(document.title).toBe("Original Title / 原始标题");
+    expect(titleEl.children).toHaveLength(0);
+
+    setMode(document, "translation");
+    expect(document.title).toBe("原始标题");
+
+    removeAll(document);
+    expect(document.title).toBe("Original Title");
+  });
+
+  it("avoids inserting <br> inside row flex and multi-column grid containers and keeps theme color & mask rules safe", () => {
+    document.body.innerHTML =
+      "<div id='flex' style='display: flex; flex-direction: row'>Flex item</div>" +
+      "<div id='grid' style='display: grid; grid-template-columns: 1fr 1fr'>Grid item</div>";
+    const flex = document.querySelector("#flex")!;
+    const grid = document.querySelector("#grid")!;
+
+    renderTranslation(
+      { ...makeParagraph(flex), id: "flex-1" },
+      translationFragment("弹性项"),
+      { mode: "dual", theme: "highlight", wrapperTag: "font", prefix: "smart" },
+    );
+    renderTranslation(
+      { ...makeParagraph(grid), id: "grid-1" },
+      translationFragment("网格项"),
+      { mode: "dual", theme: "paper", wrapperTag: "font", prefix: "smart" },
+    );
+
+    expect(flex.querySelector('[data-imt="br"]')).toBeNull();
+    expect(grid.querySelector('[data-imt="br"]')).toBeNull();
+
+    const css = readFileSync("src/content/render/themes.css", "utf8");
+    expect(css).toContain("var(--imt-target-color, #26211e)");
+    expect(css).toContain(".imt-target:not(.imt-loading, .imt-error)");
   });
 });
 

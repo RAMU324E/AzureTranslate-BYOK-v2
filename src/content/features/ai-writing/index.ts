@@ -23,6 +23,8 @@ export interface AiWritingOptions {
   assistant?: AssistantClient;
 }
 
+let activeModalClose: (() => void) | undefined;
+
 /** Register the page modal and the shortcut/context-menu message. */
 export function init(
   ctx: FeatureContext,
@@ -53,6 +55,7 @@ export function openAiWritingModal(
   ctx: FeatureContext,
   assistant: AssistantClient = createAssistantClient(),
 ): () => void {
+  activeModalClose?.();
   document.querySelector('[data-imt="ai-writing"]')?.remove();
   const config = withKDefaults(ctx.config);
   setUiLocaleOverride(config.uiLanguage);
@@ -198,9 +201,11 @@ export function openAiWritingModal(
       if (currentRequest !== requestNumber) return;
       renderResults(response);
       status.textContent = "";
-    } catch {
-      if (currentRequest === requestNumber)
-        status.textContent = t("common.failed");
+    } catch (error) {
+      if (currentRequest === requestNumber) {
+        const detail = error instanceof Error ? error.message.trim() : "";
+        status.textContent = detail || t("common.failed");
+      }
     } finally {
       if (currentRequest === requestNumber) run.disabled = false;
     }
@@ -208,9 +213,11 @@ export function openAiWritingModal(
 
   const close = (): void => {
     requestNumber += 1;
+    if (activeModalClose === close) activeModalClose = undefined;
     document.removeEventListener("keydown", onKeyDown, true);
     host.remove();
   };
+  activeModalClose = close;
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === "Escape") close();
   };
@@ -225,9 +232,13 @@ export function openAiWritingModal(
       close();
     }
     if (target.dataset.command === "copy" && selectedResult) {
-      void copyText(selectedResult).then(() => {
-        status.textContent = t("writing.copied");
-      });
+      void copyText(selectedResult)
+        .then(() => {
+          status.textContent = t("writing.copied");
+        })
+        .catch(() => {
+          status.textContent = t("common.failed");
+        });
     }
   });
   shadow
@@ -261,10 +272,12 @@ function captureInput(): { text: string; saved: SavedInput } | undefined {
   }
   if (active instanceof HTMLElement && active.isContentEditable) {
     const selection = window.getSelection();
-    const selectedRange =
+    const rawRange =
       selection?.rangeCount && active.contains(selection.anchorNode)
-        ? selection.getRangeAt(0).cloneRange()
+        ? selection.getRangeAt(0)
         : undefined;
+    const selectedRange =
+      rawRange && !rawRange.collapsed ? rawRange.cloneRange() : undefined;
     return {
       text: selectedRange?.toString().trim() || active.textContent || "",
       saved: {
@@ -285,17 +298,56 @@ function replaceCapturedInput(saved: SavedInput, text: string): void {
     field instanceof HTMLInputElement ||
     field instanceof HTMLTextAreaElement
   ) {
-    field.setRangeText(text, saved.start, saved.end, "end");
-  } else {
-    const range = saved.range ?? document.createRange();
-    if (!saved.range) range.selectNodeContents(field);
-    range.deleteContents();
-    const node = document.createTextNode(text);
-    range.insertNode(node);
-    range.setStartAfter(node);
-    range.collapse(true);
+    try {
+      field.setSelectionRange(saved.start, saved.end);
+    } catch {
+      // Ignore input types that do not support selection ranges.
+    }
+    let inserted: boolean;
+    try {
+      inserted = document.execCommand("insertText", false, text);
+    } catch {
+      inserted = false;
+    }
+    if (!inserted) {
+      field.setRangeText(text, saved.start, saved.end, "end");
+      field.dispatchEvent(
+        new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: text,
+        }),
+      );
+    }
+    return;
   }
-  field.dispatchEvent(new InputEvent("input", { bubbles: true, data: text }));
+
+  const selection = window.getSelection();
+  const range = saved.range ? saved.range.cloneRange() : document.createRange();
+  if (!saved.range) range.selectNodeContents(field);
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  let inserted: boolean;
+  try {
+    inserted = document.execCommand("insertText", false, text);
+  } catch {
+    inserted = false;
+  }
+  if (inserted) return;
+  range.deleteContents();
+  const node = document.createTextNode(text);
+  range.insertNode(node);
+  range.setStartAfter(node);
+  range.collapse(true);
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+  field.dispatchEvent(
+    new InputEvent("input", {
+      bubbles: true,
+      inputType: "insertText",
+      data: text,
+    }),
+  );
 }
 
 export function parseSuggestions(text: string): string[] {
@@ -320,15 +372,26 @@ export function parseSuggestions(text: string): string[] {
 
 async function copyText(text: string): Promise<void> {
   if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(text);
-    return;
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {
+      // Fall back to execCommand copy when clipboard API is blocked.
+    }
   }
   const area = document.createElement("textarea");
+  area.dataset.imt = "ai-writing-copy";
   area.value = text;
+  area.style.cssText = "position:fixed;left:-10000px;top:0";
   document.body.append(area);
   area.select();
-  document.execCommand("copy");
-  area.remove();
+  try {
+    if (!document.execCommand("copy")) {
+      throw new Error("Copy command rejected.");
+    }
+  } finally {
+    area.remove();
+  }
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

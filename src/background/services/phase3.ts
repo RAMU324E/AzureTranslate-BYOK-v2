@@ -91,19 +91,6 @@ export function createPhase3Service(
   }
 
   switch (kind) {
-    case "gemini":
-      return new GeminiService({
-        ...common,
-        model: settings.model,
-        prompt: settings.prompt,
-        promptSystem: settings.promptSystem,
-        promptUser: settings.promptUser,
-        temperature: settings.temperature,
-        maxTokens: settings.maxTokens,
-        ignoreResRegexs: settings.ignoreResRegexs,
-        stream: settings.stream,
-        reasoningEffort: settings.reasoningEffort,
-      });
     case "deepl":
     case "deepl-pro":
       return new DeepLService({

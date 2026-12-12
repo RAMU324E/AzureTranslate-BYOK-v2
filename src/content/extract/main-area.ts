@@ -1,31 +1,119 @@
 const EXCLUDED_ANCESTORS = "nav, aside, footer, [role='navigation'], [aria-hidden='true']";
 const CANDIDATE_SELECTOR = "article, main, [role='main'], section, div";
 const EXPLICIT_SELECTOR = "article, main, [role='main']";
+const PROSE_PARAGRAPH_TAGS = new Set(["P", "LI", "BLOCKQUOTE", "H1", "H2", "H3"]);
 
 function normalizedText(element: Element): string {
   return (element.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
-function linkTextLength(element: Element): number {
-  return Array.from(element.querySelectorAll("a"), (link) => normalizedText(link).length)
-    .reduce((sum, length) => sum + length, 0);
+function isQuickHidden(element: Element): boolean {
+  if (element.hasAttribute("hidden")) return true;
+  const inlineStyle = (element as HTMLElement).style;
+  return (
+    inlineStyle?.display === "none" ||
+    inlineStyle?.visibility === "hidden" ||
+    inlineStyle?.visibility === "collapse" ||
+    inlineStyle?.opacity === "0" ||
+    inlineStyle?.contentVisibility === "hidden"
+  );
 }
 
-/** Score prose volume while penalizing link-heavy and deeply nested chrome. */
+/**
+ * Score prose volume while penalizing link-heavy and deeply nested chrome.
+ * Walks text and element nodes directly without cloning the subtree.
+ */
 export function mainContentScore(element: Element): number {
   if (element.matches(EXCLUDED_ANCESTORS) || element.closest(EXCLUDED_ANCESTORS)) {
     return 0;
   }
-  const prose = element.cloneNode(true) as Element;
-  for (const excluded of prose.querySelectorAll(EXCLUDED_ANCESTORS)) excluded.remove();
-  const textLength = normalizedText(prose).length;
+  if (!isElementVisible(element)) {
+    return 0;
+  }
+
+  let textLength = 0;
+  let lastWasSpace = true;
+  let linkTextLen = 0;
+  let linkLastWasSpace = true;
+  let descendants = 0;
+  let paragraphs = 0;
+
+  const appendNormalized = (value: string, inLink: boolean): void => {
+    for (let i = 0; i < value.length; i += 1) {
+      const code = value.charCodeAt(i);
+      const isWs =
+        code === 32 ||
+        code === 9 ||
+        code === 10 ||
+        code === 13 ||
+        code === 12 ||
+        code === 160;
+      if (isWs) {
+        if (!lastWasSpace) {
+          textLength += 1;
+          lastWasSpace = true;
+        }
+        if (inLink && !linkLastWasSpace) {
+          linkTextLen += 1;
+          linkLastWasSpace = true;
+        }
+      } else {
+        textLength += 1;
+        lastWasSpace = false;
+        if (inLink) {
+          linkTextLen += 1;
+          linkLastWasSpace = false;
+        }
+      }
+    }
+  };
+
+  const walk = (node: Node, inLink: boolean): void => {
+    for (let child = node.firstChild; child; child = child.nextSibling) {
+      if (child.nodeType === 3) {
+        const value = child.nodeValue;
+        if (value) appendNormalized(value, inLink);
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+
+      const el = child as Element;
+      if (el.matches(EXCLUDED_ANCESTORS) || isQuickHidden(el)) {
+        continue;
+      }
+
+      descendants += 1;
+      const tag = el.tagName.toUpperCase();
+      if (PROSE_PARAGRAPH_TAGS.has(tag)) {
+        paragraphs += 1;
+      }
+
+      const isLink = tag === "A";
+      const startLinkLen = linkTextLen;
+      if (isLink && !inLink) {
+        linkLastWasSpace = true;
+      }
+      walk(el, inLink || isLink);
+      if (isLink && !inLink && linkLastWasSpace && linkTextLen > startLinkLen) {
+        // Trim trailing space counted inside this <a>.
+        linkTextLen -= 1;
+      }
+    }
+  };
+
+  walk(element, element.tagName.toUpperCase() === "A");
+  if (lastWasSpace && textLength > 0) {
+    textLength -= 1;
+  }
+
   if (textLength < 40) return 0;
-  const linkRatio = Math.min(1, linkTextLength(prose) / textLength);
-  const descendants = prose.querySelectorAll("*").length;
-  const paragraphs = prose.querySelectorAll("p, li, blockquote, h1, h2, h3").length;
+  const linkRatio = Math.min(1, linkTextLen / textLength);
   const semanticBonus = element.matches(EXPLICIT_SELECTOR) ? 1.8 : 1;
   return (
-    (textLength * Math.max(0.08, 1 - linkRatio) * semanticBonus * (1 + Math.log2(paragraphs + 1))) /
+    (textLength *
+      Math.max(0.08, 1 - linkRatio) *
+      semanticBonus *
+      (1 + Math.log2(paragraphs + 1))) /
     Math.sqrt(descendants + 1)
   );
 }

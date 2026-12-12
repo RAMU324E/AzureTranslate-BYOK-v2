@@ -11,6 +11,10 @@ import type { LangCode } from "../../shared/types";
 import { Button, Card, Field, Select, Toggle } from "../shared/components";
 import { languageName, serviceName, t } from "../shared/i18n";
 import type { KConfigUpdater } from "../shared/k-config";
+import {
+  useDebouncedCallback,
+  useDebouncedField,
+} from "./use-debounced-save";
 
 interface ExpandedPanelProps {
   config: KConfig;
@@ -24,6 +28,43 @@ export function VideoSubtitlePanel({
 }: ExpandedPanelProps): preact.JSX.Element {
   const sub = config.subtitle;
   const previewBg = hexToRgba(sub.backgroundColor, sub.backgroundOpacity);
+
+  const fontSizeField = useDebouncedField(String(sub.fontSize), (raw) => {
+    const fontSize = Number(raw);
+    if (Number.isFinite(fontSize) && fontSize >= 10 && fontSize <= 72) {
+      patchSubtitle(onPatch, { fontSize: Math.round(fontSize) });
+    }
+  });
+  const opacityField = useDebouncedField(
+    String(sub.backgroundOpacity),
+    (raw) => {
+      const backgroundOpacity = Number(raw);
+      if (
+        Number.isFinite(backgroundOpacity) &&
+        backgroundOpacity >= 0 &&
+        backgroundOpacity <= 1
+      ) {
+        patchSubtitle(onPatch, { backgroundOpacity });
+      }
+    },
+  );
+  const offsetXField = useDebouncedField(String(sub.offsetX), (raw) => {
+    const v = Number(raw);
+    if (Number.isFinite(v)) patchSubtitle(onPatch, { offsetX: v });
+  });
+  const offsetYField = useDebouncedField(String(sub.offsetY), (raw) => {
+    const v = Number(raw);
+    if (Number.isFinite(v)) patchSubtitle(onPatch, { offsetY: v });
+  });
+  const asrApiUrlField = useDebouncedField(sub.asrApiUrl, (asrApiUrl) =>
+    patchSubtitle(onPatch, { asrApiUrl }),
+  );
+  const asrApiKeyField = useDebouncedField(sub.asrApiKey, (asrApiKey) =>
+    patchSubtitle(onPatch, { asrApiKey }),
+  );
+  const asrModelField = useDebouncedField(sub.asrModel, (asrModel) =>
+    patchSubtitle(onPatch, { asrModel }),
+  );
 
   return (
     <div class="options-stack">
@@ -81,7 +122,8 @@ export function VideoSubtitlePanel({
             <div class="setting-row-control-compact">
               <Toggle
                 checked={sub.enabled}
-                label={t("common.enabled")}
+                label={t("video.enableSubtitles")}
+                hideLabel
                 onChange={(enabled) => patchSubtitle(onPatch, { enabled })}
               />
             </div>
@@ -93,7 +135,8 @@ export function VideoSubtitlePanel({
             <div class="setting-row-control-compact">
               <Toggle
                 checked={sub.youtube}
-                label="YouTube"
+                label={t("video.youtubeEnhance")}
+                hideLabel
                 onChange={(youtube) => patchSubtitle(onPatch, { youtube })}
               />
             </div>
@@ -107,6 +150,7 @@ export function VideoSubtitlePanel({
               <Toggle
                 checked={sub.preTranslation}
                 label={t("video.preTranslation")}
+                hideLabel
                 onChange={(preTranslation) =>
                   patchSubtitle(onPatch, { preTranslation })
                 }
@@ -169,17 +213,12 @@ export function VideoSubtitlePanel({
                   type="number"
                   min="10"
                   max="72"
-                  value={sub.fontSize}
-                  onInput={(event) => {
-                    const fontSize = Number(event.currentTarget.value);
-                    if (
-                      Number.isFinite(fontSize) &&
-                      fontSize >= 10 &&
-                      fontSize <= 72
-                    ) {
-                      patchSubtitle(onPatch, { fontSize: Math.round(fontSize) });
-                    }
-                  }}
+                  value={fontSizeField.value}
+                  onFocus={fontSizeField.onFocus}
+                  onInput={(event) =>
+                    fontSizeField.onInput(event.currentTarget.value)
+                  }
+                  onBlur={fontSizeField.onBlur}
                 />
               </Field>
               <Field label={t("video.backgroundOpacity")} htmlFor="subtitle-opacity">
@@ -189,17 +228,12 @@ export function VideoSubtitlePanel({
                   min="0"
                   max="1"
                   step="0.05"
-                  value={sub.backgroundOpacity}
-                  onInput={(event) => {
-                    const backgroundOpacity = Number(event.currentTarget.value);
-                    if (
-                      Number.isFinite(backgroundOpacity) &&
-                      backgroundOpacity >= 0 &&
-                      backgroundOpacity <= 1
-                    ) {
-                      patchSubtitle(onPatch, { backgroundOpacity });
-                    }
-                  }}
+                  value={opacityField.value}
+                  onFocus={opacityField.onFocus}
+                  onInput={(event) =>
+                    opacityField.onInput(event.currentTarget.value)
+                  }
+                  onBlur={opacityField.onBlur}
                 />
               </Field>
               <HexColorField
@@ -238,25 +272,23 @@ export function VideoSubtitlePanel({
                     id="subtitle-offset-x"
                     type="number"
                     aria-label={t("video.offsetX")}
-                    value={sub.offsetX}
-                    onInput={(event) => {
-                      const v = Number(event.currentTarget.value);
-                      if (Number.isFinite(v)) {
-                        patchSubtitle(onPatch, { offsetX: v });
-                      }
-                    }}
+                    value={offsetXField.value}
+                    onFocus={offsetXField.onFocus}
+                    onInput={(event) =>
+                      offsetXField.onInput(event.currentTarget.value)
+                    }
+                    onBlur={offsetXField.onBlur}
                   />
                   <input
                     id="subtitle-offset-y"
                     type="number"
                     aria-label={t("video.offsetY")}
-                    value={sub.offsetY}
-                    onInput={(event) => {
-                      const v = Number(event.currentTarget.value);
-                      if (Number.isFinite(v)) {
-                        patchSubtitle(onPatch, { offsetY: v });
-                      }
-                    }}
+                    value={offsetYField.value}
+                    onFocus={offsetYField.onFocus}
+                    onInput={(event) =>
+                      offsetYField.onInput(event.currentTarget.value)
+                    }
+                    onBlur={offsetYField.onBlur}
                   />
                 </div>
               </Field>
@@ -279,6 +311,7 @@ export function VideoSubtitlePanel({
               <Toggle
                 checked={sub.asrEnabled}
                 label={t("video.asrToggleLabel")}
+                hideLabel
                 onChange={(asrEnabled) =>
                   patchSubtitle(onPatch, { asrEnabled })
                 }
@@ -315,12 +348,10 @@ export function VideoSubtitlePanel({
             <input
               id="subtitle-asr-url"
               type="url"
-              value={sub.asrApiUrl}
-              onInput={(e) =>
-                patchSubtitle(onPatch, {
-                  asrApiUrl: e.currentTarget.value,
-                })
-              }
+              value={asrApiUrlField.value}
+              onFocus={asrApiUrlField.onFocus}
+              onInput={(e) => asrApiUrlField.onInput(e.currentTarget.value)}
+              onBlur={asrApiUrlField.onBlur}
             />
           </Field>
           <Field
@@ -330,24 +361,20 @@ export function VideoSubtitlePanel({
             <input
               id="subtitle-asr-key"
               type="password"
-              value={sub.asrApiKey}
-              onInput={(e) =>
-                patchSubtitle(onPatch, {
-                  asrApiKey: e.currentTarget.value,
-                })
-              }
+              value={asrApiKeyField.value}
+              onFocus={asrApiKeyField.onFocus}
+              onInput={(e) => asrApiKeyField.onInput(e.currentTarget.value)}
+              onBlur={asrApiKeyField.onBlur}
             />
           </Field>
           <Field label={t("video.asrModel")} htmlFor="subtitle-asr-model">
             <input
               id="subtitle-asr-model"
               type="text"
-              value={sub.asrModel}
-              onInput={(e) =>
-                patchSubtitle(onPatch, {
-                  asrModel: e.currentTarget.value,
-                })
-              }
+              value={asrModelField.value}
+              onFocus={asrModelField.onFocus}
+              onInput={(e) => asrModelField.onInput(e.currentTarget.value)}
+              onBlur={asrModelField.onBlur}
             />
           </Field>
           <Field label={t("video.asrLanguage")} htmlFor="subtitle-asr-lang">
@@ -406,6 +433,7 @@ export function ExpandedFeatureCards({
               <Toggle
                 checked={config.selection.enabled}
                 label={t("features.enableSelection")}
+                hideLabel
                 onChange={(enabled) =>
                   void onPatch({
                     selection: { ...config.selection, enabled },
@@ -450,6 +478,7 @@ export function ExpandedFeatureCards({
               <Toggle
                 checked={config.selection.dictionary}
                 label={t("features.dictionary")}
+                hideLabel
                 onChange={(dictionary) =>
                   void onPatch((current) => ({
                     selection: { ...current.selection, dictionary },
@@ -466,6 +495,7 @@ export function ExpandedFeatureCards({
               <Toggle
                 checked={config.selection.autoRead}
                 label={t("features.autoRead")}
+                hideLabel
                 onChange={(autoRead) =>
                   void onPatch((current) => ({
                     selection: { ...current.selection, autoRead },
@@ -516,6 +546,7 @@ export function ExpandedFeatureCards({
               <Toggle
                 checked={config.input.enabled}
                 label={t("features.enableInput")}
+                hideLabel
                 onChange={(enabled) =>
                   void onPatch({ input: { ...config.input, enabled } })
                 }
@@ -676,6 +707,7 @@ export function ExpandedFeatureCards({
               <Toggle
                 checked={config.hover.enabled}
                 label={t("features.enableHover")}
+                hideLabel
                 onChange={(enabled) =>
                   void onPatch({ hover: { ...config.hover, enabled } })
                 }
@@ -714,6 +746,7 @@ export function ExpandedFeatureCards({
               <Toggle
                 checked={config.hoverTranslateDirectly}
                 label={t("features.hoverDirect")}
+                hideLabel
                 onChange={(hoverTranslateDirectly) =>
                   void onPatch({ hoverTranslateDirectly })
                 }
@@ -746,6 +779,7 @@ export function ExpandedFeatureCards({
               <Toggle
                 checked={config.pdf.interceptLinks}
                 label={t("features.pdfAutoOpen")}
+                hideLabel
                 onChange={(interceptLinks) =>
                   void onPatch({ pdf: { ...config.pdf, interceptLinks } })
                 }
@@ -783,6 +817,7 @@ export function ExpandedFeatureCards({
               <Toggle
                 checked={config.sidePanel.enabled}
                 label={t("features.enableSidePanel")}
+                hideLabel
                 onChange={(enabled) =>
                   void onPatch({
                     sidePanel: { ...config.sidePanel, enabled },
@@ -824,6 +859,7 @@ export function ExpandedFeatureCards({
               <Toggle
                 checked={config.searchEnhancement.enabled}
                 label={t("features.enableSearchEnhancement")}
+                hideLabel
                 onChange={(enabled) =>
                   void onPatch({ searchEnhancement: { enabled } })
                 }
@@ -842,9 +878,9 @@ export function ExpandedFeatureCards({
                   value={config.sidePanel.service ?? config.service}
                   options={serviceOptions}
                   onChange={(service) =>
-                    void onPatch({
-                      sidePanel: { ...config.sidePanel, service },
-                    })
+                    void onPatch((current) => ({
+                      sidePanel: { ...current.sidePanel, service },
+                    }))
                   }
                 />
               </Field>
@@ -853,9 +889,9 @@ export function ExpandedFeatureCards({
                 label={t("features.historyLimit")}
                 value={config.sidePanel.historyLimit}
                 onChange={(historyLimit) =>
-                  void onPatch({
-                    sidePanel: { ...config.sidePanel, historyLimit },
-                  })
+                  void onPatch((current) => ({
+                    sidePanel: { ...current.sidePanel, historyLimit },
+                  }))
                 }
               />
               <TextField
@@ -863,7 +899,9 @@ export function ExpandedFeatureCards({
                 label={t("features.pdfTheme")}
                 value={config.pdf.theme}
                 onChange={(theme) =>
-                  void onPatch({ pdf: { ...config.pdf, theme } })
+                  void onPatch((current) => ({
+                    pdf: { ...current.pdf, theme },
+                  }))
                 }
               />
               <Field label={t("features.aiWritingTargetLang")} htmlFor="ai-writing-language">
@@ -872,14 +910,14 @@ export function ExpandedFeatureCards({
                   value={config.aiWriting.targetLanguage ?? ""}
                   options={targetLanguageOptions}
                   onChange={(targetLanguage) =>
-                    void onPatch({
+                    void onPatch((current) => ({
                       aiWriting: {
-                        ...config.aiWriting,
+                        ...current.aiWriting,
                         targetLanguage: (targetLanguage || undefined) as
                           | LangCode
                           | undefined,
                       },
-                    })
+                    }))
                   }
                 />
               </Field>
@@ -888,7 +926,9 @@ export function ExpandedFeatureCards({
               checked={config.aiWriting.enabled}
               label={t("features.enableAiWriting")}
               onChange={(enabled) =>
-                void onPatch({ aiWriting: { ...config.aiWriting, enabled } })
+                void onPatch((current) => ({
+                  aiWriting: { ...current.aiWriting, enabled },
+                }))
               }
             />
             {(
@@ -899,23 +939,23 @@ export function ExpandedFeatureCards({
                 ["suggestions", "features.promptSuggestions"],
               ] as const
             ).map(([key, label]) => (
-              <Field key={key} label={t(label)} htmlFor={`ai-prompt-${key}`}>
-                <textarea
-                  id={`ai-prompt-${key}`}
-                  value={config.aiWriting.prompts[key]}
-                  onInput={(event) =>
-                    void onPatch((current) => ({
-                      aiWriting: {
-                        ...current.aiWriting,
-                        prompts: {
-                          ...current.aiWriting.prompts,
-                          [key]: event.currentTarget.value,
-                        },
+              <DebouncedTextareaField
+                key={key}
+                id={`ai-prompt-${key}`}
+                label={t(label)}
+                value={config.aiWriting.prompts[key]}
+                onChange={(nextValue) =>
+                  void onPatch((current) => ({
+                    aiWriting: {
+                      ...current.aiWriting,
+                      prompts: {
+                        ...current.aiWriting.prompts,
+                        [key]: nextValue,
                       },
-                    }))
-                  }
-                />
-              </Field>
+                    },
+                  }))
+                }
+              />
             ))}
           </div>
         </details>
@@ -929,6 +969,10 @@ export function LanguageRuleCards({
   config,
   onPatch,
 }: ExpandedPanelProps): preact.JSX.Element {
+  const globalCssField = useDebouncedField(
+    config.globalCustomCss,
+    (globalCustomCss) => void onPatch({ globalCustomCss }),
+  );
   return (
     <>
       <Card
@@ -982,10 +1026,12 @@ export function LanguageRuleCards({
             aria-label={t("rules.globalCss")}
             placeholder=".imt-target { opacity: 0.92; }"
             spellcheck={false}
-            value={config.globalCustomCss}
+            value={globalCssField.value}
+            onFocus={globalCssField.onFocus}
             onInput={(event) =>
-              void onPatch({ globalCustomCss: event.currentTarget.value })
+              globalCssField.onInput(event.currentTarget.value)
             }
+            onBlur={globalCssField.onBlur}
           />
           <details class="ui-disclosure">
             <summary>{t("rules.advancedPatternsDisclosure")}</summary>
@@ -1050,25 +1096,33 @@ function DraftLinesTextarea({
   const externalValue = values.join("\n");
   const [draft, setDraft] = useState(externalValue);
   const focusedRef = useRef(false);
+  const dirtyRef = useRef(false);
   const lastExternalRef = useRef(externalValue);
   const lastCommittedRef = useRef(externalValue);
+
+  const { schedule, flush, hasPending } = useDebouncedCallback(
+    (parsed: string[]) => {
+      const serialized = parsed.join("\n");
+      lastCommittedRef.current = serialized;
+      dirtyRef.current = false;
+      onCommit(parsed);
+    },
+  );
 
   useEffect(() => {
     if (externalValue !== lastExternalRef.current) {
       lastExternalRef.current = externalValue;
-      if (!focusedRef.current && externalValue !== lastCommittedRef.current) {
+      if (
+        !focusedRef.current &&
+        !hasPending() &&
+        externalValue !== lastCommittedRef.current
+      ) {
+        lastCommittedRef.current = externalValue;
+        dirtyRef.current = false;
         setDraft(externalValue);
       }
     }
-  }, [externalValue]);
-
-  const commit = (raw: string, normalize: boolean): void => {
-    const parsed = lines(raw);
-    const serialized = parsed.join("\n");
-    lastCommittedRef.current = serialized;
-    onCommit(parsed);
-    if (normalize) setDraft(serialized);
-  };
+  }, [externalValue, hasPending]);
 
   return (
     <textarea
@@ -1080,12 +1134,20 @@ function DraftLinesTextarea({
       }}
       onInput={(event) => {
         const next = event.currentTarget.value;
+        dirtyRef.current = true;
         setDraft(next);
-        commit(next, false);
+        schedule(lines(next));
       }}
       onBlur={() => {
         focusedRef.current = false;
-        commit(draft, true);
+        if (!dirtyRef.current && !hasPending()) return;
+        dirtyRef.current = false;
+        const parsed = lines(draft);
+        const serialized = parsed.join("\n");
+        lastCommittedRef.current = serialized;
+        schedule(parsed);
+        flush();
+        setDraft(serialized);
       }}
     />
   );
@@ -1106,30 +1168,49 @@ function DraftLanguagesInput({
   const [draft, setDraft] = useState(externalValue);
   const [invalid, setInvalid] = useState(false);
   const focusedRef = useRef(false);
+  const dirtyRef = useRef(false);
   const lastExternalRef = useRef(externalValue);
   const lastCommittedRef = useRef(externalValue);
+
+  const { schedule, flush, cancel, hasPending } = useDebouncedCallback(
+    (parsed: LangCode[]) => {
+      const serialized = parsed.join(", ");
+      lastCommittedRef.current = serialized;
+      dirtyRef.current = false;
+      onCommit(parsed);
+    },
+  );
 
   useEffect(() => {
     if (externalValue !== lastExternalRef.current) {
       lastExternalRef.current = externalValue;
-      if (!focusedRef.current && externalValue !== lastCommittedRef.current) {
+      if (
+        !focusedRef.current &&
+        !hasPending() &&
+        externalValue !== lastCommittedRef.current
+      ) {
+        lastCommittedRef.current = externalValue;
+        dirtyRef.current = false;
         setDraft(externalValue);
         setInvalid(false);
       }
     }
-  }, [externalValue]);
+  }, [externalValue, hasPending]);
 
-  const commit = (raw: string, normalize: boolean): void => {
+  const handleChange = (raw: string, immediate: boolean): void => {
     const parsed = parseValidLanguages(raw);
     if (!parsed) {
+      cancel();
       setInvalid(true);
       return;
     }
     setInvalid(false);
     const serialized = parsed.join(", ");
-    lastCommittedRef.current = serialized;
-    onCommit(parsed);
-    if (normalize) setDraft(serialized);
+    schedule(parsed);
+    if (immediate) {
+      flush();
+      setDraft(serialized);
+    }
   };
 
   return (
@@ -1148,13 +1229,41 @@ function DraftLanguagesInput({
         }}
         onInput={(event) => {
           const next = event.currentTarget.value;
+          dirtyRef.current = true;
           setDraft(next);
-          commit(next, false);
+          handleChange(next, false);
         }}
         onBlur={() => {
           focusedRef.current = false;
-          commit(draft, true);
+          if (!dirtyRef.current && !hasPending()) return;
+          dirtyRef.current = false;
+          handleChange(draft, true);
         }}
+      />
+    </Field>
+  );
+}
+
+function DebouncedTextareaField({
+  id,
+  label,
+  value,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+}): preact.JSX.Element {
+  const field = useDebouncedField(value, onChange);
+  return (
+    <Field label={label} htmlFor={id}>
+      <textarea
+        id={id}
+        value={field.value}
+        onFocus={field.onFocus}
+        onInput={(event) => field.onInput(event.currentTarget.value)}
+        onBlur={field.onBlur}
       />
     </Field>
   );
@@ -1171,13 +1280,16 @@ function TextField({
   value: string;
   onChange: (value: string) => void;
 }): preact.JSX.Element {
+  const field = useDebouncedField(value, onChange);
   return (
     <Field label={label} htmlFor={id}>
       <input
         id={id}
         type="text"
-        value={value}
-        onInput={(event) => onChange(event.currentTarget.value)}
+        value={field.value}
+        onFocus={field.onFocus}
+        onInput={(event) => field.onInput(event.currentTarget.value)}
+        onBlur={field.onBlur}
       />
     </Field>
   );
@@ -1194,17 +1306,20 @@ function NumberField({
   value: number;
   onChange: (value: number) => void;
 }): preact.JSX.Element {
+  const field = useDebouncedField(String(value), (raw) => {
+    const number = Number(raw);
+    if (Number.isInteger(number) && number > 0) onChange(number);
+  });
   return (
     <Field label={label} htmlFor={id}>
       <input
         id={id}
         type="number"
         min="1"
-        value={value}
-        onInput={(event) => {
-          const number = Number(event.currentTarget.value);
-          if (Number.isInteger(number) && number > 0) onChange(number);
-        }}
+        value={field.value}
+        onFocus={field.onFocus}
+        onInput={(event) => field.onInput(event.currentTarget.value)}
+        onBlur={field.onBlur}
       />
     </Field>
   );
@@ -1219,8 +1334,35 @@ function JsonField<T extends object>({
   value: T;
   onChange: (value: T) => void;
 }): preact.JSX.Element {
-  const [text, setText] = useState(() => JSON.stringify(value, null, 2));
+  const externalText = JSON.stringify(value, null, 2);
+  const [text, setText] = useState(externalText);
   const [invalid, setInvalid] = useState(false);
+  const focusedRef = useRef(false);
+  const lastExternalRef = useRef(externalText);
+  const lastCommittedRef = useRef(externalText);
+
+  const { schedule, flush, cancel, hasPending } = useDebouncedCallback(
+    (parsed: T) => {
+      lastCommittedRef.current = JSON.stringify(parsed, null, 2);
+      onChange(parsed);
+    },
+  );
+
+  useEffect(() => {
+    if (externalText !== lastExternalRef.current) {
+      lastExternalRef.current = externalText;
+      if (
+        !focusedRef.current &&
+        !hasPending() &&
+        externalText !== lastCommittedRef.current
+      ) {
+        lastCommittedRef.current = externalText;
+        setText(externalText);
+        setInvalid(false);
+      }
+    }
+  }, [externalText, hasPending]);
+
   return (
     <Field label={label}>
       <textarea
@@ -1228,6 +1370,9 @@ function JsonField<T extends object>({
         aria-label={label}
         spellcheck={false}
         value={text}
+        onFocus={() => {
+          focusedRef.current = true;
+        }}
         onInput={(event) => {
           const next = event.currentTarget.value;
           setText(next);
@@ -1235,13 +1380,19 @@ function JsonField<T extends object>({
             const parsed: unknown = JSON.parse(next);
             if (isRecord(parsed)) {
               setInvalid(false);
-              onChange(parsed as T);
+              schedule(parsed as T);
             } else {
+              cancel();
               setInvalid(true);
             }
           } catch {
+            cancel();
             setInvalid(true);
           }
+        }}
+        onBlur={() => {
+          focusedRef.current = false;
+          flush();
         }}
       />
     </Field>
@@ -1264,18 +1415,50 @@ function HexColorField({
   onChange: (hex: string) => void;
 }): preact.JSX.Element {
   const [draft, setDraft] = useState(value);
+  const focusedRef = useRef(false);
+  const lastExternalRef = useRef(value);
+  const lastCommittedRef = useRef(value);
   const valid = /^#[0-9a-f]{6}$/i.test(draft);
+
+  const { schedule, flush, cancel, hasPending } = useDebouncedCallback(
+    (hex: string) => {
+      lastCommittedRef.current = hex;
+      onChange(hex);
+    },
+  );
+
+  useEffect(() => {
+    if (value !== lastExternalRef.current) {
+      lastExternalRef.current = value;
+      if (
+        !focusedRef.current &&
+        !hasPending() &&
+        value !== lastCommittedRef.current
+      ) {
+        lastCommittedRef.current = value;
+        setDraft(value);
+      }
+    }
+  }, [value, hasPending]);
+
   return (
     <Field label={label} htmlFor={id}>
       <div class="color-input-row">
         <input
           type="color"
           aria-label={pickerLabel}
-          value={normalizeHex(value, fallback)}
+          value={normalizeHex(draft, fallback)}
+          onFocus={() => {
+            focusedRef.current = true;
+          }}
           onInput={(e) => {
             const next = e.currentTarget.value;
             setDraft(next);
-            onChange(next);
+            schedule(next);
+          }}
+          onBlur={() => {
+            focusedRef.current = false;
+            flush();
           }}
         />
         <input
@@ -1283,12 +1466,21 @@ function HexColorField({
           type="text"
           class={valid ? "" : "json-invalid"}
           value={draft}
+          onFocus={() => {
+            focusedRef.current = true;
+          }}
           onInput={(e) => {
             const next = e.currentTarget.value.trim();
             setDraft(next);
             if (/^#[0-9a-f]{6}$/i.test(next)) {
-              onChange(next);
+              schedule(next);
+            } else {
+              cancel();
             }
+          }}
+          onBlur={() => {
+            focusedRef.current = false;
+            flush();
           }}
         />
       </div>

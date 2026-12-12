@@ -12,6 +12,7 @@ const browserMock = vi.hoisted(() => ({
   runtime: {
     sendMessage: vi.fn(),
     getURL: vi.fn((path: string) => `chrome-extension://test/${path}`),
+    getManifest: vi.fn(() => ({ version: "0.2.4" })),
   },
   tabs: {
     create: vi.fn(),
@@ -77,10 +78,12 @@ describe("Options", () => {
     render(<Options />);
 
     await screen.findByRole("heading", { name: "基本", level: 2 });
-    fireEvent.click(screen.getByRole("checkbox", { name: "启用" }));
+    expect(screen.getByText("v0.2.4")).toBeTruthy();
+    fireEvent.click(screen.getByRole("checkbox", { name: "悬浮球" }));
     await waitFor(() => expect(stored.floatBall.enabled).toBe(false));
 
     fireEvent.click(screen.getByRole("tab", { name: "翻译服务" }));
+    expect(window.location.hash).toBe("#services");
     await screen.findByRole("heading", { name: "OpenAI 兼容", level: 2 });
     fireEvent.input(screen.getAllByLabelText("模型")[0]!, {
       target: { value: "gpt-test" },
@@ -278,7 +281,7 @@ describe("Options", () => {
 
     fireEvent.click(screen.getByRole("tab", { name: "缓存 / 导入导出" }));
     expect(screen.getAllByText("启用译文缓存")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("checkbox", { name: "启用" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "启用译文缓存" }));
     fireEvent.input(screen.getByLabelText("缓存保留天数"), {
       target: { value: "14" },
     });
@@ -420,5 +423,174 @@ describe("Options", () => {
     await waitFor(() => expect(stored.uiLanguage).toBe("zh-CN"));
     expect(document.title).toBe("译 BYOK 设置");
     expect(document.documentElement.lang).toBe("zh-CN");
+  });
+
+  it("uses English service field labels for ja locale, preserves API keys on redacted v2 import, and styles manga purge errors", async () => {
+    stored.uiLanguage = "ja";
+    stored.services["openai-compatible"] = {
+      ...stored.services["openai-compatible"]!,
+      enabled: true,
+      apiKey: "sk-keep-my-key",
+    };
+
+    const view = render(<Options />);
+    await screen.findByRole("heading", { name: "基本", level: 2 });
+    fireEvent.click(screen.getByRole("tab", { name: "翻訳サービス" }));
+    expect(screen.getByLabelText("Base URL")).toBeTruthy();
+    expect(screen.queryByLabelText("接口地址")).toBeNull();
+
+    // Manga purge error renders with ui-status-error
+    browserMock.runtime.sendMessage.mockImplementation(
+      async (message: { type?: string }) => {
+        if (message.type === "byok_purge_manga_cache") {
+          return { ok: false, error: "IndexedDB locked" };
+        }
+        return undefined;
+      },
+    );
+    fireEvent.click(screen.getByRole("tab", { name: "マンガ / 画像" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+    const purgeAlert = await screen.findByRole("alert");
+    expect(purgeAlert.textContent).toContain("IndexedDB locked");
+    expect(purgeAlert.className).toContain("ui-status-error");
+
+    // Export defers URL.revokeObjectURL by 30s
+    const createObjectUrlSpy = vi
+      .spyOn(URL, "createObjectURL")
+      .mockReturnValue("blob:mock-config");
+    const revokeObjectUrlSpy = vi
+      .spyOn(URL, "revokeObjectURL")
+      .mockImplementation(() => {});
+    const anchorClickSpy = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
+
+    // Importing a redacted v2 backup preserves existing API key
+    fireEvent.click(
+      screen.getByRole("tab", { name: "キャッシュ / インポート・エクスポート" }),
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "設定 JSON をダウンロード" }),
+    );
+    expect(createObjectUrlSpy).toHaveBeenCalledOnce();
+    expect(anchorClickSpy).toHaveBeenCalledOnce();
+    expect(revokeObjectUrlSpy).not.toHaveBeenCalled();
+
+    const redactedBackup = JSON.stringify({
+      ...DEFAULT_CONFIG,
+      targetLanguage: "ja",
+      services: {
+        ...DEFAULT_CONFIG.services,
+        "openai-compatible": {
+          ...DEFAULT_CONFIG.services["openai-compatible"]!,
+          enabled: true,
+        },
+      },
+    });
+    const file = new File([redactedBackup], "backup.json", {
+      type: "application/json",
+    });
+    Object.defineProperty(file, "text", {
+      value: async () => redactedBackup,
+    });
+    fireEvent.change(screen.getByLabelText("JSON ファイルを選択"), {
+      target: { files: [file] },
+    });
+    await waitFor(() => {
+      expect(stored.targetLanguage).toBe("ja");
+      expect(stored.services["openai-compatible"]?.apiKey).toBe(
+        "sk-keep-my-key",
+      );
+    });
+    view.unmount();
+  });
+
+  it("handles A -> B -> A preset switches, flushes on pagehide, skips untouched blur saves, cancels invalid hex saves, and guards deleted custom services", async () => {
+    render(<Options />);
+    await screen.findByRole("heading", { name: "基本", level: 2 });
+
+    // 1. A -> B -> A external config update sync (Groq -> OpenAI -> Groq)
+    fireEvent.click(screen.getByRole("tab", { name: "视频字幕" }));
+    const asrUrlInput = screen.getByLabelText(
+      "ASR 接口地址 (Whisper 兼容)",
+    ) as HTMLInputElement;
+    const asrModelInput = screen.getByLabelText("ASR 模型") as HTMLInputElement;
+
+    fireEvent.click(screen.getByRole("button", { name: "填充 Groq 免费高速预设" }));
+    await waitFor(() => {
+      expect(asrUrlInput.value).toBe(
+        "https://api.groq.com/openai/v1/audio/transcriptions",
+      );
+      expect(asrModelInput.value).toBe("whisper-large-v3-turbo");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "填充 OpenAI 官方预设" }));
+    await waitFor(() => {
+      expect(asrUrlInput.value).toBe(
+        "https://api.openai.com/v1/audio/transcriptions",
+      );
+      expect(asrModelInput.value).toBe("whisper-1");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "填充 Groq 免费高速预设" }));
+    await waitFor(() => {
+      expect(asrUrlInput.value).toBe(
+        "https://api.groq.com/openai/v1/audio/transcriptions",
+      );
+      expect(asrModelInput.value).toBe("whisper-large-v3-turbo");
+    });
+
+    // 2. HexColorField cancels pending valid save when immediately edited to invalid hex
+    const bgHexInput = screen.getByLabelText("背景颜色") as HTMLInputElement;
+    const beforeHex = stored.subtitle.backgroundColor;
+    fireEvent.focus(bgHexInput);
+    fireEvent.input(bgHexInput, { target: { value: "#112233" } });
+    fireEvent.input(bgHexInput, { target: { value: "#11" } });
+    fireEvent.blur(bgHexInput);
+    expect(stored.subtitle.backgroundColor).toBe(beforeHex);
+
+    // 3. pagehide flushes pending debounced edits immediately (before 250ms)
+    fireEvent.focus(asrModelInput);
+    fireEvent.input(asrModelInput, { target: { value: "whisper-custom-fast" } });
+    window.dispatchEvent(new Event("pagehide"));
+    await waitFor(() =>
+      expect(stored.subtitle.asrModel).toBe("whisper-custom-fast"),
+    );
+
+    // 4. Focusing & blurring untouched fields does not trigger storage writes
+    fireEvent.click(screen.getByRole("tab", { name: "站点规则" }));
+    browserMock.storage.local.set.mockClear();
+    const alwaysSites = screen.getByLabelText("始终自动翻译的网站（每行一个域名）");
+    const alwaysLangs = screen.getByLabelText("总是翻译语言");
+    fireEvent.focus(alwaysSites);
+    fireEvent.blur(alwaysSites);
+    fireEvent.focus(alwaysLangs);
+    fireEvent.blur(alwaysLangs);
+    expect(browserMock.storage.local.set).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("tab", { name: "翻译服务" }));
+    browserMock.storage.local.set.mockClear();
+    const baseUrlInput = screen.getByLabelText("接口地址");
+    fireEvent.focus(baseUrlInput);
+    fireEvent.blur(baseUrlInput);
+    expect(browserMock.storage.local.set).not.toHaveBeenCalled();
+
+    // 5. Deleting a custom service while an edit is pending never re-inserts it on unmount
+    fireEvent.click(screen.getByRole("button", { name: "+ 新建自定义配置" }));
+    let customId = "";
+    await waitFor(() => {
+      customId =
+        Object.keys(stored.services).find((k) =>
+          k.startsWith("custom-openai-"),
+        ) ?? "";
+      expect(customId).toBeTruthy();
+    });
+    const customNameInput = screen.getByLabelText("配置名称");
+    fireEvent.focus(customNameInput);
+    fireEvent.input(customNameInput, { target: { value: "Pending Rename" } });
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    await waitFor(() => {
+      expect(stored.services[customId]).toBeUndefined();
+    });
   });
 });

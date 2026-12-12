@@ -17,6 +17,7 @@ import {
 import {
   buildRefusalPatterns,
   buildYamlBatch,
+  isOpenAiReasoningModel,
   matchesRefusal,
   parseYamlBatch,
 } from "./openai-compatible";
@@ -61,9 +62,33 @@ interface ResponsesOutputItem {
 }
 
 interface ResponsesApiPayload {
+  status?: string;
+  error?: { code?: string; message?: string } | null;
+  incomplete_details?: { reason?: string } | null;
   output_text?: unknown;
   output?: ResponsesOutputItem[];
   usage?: { input_tokens?: number; output_tokens?: number };
+}
+
+function mapResponsesReasoningEffort(
+  effort?: ReasoningEffort,
+): Exclude<ReasoningEffort, "default" | "none" | "max"> | undefined {
+  if (!effort || effort === "default" || effort === "none") return undefined;
+  return effort === "max" ? "high" : effort;
+}
+
+function shouldRetryResponsesParam400(bodyText: string): boolean {
+  if (!bodyText.trim()) return true;
+  if (
+    /context_length_exceeded|maximum context length|model_not_found|does not exist|insufficient_quota|content_policy_violation|content_filter/i.test(
+      bodyText,
+    )
+  ) {
+    return false;
+  }
+  return /reasoning|temperature|effort|unsupported|unknown|unrecognized|not supported|extra_forbidden|unexpected|param/i.test(
+    bodyText,
+  );
 }
 
 function joinResponsesUrl(baseUrl: string, apiPath: string): string {
@@ -174,16 +199,19 @@ export class OpenAIResponsesService extends BaseService {
       response.status === 400 &&
       ("reasoning" in body || "temperature" in body)
     ) {
-      const fallback = { ...body };
-      delete fallback.reasoning;
-      delete fallback.temperature;
-      response = await fetchWithTimeout(
-        url,
-        { method: "POST", headers, body: JSON.stringify(fallback) },
-        signal,
-        this.timeoutMs,
-        this.id,
-      );
+      const errBody = await response.clone().text().catch(() => "");
+      if (shouldRetryResponsesParam400(errBody)) {
+        const fallback = { ...body };
+        delete fallback.reasoning;
+        delete fallback.temperature;
+        response = await fetchWithTimeout(
+          url,
+          { method: "POST", headers, body: JSON.stringify(fallback) },
+          signal,
+          this.timeoutMs,
+          this.id,
+        );
+      }
     }
     if (!response.ok) throw await responseError(response, this.id);
     return response;
@@ -191,6 +219,7 @@ export class OpenAIResponsesService extends BaseService {
 
   private async readResponseText(
     response: Response,
+    signal: AbortSignal,
     options?: TranslationStreamOptions,
     useStream = this.stream,
   ): Promise<{ content: string; data: ResponsesApiPayload }> {
@@ -203,7 +232,66 @@ export class OpenAIResponsesService extends BaseService {
             const chunk = JSON.parse(event) as {
               type?: string;
               delta?: unknown;
+              message?: string;
+              code?: string;
+              error?: { code?: string; message?: string };
+              response?: {
+                error?: { code?: string; message?: string };
+                incomplete_details?: { reason?: string };
+              };
             };
+            if (chunk.type === "response.refusal.delta") {
+              throw new TranslateError(
+                "refused",
+                typeof chunk.delta === "string" && chunk.delta.trim()
+                  ? chunk.delta
+                  : "OpenAI Responses refused the request.",
+                { serviceId: this.id, retryable: false },
+              );
+            }
+            if (chunk.type === "response.failed") {
+              const errMsg =
+                chunk.response?.error?.message ||
+                chunk.error?.message ||
+                "OpenAI Responses request failed.";
+              throw new TranslateError("network", errMsg, {
+                serviceId: this.id,
+                retryable: false,
+              });
+            }
+            if (chunk.type === "error") {
+              const errCode = chunk.error?.code ?? chunk.code ?? "";
+              const errMsg =
+                chunk.error?.message ||
+                chunk.message ||
+                "OpenAI Responses stream error.";
+              const kind =
+                errCode === "rate_limit_exceeded"
+                  ? "rate_limit"
+                  : errCode === "invalid_api_key"
+                    ? "auth"
+                    : "network";
+              throw new TranslateError(kind, errMsg, {
+                serviceId: this.id,
+                retryable: kind === "rate_limit",
+              });
+            }
+            if (chunk.type === "response.incomplete") {
+              const reason =
+                chunk.response?.incomplete_details?.reason ?? "unknown";
+              if (reason === "content_filter") {
+                throw new TranslateError(
+                  "refused",
+                  "OpenAI Responses output was blocked by content filter.",
+                  { serviceId: this.id, retryable: false },
+                );
+              }
+              throw new TranslateError(
+                "parse",
+                `OpenAI Responses stream ended incomplete (${reason}).`,
+                { serviceId: this.id, retryable: true },
+              );
+            }
             if (
               chunk.type === "response.output_text.delta" &&
               typeof chunk.delta === "string"
@@ -212,6 +300,7 @@ export class OpenAIResponsesService extends BaseService {
             }
             return undefined;
           } catch (error) {
+            if (error instanceof TranslateError) throw error;
             throw new TranslateError(
               "parse",
               "OpenAI Responses stream returned invalid JSON.",
@@ -219,7 +308,7 @@ export class OpenAIResponsesService extends BaseService {
             );
           }
         },
-        options,
+        { ...options, signal, idleTimeoutMs: this.timeoutMs },
       );
       return { content, data: {} };
     }
@@ -228,6 +317,28 @@ export class OpenAIResponsesService extends BaseService {
       response,
       this.id,
     )) as ResponsesApiPayload;
+    if (data.error || data.status === "failed") {
+      throw new TranslateError(
+        "network",
+        data.error?.message || "OpenAI Responses request failed.",
+        { serviceId: this.id, retryable: false },
+      );
+    }
+    if (data.status === "incomplete") {
+      const reason = data.incomplete_details?.reason ?? "unknown";
+      if (reason === "content_filter") {
+        throw new TranslateError(
+          "refused",
+          "OpenAI Responses output was blocked by content filter.",
+          { serviceId: this.id, retryable: false },
+        );
+      }
+      throw new TranslateError(
+        "parse",
+        `OpenAI Responses output was incomplete (${reason}).`,
+        { serviceId: this.id, retryable: true },
+      );
+    }
     const content = extractResponsesOutputText(data);
     if (typeof content !== "string") {
       throw new TranslateError(
@@ -252,9 +363,11 @@ export class OpenAIResponsesService extends BaseService {
     options?: TranslationStreamOptions,
   ): Promise<string> {
     const useStream = Boolean(options?.onPartial || this.stream);
-    const hasReasoning = Boolean(
-      this.reasoningEffort && this.reasoningEffort !== "default",
-    );
+    const isReasoningModel = isOpenAiReasoningModel(this.model);
+    const mappedEffort = mapResponsesReasoningEffort(this.reasoningEffort);
+    const hasReasoning = Boolean(mappedEffort);
+    const allowTemperature =
+      this.temperature !== undefined && !isReasoningModel && !hasReasoning;
     const body: Record<string, unknown> = {
       model: this.model,
       instructions: assistantInstruction(request),
@@ -264,17 +377,20 @@ export class OpenAIResponsesService extends BaseService {
       })),
       store: false,
       ...(useStream ? { stream: true } : {}),
-      ...(hasReasoning ? { reasoning: { effort: this.reasoningEffort } } : {}),
-      ...(this.temperature !== undefined && !hasReasoning
-        ? { temperature: this.temperature }
-        : {}),
+      ...(hasReasoning ? { reasoning: { effort: mappedEffort } } : {}),
+      ...(allowTemperature ? { temperature: this.temperature } : {}),
       ...(this.maxTokens !== undefined
         ? { max_output_tokens: this.maxTokens }
         : {}),
     };
 
     const response = await this.postWithReasoningFallback(body, signal);
-    const { content } = await this.readResponseText(response, options, useStream);
+    const { content } = await this.readResponseText(
+      response,
+      signal,
+      options,
+      useStream,
+    );
     if (matchesRefusal(content, this.refusalPatterns)) {
       throw new TranslateError(
         "refused",
@@ -295,9 +411,11 @@ export class OpenAIResponsesService extends BaseService {
     const batch = buildYamlBatch(request.texts);
     const variant = requestPromptVariant(request);
     const templates = DEFAULT_PROMPTS[variant];
-    const hasReasoning = Boolean(
-      this.reasoningEffort && this.reasoningEffort !== "default",
-    );
+    const isReasoningModel = isOpenAiReasoningModel(this.model);
+    const mappedEffort = mapResponsesReasoningEffort(this.reasoningEffort);
+    const hasReasoning = Boolean(mappedEffort);
+    const allowTemperature =
+      this.temperature !== undefined && !isReasoningModel && !hasReasoning;
     const body: Record<string, unknown> = {
       model: this.model,
       instructions: renderPromptTemplate(
@@ -312,17 +430,19 @@ export class OpenAIResponsesService extends BaseService {
       ),
       store: false,
       ...(this.stream ? { stream: true } : {}),
-      ...(hasReasoning ? { reasoning: { effort: this.reasoningEffort } } : {}),
-      ...(this.temperature !== undefined && !hasReasoning
-        ? { temperature: this.temperature }
-        : {}),
+      ...(hasReasoning ? { reasoning: { effort: mappedEffort } } : {}),
+      ...(allowTemperature ? { temperature: this.temperature } : {}),
       ...(this.maxTokens !== undefined
         ? { max_output_tokens: this.maxTokens }
         : {}),
     };
 
     const response = await this.postWithReasoningFallback(body, signal);
-    const { content, data } = await this.readResponseText(response, options);
+    const { content, data } = await this.readResponseText(
+      response,
+      signal,
+      options,
+    );
 
     if (matchesRefusal(content, this.refusalPatterns)) {
       throw new TranslateError(

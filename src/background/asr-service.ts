@@ -12,6 +12,7 @@ import { appendByokLog, BYOK_NATIVE_HOST_NAME } from "../shared/byok-debug";
 const ASR_DB_NAME = "imt_byok_asr_cache";
 const ASR_DB_STORE = "tracks";
 const ASR_DB_MAX = 100;
+const NATIVE_ASR_TIMEOUT_MS = 180_000;
 
 export interface AsrSubtitleItem {
   start: number;
@@ -126,6 +127,20 @@ async function getCachedAsr(
   const db = await openAsrDb();
   if (!db) return null;
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (
+      value: {
+        ok: true;
+        fromCache: true;
+        language: string;
+        model: string;
+        subtitleItems: AsrSubtitleItem[];
+      } | null,
+    ): void => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
     try {
       const tx = db.transaction(ASR_DB_STORE, "readwrite");
       const store = tx.objectStore(ASR_DB_STORE);
@@ -139,7 +154,7 @@ async function getCachedAsr(
           } catch {
             // ignore
           }
-          resolve({
+          finish({
             ok: true,
             fromCache: true,
             language: rec.language,
@@ -147,12 +162,14 @@ async function getCachedAsr(
             subtitleItems: rec.subtitleItems,
           });
         } else {
-          resolve(null);
+          finish(null);
         }
       };
-      req.onerror = () => resolve(null);
+      req.onerror = () => finish(null);
+      tx.onerror = () => finish(null);
+      tx.onabort = () => finish(null);
     } catch {
-      resolve(null);
+      finish(null);
     }
   });
 }
@@ -166,6 +183,12 @@ async function setCachedAsr(
   const db = await openAsrDb();
   if (!db || !subtitleItems.length) return;
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (): void => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
     try {
       const tx = db.transaction(ASR_DB_STORE, "readwrite");
       const store = tx.objectStore(ASR_DB_STORE);
@@ -196,20 +219,36 @@ async function setCachedAsr(
           };
         }
       };
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
+      tx.oncomplete = () => finish();
+      tx.onerror = () => finish();
+      tx.onabort = () => finish();
     } catch {
-      resolve();
+      finish();
     }
   });
 }
 
-function sendNativeAsrRequest(payload: Record<string, unknown>): Promise<unknown> {
+function sendNativeAsrRequest(
+  payload: Record<string, unknown>,
+  timeoutMs = NATIVE_ASR_TIMEOUT_MS,
+): Promise<unknown> {
   return new Promise((resolve, reject) => {
     if (!chrome.runtime?.sendNativeMessage) {
       reject(new Error("浏览器不支持 Native Messaging"));
       return;
     }
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error("本地 ASR 转写超时，请稍后重试"));
+    }, timeoutMs);
+    const done = (fn: () => void): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn();
+    };
     try {
       chrome.runtime.sendNativeMessage(
         BYOK_NATIVE_HOST_NAME,
@@ -217,19 +256,21 @@ function sendNativeAsrRequest(payload: Record<string, unknown>): Promise<unknown
         (resp: unknown) => {
           const err = chrome.runtime?.lastError;
           if (err) {
-            reject(
-              new Error(
-                err.message ||
-                  "未检测到本地 ASR 主机，请先运行 native-asr/install-native-host.bat",
+            done(() =>
+              reject(
+                new Error(
+                  err.message ||
+                    "未检测到本地 ASR 主机，请先运行 native-asr/install-native-host.bat",
+                ),
               ),
             );
             return;
           }
-          resolve(resp);
+          done(() => resolve(resp));
         },
       );
     } catch (e) {
-      reject(e);
+      done(() => reject(e));
     }
   });
 }
@@ -238,8 +279,24 @@ export function registerAsrBackgroundHandlers(): void {
   try {
     chrome.runtime?.onConnect?.addListener((port) => {
       if (port.name !== "byok-asr-req") return;
+      let disconnected = false;
+      port.onDisconnect?.addListener(() => {
+        disconnected = true;
+      });
+      const safePostMessage = (payload: unknown): void => {
+        if (disconnected) return;
+        try {
+          port.postMessage(payload);
+        } catch {
+          disconnected = true;
+        }
+      };
+
       port.onMessage.addListener((rawMsg: unknown) => {
-        if (!rawMsg || typeof rawMsg !== "object") return;
+        if (!rawMsg || typeof rawMsg !== "object") {
+          safePostMessage({ ok: false, error: "Invalid ASR request payload" });
+          return;
+        }
         const msg = rawMsg as {
           url?: string;
           mediaUrl?: string;
@@ -248,7 +305,10 @@ export function registerAsrBackgroundHandlers(): void {
           audioBase64?: string;
           force?: boolean;
         };
-        if (!msg.url) return;
+        if (!msg.url) {
+          safePostMessage({ ok: false, error: "Missing video page URL" });
+          return;
+        }
 
         void (async () => {
           try {
@@ -263,15 +323,19 @@ export function registerAsrBackgroundHandlers(): void {
             const asrLanguage = (sub.asrLanguage || "auto").trim();
 
             if (!asrApiKey) {
-              port.postMessage({
+              safePostMessage({
                 ok: false,
                 error: "请先在「设置 → 视频字幕」中填写 ASR API Key",
               });
               return;
             }
 
+            const cacheSource =
+              msg.mediaUrl && /^https?:\/\//i.test(msg.mediaUrl.trim())
+                ? msg.mediaUrl.trim()
+                : msg.url!;
             const cacheKey = normalizeAsrCacheKey(
-              msg.url!,
+              cacheSource,
               asrModel,
               asrLanguage,
             );
@@ -283,7 +347,7 @@ export function registerAsrBackgroundHandlers(): void {
                   "asr:cache",
                   `hit ${cached.subtitleItems.length} cues`,
                 );
-                port.postMessage(cached);
+                safePostMessage(cached);
                 return;
               }
             }
@@ -326,17 +390,13 @@ export function registerAsrBackgroundHandlers(): void {
             } else if (res?.error) {
               void appendByokLog("error", "asr:fail", res.error);
             }
-            port.postMessage(
+            safePostMessage(
               res ?? { ok: false, error: "Empty native host response" },
             );
           } catch (err) {
             const errMsg = err instanceof Error ? err.message : String(err);
             void appendByokLog("error", "asr:err", errMsg);
-            try {
-              port.postMessage({ ok: false, error: errMsg });
-            } catch {
-              // port already closed
-            }
+            safePostMessage({ ok: false, error: errMsg });
           }
         })();
       });

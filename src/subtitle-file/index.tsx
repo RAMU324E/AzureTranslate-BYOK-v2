@@ -53,9 +53,13 @@ async function readSubtitleText(file: File): Promise<string> {
 }
 
 function cueTime(value: number): string {
-  const minutes = Math.floor(value / 60);
-  const seconds = value - minutes * 60;
-  return `${String(minutes).padStart(2, "0")}:${seconds.toFixed(3).padStart(6, "0")}`;
+  const safe = Math.max(0, Number.isFinite(value) ? value : 0);
+  const totalSeconds = Math.floor(safe);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = safe - hours * 3600 - minutes * 60;
+  const mmss = `${String(minutes).padStart(2, "0")}:${seconds.toFixed(3).padStart(6, "0")}`;
+  return hours > 0 ? `${String(hours).padStart(2, "0")}:${mmss}` : mmss;
 }
 
 function download(
@@ -70,7 +74,7 @@ function download(
   anchor.href = url;
   anchor.download = translatedFilename(document, mode);
   anchor.click();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
 export function SubtitleFilePage(): preact.JSX.Element {
@@ -80,10 +84,17 @@ export function SubtitleFilePage(): preact.JSX.Element {
   const serviceOverriddenRef = useRef(false);
   const targetOverriddenRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const fileRunIdRef = useRef(0);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const translationScopeRef = useRef<{
+    service: string;
+    targetLanguage: LangCode;
+  } | null>(null);
   const [document, setDocument] = useState<SubtitleFileDocument>();
   const [busy, setBusy] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [errorKey, setErrorKey] = useState<SubtitleFileI18nKey | "">("");
+  const [errorDetail, setErrorDetail] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -144,17 +155,53 @@ export function SubtitleFilePage(): preact.JSX.Element {
       }));
   }, [config, locale, selectedService]);
 
+  useEffect(
+    () => () => {
+      fileRunIdRef.current += 1;
+      abortControllerRef.current?.abort();
+      abortControllerRef.current = null;
+    },
+    [],
+  );
+
+  const clearDocumentTranslations = (): void => {
+    fileRunIdRef.current += 1;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    translationScopeRef.current = null;
+    setBusy(false);
+    setErrorKey("");
+    setErrorDetail("");
+    setDocument((current) =>
+      current
+        ? {
+            ...current,
+            cues: current.cues.map(({ translation: _unused, ...cue }) => cue),
+          }
+        : current,
+    );
+  };
+
   const loadFile = async (file: File): Promise<void> => {
+    const runId = ++fileRunIdRef.current;
+    abortControllerRef.current?.abort();
+    abortControllerRef.current = null;
+    translationScopeRef.current = null;
+    setBusy(false);
+    setErrorDetail("");
     if (!isSupportedSubtitleFile(file)) {
       setDocument(undefined);
       setErrorKey("loadFailed");
       return;
     }
     try {
-      const next = parseSubtitleFile(file.name, await readSubtitleText(file));
+      const text = await readSubtitleText(file);
+      if (runId !== fileRunIdRef.current) return;
+      const next = parseSubtitleFile(file.name, text);
       setDocument(next);
       setErrorKey(next.cues.length ? "" : "noCues");
     } catch {
+      if (runId !== fileRunIdRef.current) return;
       setDocument(undefined);
       setErrorKey("loadFailed");
     }
@@ -170,19 +217,47 @@ export function SubtitleFilePage(): preact.JSX.Element {
 
   const translateAll = async (): Promise<void> => {
     if (!document || !config || busy) return;
+    const runId = fileRunIdRef.current;
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
     setBusy(true);
     setErrorKey("");
+    setErrorDetail("");
     try {
+      const effectiveService = selectedService || config.service;
+      const effectiveTarget = selectedTarget || config.targetLanguage;
       const effectiveConfig: Config = {
         ...config,
-        service: selectedService || config.service,
-        targetLanguage: selectedTarget || config.targetLanguage,
+        service: effectiveService,
+        targetLanguage: effectiveTarget,
+      };
+      const scopeChanged =
+        translationScopeRef.current !== null &&
+        (translationScopeRef.current.service !== effectiveService ||
+          translationScopeRef.current.targetLanguage !== effectiveTarget);
+      const allTranslated =
+        document.cues.length > 0 &&
+        document.cues.every((cue) => Boolean(cue.translation?.trim()));
+      const shouldReset = scopeChanged || allTranslated;
+      const inputCues = shouldReset
+        ? document.cues.map(({ translation: _unused, ...cue }) => cue)
+        : document.cues;
+      if (shouldReset) {
+        setDocument((current) =>
+          current ? { ...current, cues: inputCues } : current,
+        );
+      }
+      translationScopeRef.current = {
+        service: effectiveService,
+        targetLanguage: effectiveTarget,
       };
       const cues = await translateSubtitleFileCues(
-        document.cues,
+        inputCues,
         effectiveConfig,
         undefined,
         (partial) => {
+          if (runId !== fileRunIdRef.current) return;
           setDocument((current) =>
             current
               ? {
@@ -192,18 +267,27 @@ export function SubtitleFilePage(): preact.JSX.Element {
               : current,
           );
         },
+        controller.signal,
       );
+      if (runId !== fileRunIdRef.current) return;
       setDocument((current) =>
         current ? { ...current, cues } : { ...document, cues },
       );
-    } catch {
+    } catch (cause) {
+      if (runId !== fileRunIdRef.current) return;
+      if (cause instanceof DOMException && cause.name === "AbortError") return;
+      const detail = cause instanceof Error ? cause.message.trim() : "";
+      setErrorDetail(detail);
       setErrorKey("translateFailed");
     } finally {
-      setBusy(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+      if (runId === fileRunIdRef.current) setBusy(false);
     }
   };
 
-  const error = errorKey ? t(errorKey, locale) : "";
+  const error = errorDetail || (errorKey ? t(errorKey, locale) : "");
   const translatedCount =
     document?.cues.filter((cue) => cue.translation !== undefined).length ?? 0;
   const translated = translatedCount > 0;
@@ -290,6 +374,7 @@ export function SubtitleFilePage(): preact.JSX.Element {
             onChange={(event) => {
               serviceOverriddenRef.current = true;
               setSelectedService(event.currentTarget.value);
+              clearDocumentTranslations();
             }}
           >
             {serviceOptions.map((option) => (
@@ -309,6 +394,7 @@ export function SubtitleFilePage(): preact.JSX.Element {
             onChange={(event) => {
               targetOverriddenRef.current = true;
               setSelectedTarget(event.currentTarget.value as LangCode);
+              clearDocumentTranslations();
             }}
           >
             {LANGUAGE_CODES.filter((code) => code !== "auto").map((code) => (

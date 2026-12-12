@@ -1,5 +1,5 @@
 import { render } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import browser from "webextension-polyfill";
 
 import { LANGUAGE_CODES } from "../../shared/lang";
@@ -22,7 +22,11 @@ import {
   t,
 } from "../shared/i18n";
 import { useKConfig } from "../shared/k-config";
-import { clearCache, getCacheCount } from "../shared/runtime";
+import {
+  clearCache,
+  getBrowserCommandBindings,
+  getCacheCount,
+} from "../shared/runtime";
 import { applyUiTheme, type UiTheme } from "../shared/theme";
 import "../shared/styles.css";
 import "./popup.css";
@@ -32,14 +36,71 @@ interface ActiveTab {
   hostname?: string;
 }
 
+interface MenuStatus {
+  text: string;
+  isError?: boolean;
+}
+
 export function Popup(): preact.JSX.Element {
   const { config, error, updateConfig } = useKConfig();
   const [activeTab, setActiveTab] = useState<ActiveTab>({});
   const [translated, setTranslated] = useState(false);
   const [toggleError, setToggleError] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [menuStatus, setMenuStatus] = useState<string>();
+  const [menuStatus, setMenuStatus] = useState<MenuStatus>();
   const [serviceHint, setServiceHint] = useState<string>();
+  const [clearCacheConfirmCount, setClearCacheConfirmCount] = useState<
+    number | null
+  >(null);
+  const [commandShortcut, setCommandShortcut] = useState<{
+    loaded: boolean;
+    value: string;
+  }>({ loaded: false, value: "" });
+  const serviceSelectRef = useRef<HTMLSelectElement>(null);
+  const moreRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void getBrowserCommandBindings()
+      .then((bindings) => {
+        if (cancelled) return;
+        const binding = bindings.find(
+          (item) => item.name === "toggleTranslatePage",
+        );
+        if (binding) {
+          setCommandShortcut({ loaded: true, value: binding.shortcut });
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!moreOpen) return;
+    const onOutsidePointer = (event: Event): void => {
+      const target = event.target;
+      if (target instanceof Node && moreRef.current?.contains(target)) return;
+      setMoreOpen(false);
+      setClearCacheConfirmCount(null);
+    };
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setMoreOpen(false);
+        setClearCacheConfirmCount(null);
+      }
+    };
+    document.addEventListener("pointerdown", onOutsidePointer);
+    document.addEventListener("mousedown", onOutsidePointer);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onOutsidePointer);
+      document.removeEventListener("mousedown", onOutsidePointer);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [moreOpen]);
 
   useEffect(() => {
     let cancelled = false;
@@ -144,23 +205,32 @@ export function Popup(): preact.JSX.Element {
     }
   };
 
+  const closeMoreMenu = (): void => {
+    setMoreOpen(false);
+    setClearCacheConfirmCount(null);
+  };
+
   const triggerManga = async (): Promise<void> => {
     if (activeTab.id === undefined) return;
+    if (config.manga && !config.manga.enabled) {
+      setMenuStatus({ text: t("floatBall.mangaDisabled"), isError: true });
+      return;
+    }
     try {
       await sendTabMessageWithRecover(activeTab.id, {
         type: "byok_manga_toggle_chapter",
       });
-      setMenuStatus(t("popup.mangaTriggered"));
+      setMenuStatus({ text: t("popup.mangaTriggered") });
     } catch {
-      setMenuStatus(t("popup.pageNotReady"));
+      setMenuStatus({ text: t("popup.pageNotReady"), isError: true });
     }
   };
 
   const triggerPickImage = async (): Promise<void> => {
+    closeMoreMenu();
     if (activeTab.id === undefined) return;
-    setMoreOpen(false);
     if (config.manga && !config.manga.enabled) {
-      setMenuStatus(t("floatBall.mangaDisabled"));
+      setMenuStatus({ text: t("floatBall.mangaDisabled"), isError: true });
       return;
     }
     try {
@@ -173,7 +243,56 @@ export function Popup(): preact.JSX.Element {
         // Ignore in test or restricted environments.
       }
     } catch {
-      setMenuStatus(t("popup.pageNotReady"));
+      setMenuStatus({ text: t("popup.pageNotReady"), isError: true });
+    }
+  };
+
+  const requestClearCache = async (): Promise<void> => {
+    try {
+      const count = await getCacheCount();
+      if (count === undefined) {
+        closeMoreMenu();
+        setMenuStatus({ text: t("data.cacheClearFailed"), isError: true });
+        return;
+      }
+      setClearCacheConfirmCount(count);
+    } catch {
+      closeMoreMenu();
+      setMenuStatus({ text: t("data.cacheClearFailed"), isError: true });
+    }
+  };
+
+  const confirmClearCache = async (): Promise<void> => {
+    closeMoreMenu();
+    try {
+      const [cleared, mangaRes] = await Promise.all([
+        clearCache(),
+        browser.runtime
+          .sendMessage({
+            type: "byok_purge_manga_cache",
+            maxAgeMs: 0,
+          })
+          .catch(() => undefined) as Promise<
+          { ok?: boolean; removed?: number } | undefined
+        >,
+      ]);
+      if (cleared === undefined && !mangaRes?.ok) {
+        setMenuStatus({ text: t("data.cacheClearFailed"), isError: true });
+        return;
+      }
+      const webCount = cleared ?? 0;
+      const mangaCount = mangaRes?.ok ? (mangaRes.removed ?? 0) : 0;
+      setMenuStatus({
+        text:
+          mangaCount > 0
+            ? t("popup.cacheClearedWithManga", {
+                count: webCount,
+                mangaCount,
+              })
+            : t("popup.cacheCleared", { count: webCount }),
+      });
+    } catch {
+      setMenuStatus({ text: t("data.cacheClearFailed"), isError: true });
     }
   };
 
@@ -317,6 +436,7 @@ export function Popup(): preact.JSX.Element {
           <label for="popup-service">{t("popup.service")}</label>
           <Select
             id="popup-service"
+            selectRef={serviceSelectRef}
             value={config.service}
             options={services}
             onChange={(nextService) => {
@@ -343,6 +463,9 @@ export function Popup(): preact.JSX.Element {
                   })).catch(console.error);
                 } else {
                   setServiceHint(t("popup.apiKeyRequired"));
+                  if (serviceSelectRef.current) {
+                    serviceSelectRef.current.value = config.service;
+                  }
                 }
                 return;
               }
@@ -449,12 +572,17 @@ export function Popup(): preact.JSX.Element {
 
       <footer class="popup-footer">
         <div class="popup-footer-actions">
-          <div class="popup-more">
+          <div class="popup-more" ref={moreRef}>
             <button
               type="button"
               aria-haspopup="menu"
               aria-expanded={moreOpen}
-              onClick={() => setMoreOpen((open) => !open)}
+              onClick={() => {
+                setMoreOpen((open) => {
+                  if (open) setClearCacheConfirmCount(null);
+                  return !open;
+                });
+              }}
             >
               {t("popup.more")}
             </button>
@@ -466,90 +594,91 @@ export function Popup(): preact.JSX.Element {
                 />
                 <MenuButton
                   label={t("popup.settings")}
-                  onClick={() => void browser.runtime.openOptionsPage()}
+                  onClick={() => {
+                    closeMoreMenu();
+                    void browser.runtime.openOptionsPage();
+                  }}
                 />
                 {config.sidePanel?.enabled !== false && (
                   <MenuButton
                     label={t("popup.openSidePanel")}
-                    onClick={() => void openSidePanel(activeTab.id)}
+                    onClick={() => {
+                      closeMoreMenu();
+                      void openSidePanel(activeTab.id);
+                    }}
                   />
                 )}
                 <MenuButton
                   label={t("popup.translatePdf")}
-                  onClick={() => void openExtensionPage("src/pdf/index.html")}
-                />
-                <MenuButton
-                  label={t("popup.translateSubtitle")}
-                  onClick={() =>
-                    void openExtensionPage("src/subtitle-file/index.html")
-                  }
-                />
-                <MenuButton
-                  label={t("popup.shortcuts")}
-                  onClick={() =>
-                    void browser.tabs.create({
-                      url: "chrome://extensions/shortcuts",
-                    })
-                  }
-                />
-                <MenuButton
-                  label={t("popup.clearCache")}
                   onClick={() => {
-                    void getCacheCount()
-                      .then(async (count) => {
-                        if (count === undefined) {
-                          setMenuStatus(t("data.cacheClearFailed"));
-                          return;
-                        }
-                        if (
-                          !window.confirm(
-                            t("popup.clearCacheConfirm", { count }),
-                          )
-                        ) {
-                          return;
-                        }
-                        const [cleared, mangaRes] = await Promise.all([
-                          clearCache(),
-                          browser.runtime
-                            .sendMessage({
-                              type: "byok_purge_manga_cache",
-                              maxAgeMs: 0,
-                            })
-                            .catch(() => undefined) as Promise<
-                            { ok?: boolean; removed?: number } | undefined
-                          >,
-                        ]);
-                        if (cleared === undefined && !mangaRes?.ok) {
-                          setMenuStatus(t("data.cacheClearFailed"));
-                          return;
-                        }
-                        const webCount = cleared ?? 0;
-                        const mangaCount = mangaRes?.ok
-                          ? (mangaRes.removed ?? 0)
-                          : 0;
-                        setMenuStatus(
-                          mangaCount > 0
-                            ? t("popup.cacheClearedWithManga", {
-                                count: webCount,
-                                mangaCount,
-                              })
-                            : t("popup.cacheCleared", { count: webCount }),
-                        );
-                      })
-                      .catch(() => setMenuStatus(t("data.cacheClearFailed")));
+                    closeMoreMenu();
+                    void openExtensionPage("src/pdf/index.html");
                   }}
                 />
                 <MenuButton
+                  label={t("popup.translateSubtitle")}
+                  onClick={() => {
+                    closeMoreMenu();
+                    void openExtensionPage("src/subtitle-file/index.html");
+                  }}
+                />
+                <MenuButton
+                  label={t("popup.shortcuts")}
+                  onClick={() => {
+                    closeMoreMenu();
+                    void browser.tabs.create({
+                      url: "chrome://extensions/shortcuts",
+                    });
+                  }}
+                />
+                {clearCacheConfirmCount !== null ? (
+                  <div
+                    class="popup-confirm-box"
+                    role="group"
+                    aria-label={t("popup.clearCache")}
+                  >
+                    <p class="popup-confirm-text">
+                      {t("popup.clearCacheConfirm", {
+                        count: clearCacheConfirmCount,
+                      })}
+                    </p>
+                    <div class="popup-confirm-actions">
+                      <button
+                        type="button"
+                        class="popup-confirm-danger"
+                        onClick={() => void confirmClearCache()}
+                      >
+                        {t("common.confirm")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setClearCacheConfirmCount(null)}
+                      >
+                        {t("common.cancel")}
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <MenuButton
+                    label={t("popup.clearCache")}
+                    onClick={() => void requestClearCache()}
+                  />
+                )}
+                <MenuButton
                   label={t("popup.configTransfer")}
-                  onClick={() => void openExtensionPage("options.html#data")}
+                  onClick={() => {
+                    closeMoreMenu();
+                    void openExtensionPage("options.html#data");
+                  }}
                 />
                 <MenuButton
                   label={t("popup.feedback")}
-                  onClick={() =>
+                  onClick={() => {
+                    closeMoreMenu();
                     void browser.tabs.create({
                       url: "https://github.com/RAMU324E/byok-translate/issues",
-                    })
-                  }
+                    });
+                  }}
                 />
               </div>
             )}
@@ -581,28 +710,39 @@ export function Popup(): preact.JSX.Element {
                   const webOk = typeof webRes?.cleared === "number";
                   const mangaOk = mangaRes?.ok === true;
                   if (!webOk && !mangaOk) {
-                    setMenuStatus(t("popup.clearRecentFailed"));
+                    setMenuStatus({
+                      text: t("popup.clearRecentFailed"),
+                      isError: true,
+                    });
                     return;
                   }
                   const webCount = webOk ? (webRes.cleared ?? 0) : 0;
                   const mangaCount = mangaOk ? (mangaRes.removed ?? 0) : 0;
                   if (webCount === 0 && mangaCount === 0) {
-                    setMenuStatus(t("popup.clearRecentEmpty"));
+                    setMenuStatus({ text: t("popup.clearRecentEmpty") });
                   } else if (webCount > 0 && mangaCount > 0) {
-                    setMenuStatus(
-                      t("popup.clearRecentBoth", { webCount, mangaCount }),
-                    );
+                    setMenuStatus({
+                      text: t("popup.clearRecentBoth", {
+                        webCount,
+                        mangaCount,
+                      }),
+                    });
                   } else if (mangaCount > 0) {
-                    setMenuStatus(
-                      t("popup.clearRecentManga", { count: mangaCount }),
-                    );
+                    setMenuStatus({
+                      text: t("popup.clearRecentManga", { count: mangaCount }),
+                    });
                   } else {
-                    setMenuStatus(
-                      t("popup.clearRecentWeb", { count: webCount }),
-                    );
+                    setMenuStatus({
+                      text: t("popup.clearRecentWeb", { count: webCount }),
+                    });
                   }
                 })
-                .catch(() => setMenuStatus(t("popup.clearRecentFailed")));
+                .catch(() =>
+                  setMenuStatus({
+                    text: t("popup.clearRecentFailed"),
+                    isError: true,
+                  }),
+                );
             }}
           >
             {t("popup.clearRecentCache")}
@@ -610,14 +750,18 @@ export function Popup(): preact.JSX.Element {
         </div>
         <span>
           {t("popup.shortcut", {
-            shortcut:
-              config.shortcuts.toggleTranslatePage || t("shortcuts.unknown"),
+            shortcut: commandShortcut.loaded
+              ? commandShortcut.value || t("shortcuts.unknown")
+              : config.shortcuts.toggleTranslatePage || t("shortcuts.unknown"),
           })}
         </span>
       </footer>
       {menuStatus && (
-        <p role="status" class="ui-status">
-          {menuStatus}
+        <p
+          role={menuStatus.isError ? "alert" : "status"}
+          class={menuStatus.isError ? "ui-status ui-status-error" : "ui-status"}
+        >
+          {menuStatus.text}
         </p>
       )}
     </main>
@@ -642,6 +786,12 @@ async function openExtensionPage(path: string): Promise<void> {
   await browser.tabs.create({ url: browser.runtime.getURL(path) });
 }
 
+function sidePanelFallbackPath(tabId: number | undefined): string {
+  return tabId !== undefined
+    ? `src/ui/sidepanel/index.html?sourceTabId=${encodeURIComponent(String(tabId))}`
+    : "src/ui/sidepanel/index.html";
+}
+
 async function openSidePanel(tabId: number | undefined): Promise<void> {
   // Mobile Chromium browsers (e.g. Android Edge Canary) expose chrome.sidePanel.open
   // as a silent no-op without visible side-panel UI; open as a dedicated tab instead.
@@ -649,7 +799,7 @@ async function openSidePanel(tabId: number | undefined): Promise<void> {
     typeof navigator !== "undefined" &&
     /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || "")
   ) {
-    await openExtensionPage("src/ui/sidepanel/index.html");
+    await openExtensionPage(sidePanelFallbackPath(tabId));
     return;
   }
 
@@ -681,7 +831,7 @@ async function openSidePanel(tabId: number | undefined): Promise<void> {
     } catch {
       // Fall through to opening as an extension tab.
     }
-    await openExtensionPage("src/ui/sidepanel/index.html");
+    await openExtensionPage(sidePanelFallbackPath(tabId));
     return;
   }
 
@@ -697,7 +847,7 @@ async function openSidePanel(tabId: number | undefined): Promise<void> {
     }
   }
 
-  await openExtensionPage("src/ui/sidepanel/index.html");
+  await openExtensionPage(sidePanelFallbackPath(tabId));
 }
 
 async function getActiveTab(): Promise<ActiveTab> {

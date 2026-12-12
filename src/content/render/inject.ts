@@ -63,6 +63,9 @@ interface RenderState {
   useBlockPrefix: boolean;
   lineBreak?: HTMLBRElement;
   target?: HTMLElement;
+  isTitle?: boolean;
+  titleOriginal?: string;
+  titleTranslated?: string;
 }
 
 interface AdoptedStyleState {
@@ -75,46 +78,35 @@ interface ElementStyleState {
   element: HTMLStyleElement;
 }
 
-const BLOCK_TAGS = new Set([
+/** Tags whose default display is unconditionally block-level and rarely row-flex/multi-col grid. */
+const FAST_BLOCK_TAGS = new Set([
   "ADDRESS",
   "ARTICLE",
   "ASIDE",
   "BLOCKQUOTE",
   "BODY",
   "BR",
-  "BUTTON",
-  "CANVAS",
   "DD",
   "DETAILS",
-  "DIV",
   "DL",
   "DT",
   "FIELDSET",
   "FIGCAPTION",
   "FIGURE",
-  "FOOTER",
-  "FORM",
   "H1",
   "H2",
   "H3",
   "H4",
   "H5",
   "H6",
-  "HEADER",
   "HGROUP",
   "HR",
   "LI",
-  "MAIN",
-  "NAV",
   "NOSCRIPT",
   "OL",
   "OPTION",
   "P",
-  "PICTURE",
   "PRE",
-  "SECTION",
-  "SELECT",
-  "SOURCE",
   "SUMMARY",
   "TABLE",
   "TBODY",
@@ -123,6 +115,22 @@ const BLOCK_TAGS = new Set([
   "TH",
   "TR",
   "UL",
+]);
+
+const BLOCK_TAGS = new Set([
+  ...FAST_BLOCK_TAGS,
+  "BUTTON",
+  "CANVAS",
+  "DIV",
+  "FOOTER",
+  "FORM",
+  "HEADER",
+  "MAIN",
+  "NAV",
+  "PICTURE",
+  "SECTION",
+  "SELECT",
+  "SOURCE",
   "VIDEO",
 ]);
 
@@ -142,20 +150,153 @@ const BLOCK_DISPLAYS = new Set([
 ]);
 
 const states = new Set<RenderState>();
-const statesByContainer = new WeakMap<Element, RenderState>();
+const statesByContainer = new WeakMap<Element, Map<string, RenderState>>();
+const paragraphIdByTarget = new WeakMap<Element, string>();
 const styleStates = new WeakMap<
   Document | ShadowRoot,
   AdoptedStyleState | ElementStyleState
 >();
+const trackedShadowRoots = new Set<ShadowRoot>();
+const lastExtraCssByDoc = new WeakMap<Document, readonly string[]>();
 
-function belongsToRoot(root: Node, element: Element): boolean {
-  return root === element || root.contains(element);
+function isShadowRootNode(node: Node | null | undefined): node is ShadowRoot {
+  return Boolean(
+    node &&
+      node.nodeType === 11 &&
+      "host" in node &&
+      (node as ShadowRoot).host instanceof Element,
+  );
+}
+
+function belongsToRoot(root: Node, node: Node): boolean {
+  let current: Node | null = node;
+  while (current) {
+    if (current === root || root.contains(current)) return true;
+    const rootNode = current.getRootNode();
+    if (rootNode === root) return true;
+    if (isShadowRootNode(rootNode)) {
+      current = rootNode.host;
+    } else {
+      return false;
+    }
+  }
+  return false;
+}
+
+function stateBelongsToRoot(root: Node, state: RenderState): boolean {
+  if (belongsToRoot(root, state.paragraph.container)) return true;
+  if (state.target && belongsToRoot(root, state.target)) return true;
+  const firstNode = state.paragraph.nodes[0];
+  if (firstNode && belongsToRoot(root, firstNode)) return true;
+  return false;
+}
+
+function isMultiColumnGrid(gridTemplateColumns: string | undefined): boolean {
+  if (!gridTemplateColumns) return false;
+  const trimmed = gridTemplateColumns.trim();
+  if (!trimmed || trimmed === "none" || trimmed === "auto") return false;
+  return /\s/.test(trimmed) || /^repeat\(/i.test(trimmed);
+}
+
+function isRowFlexOrMultiColGrid(style: CSSStyleDeclaration | undefined): boolean {
+  if (!style) return false;
+  const display = style.display?.toLowerCase();
+  if (display === "flex" || display === "inline-flex") {
+    const dir = style.flexDirection?.toLowerCase() || "row";
+    return dir !== "column" && dir !== "column-reverse";
+  }
+  if (display === "grid" || display === "inline-grid") {
+    return isMultiColumnGrid(style.gridTemplateColumns);
+  }
+  return false;
 }
 
 function isBlockContainer(container: Element): boolean {
-  const display =
-    container.ownerDocument.defaultView?.getComputedStyle(container).display;
-  return BLOCK_TAGS.has(container.tagName) || BLOCK_DISPLAYS.has(display ?? "");
+  const tag = container.tagName.toUpperCase();
+  if (FAST_BLOCK_TAGS.has(tag)) {
+    const inlineDisplay = (container as HTMLElement).style?.display?.toLowerCase();
+    if (inlineDisplay === "flex" || inlineDisplay === "inline-flex" || inlineDisplay === "grid") {
+      try {
+        const style = container.ownerDocument.defaultView?.getComputedStyle(container);
+        if (isRowFlexOrMultiColGrid(style)) return false;
+      } catch {
+        // Detached jsdom nodes may not have a usable Window.
+      }
+    }
+    return true;
+  }
+
+  const isBlockTag = BLOCK_TAGS.has(tag);
+  let style: CSSStyleDeclaration | undefined;
+  try {
+    style = container.ownerDocument.defaultView?.getComputedStyle(container);
+  } catch {
+    return isBlockTag;
+  }
+  if (isRowFlexOrMultiColGrid(style)) {
+    return false;
+  }
+  if (isBlockTag) {
+    return true;
+  }
+  return BLOCK_DISPLAYS.has(style?.display?.toLowerCase() ?? "");
+}
+
+function isTitleContainer(container: Element): boolean {
+  return container.tagName.toUpperCase() === "TITLE";
+}
+
+function findInsertionAnchor(paragraph: Paragraph): {
+  parent: Node;
+  nextSibling: Node | null;
+} {
+  // Check if the paragraph's source nodes live inside a ShadowRoot while
+  // container is the light-DOM host — never append into the invisible light DOM.
+  const firstRoot = paragraph.nodes[0]?.getRootNode();
+  const targetParent: Node =
+    isShadowRootNode(firstRoot) && firstRoot.host === paragraph.container
+      ? firstRoot
+      : paragraph.container;
+
+  for (let index = paragraph.nodes.length - 1; index >= 0; index -= 1) {
+    let node: Node | null = paragraph.nodes[index] ?? null;
+    while (node && node.parentNode && node.parentNode !== targetParent) {
+      node = node.parentNode;
+    }
+    if (node && node.parentNode === targetParent) {
+      // Skip past any already-injected extension nodes that belong to this paragraph's
+      // immediate insertion point only if they are unrelated? No, our own old state
+      // was already removed before newState(), so node.nextSibling is exact!
+      return { parent: targetParent, nextSibling: node.nextSibling };
+    }
+  }
+
+  return { parent: targetParent, nextSibling: null };
+}
+
+function ensureShadowStylesForNode(
+  node: Node | null | undefined,
+  extraCss?: readonly string[],
+): void {
+  if (!node) return;
+  const rootNode = node.getRootNode();
+  if (!isShadowRootNode(rootNode)) return;
+
+  trackedShadowRoots.add(rootNode);
+  const doc = rootNode.ownerDocument;
+  const css = extraCss ?? lastExtraCssByDoc.get(doc) ?? [];
+  injectStyles(rootNode, css);
+  if (doc?.documentElement?.classList.contains("imt-translation-mask")) {
+    rootNode.host.classList.add("imt-translation-mask");
+  }
+}
+
+/** Ensure styles are injected into a ShadowRoot containing `node`. */
+export function ensureShadowStyles(
+  node: Node,
+  extraCss?: readonly string[],
+): void {
+  ensureShadowStylesForNode(node, extraCss);
 }
 
 function appendTarget(
@@ -170,29 +311,51 @@ function appendTarget(
     (prefix === "smart" && isBlockContainer(paragraph.container));
   state.useBlockPrefix = useBlockPrefix;
   state.target = target;
+
+  const anchor = findInsertionAnchor(paragraph);
+  ensureShadowStylesForNode(anchor.parent);
+
   if (useBlockPrefix && mode !== "translation") {
     const lineBreak = paragraph.container.ownerDocument.createElement("br");
     lineBreak.dataset.imt = "br";
-    paragraph.container.append(lineBreak);
+    anchor.parent.insertBefore(lineBreak, anchor.nextSibling);
     state.lineBreak = lineBreak;
     state.injected.push(lineBreak);
   }
 
-  paragraph.container.append(target);
+  anchor.parent.insertBefore(target, anchor.nextSibling);
   state.injected.push(target);
 }
 
+function getContainerStateMap(container: Element): Map<string, RenderState> {
+  let map = statesByContainer.get(container);
+  if (!map) {
+    map = new Map<string, RenderState>();
+    statesByContainer.set(container, map);
+  }
+  return map;
+}
+
 function newState(paragraph: Paragraph): RenderState {
-  removeTranslation(paragraph);
+  const existing = statesByContainer
+    .get(paragraph.container)
+    ?.get(paragraph.id);
+  const preservedTitleOriginal = existing?.titleOriginal;
+  if (existing) {
+    clearState(existing);
+  }
   const state: RenderState = {
     paragraph,
     injected: [],
     sourceElements: [],
     sourceTexts: [],
     useBlockPrefix: false,
+    ...(preservedTitleOriginal !== undefined
+      ? { titleOriginal: preservedTitleOriginal }
+      : {}),
   };
   states.add(state);
-  statesByContainer.set(paragraph.container, state);
+  getContainerStateMap(paragraph.container).set(paragraph.id, state);
   return state;
 }
 
@@ -210,6 +373,7 @@ function topLevelSourceNodes(nodes: readonly Node[]): Node[] {
 }
 
 function ensureSourceMarkers(state: RenderState): void {
+  if (state.isTitle) return;
   if (state.sourceElements.length > 0 || state.sourceTexts.length > 0) {
     return;
   }
@@ -242,7 +406,26 @@ function ensureSourceMarkers(state: RenderState): void {
   }
 }
 
+function applyTitleMode(state: RenderState, mode: TranslationMode): void {
+  if (!state.isTitle || state.titleOriginal === undefined) return;
+  const doc = state.paragraph.container.ownerDocument;
+  const translated = state.titleTranslated ?? "";
+  if (!translated) {
+    doc.title = state.titleOriginal;
+    return;
+  }
+  doc.title =
+    mode === "translation"
+      ? translated
+      : `${state.titleOriginal} / ${translated}`;
+}
+
 function applyMode(state: RenderState, mode: TranslationMode): void {
+  if (state.isTitle) {
+    applyTitleMode(state, mode);
+    return;
+  }
+
   if (mode === "translation") {
     ensureSourceMarkers(state);
   }
@@ -286,6 +469,10 @@ function applyMode(state: RenderState, mode: TranslationMode): void {
 }
 
 function clearState(state: RenderState): void {
+  if (state.isTitle && state.titleOriginal !== undefined) {
+    state.paragraph.container.ownerDocument.title = state.titleOriginal;
+  }
+
   state.lineBreak?.remove();
   state.lineBreak = undefined;
   state.target = undefined;
@@ -311,16 +498,31 @@ function clearState(state: RenderState): void {
     }
   }
 
-  state.paragraph.container.removeAttribute("data-imt-id");
   states.delete(state);
-  statesByContainer.delete(state.paragraph.container);
+  const containerMap = statesByContainer.get(state.paragraph.container);
+  containerMap?.delete(state.paragraph.id);
+  if (!containerMap || containerMap.size === 0) {
+    statesByContainer.delete(state.paragraph.container);
+    state.paragraph.container.removeAttribute("data-imt-id");
+  } else {
+    const remainingId = containerMap.keys().next().value;
+    if (remainingId && state.paragraph.container.getAttribute("data-imt-id") === state.paragraph.id) {
+      state.paragraph.container.setAttribute("data-imt-id", remainingId);
+    }
+  }
 }
 
 function createTarget(paragraph: Paragraph, dataImt: string): HTMLElement {
   const target = paragraph.container.ownerDocument.createElement("font");
   target.classList.add("imt-target");
   target.dataset.imt = dataImt;
+  paragraphIdByTarget.set(target, paragraph.id);
   return target;
+}
+
+/** Resolve the exact paragraph id rendered into a target element (supports shared containers). */
+export function getParagraphIdForTarget(target: Element): string | undefined {
+  return paragraphIdByTarget.get(target);
 }
 
 function cssValue(
@@ -354,6 +556,19 @@ export function renderTranslation(
   options: RenderTranslationOptions,
 ): HTMLElement {
   const state = newState(paragraph);
+  if (isTitleContainer(paragraph.container)) {
+    const doc = paragraph.container.ownerDocument;
+    state.isTitle = true;
+    state.titleOriginal = state.titleOriginal ?? (doc.title || paragraph.text);
+    state.titleTranslated = (fragment.textContent ?? "").trim();
+    applyTitleMode(state, options.mode);
+    const dummy = doc.createElement(options.wrapperTag);
+    dummy.classList.add("imt-target", `imt-theme-${options.theme}`);
+    dummy.dataset.imt = "target";
+    dummy.textContent = state.titleTranslated;
+    return dummy;
+  }
+
   const target = paragraph.container.ownerDocument.createElement(
     options.wrapperTag,
   );
@@ -361,6 +576,7 @@ export function renderTranslation(
   if (options.preformatted) target.classList.add("imt-preformatted");
   if (options.lang) target.lang = options.lang;
   target.dataset.imt = "target";
+  paragraphIdByTarget.set(target, paragraph.id);
   target.append(fragment);
   applyTargetStyle(target, options.style);
   appendTarget(paragraph, target, options.prefix, state, options.mode);
@@ -370,6 +586,14 @@ export function renderTranslation(
 
 /** Replace the current result with a loading indicator. */
 export function setLoading(paragraph: Paragraph): void {
+  if (isTitleContainer(paragraph.container)) {
+    const state = newState(paragraph);
+    state.isTitle = true;
+    state.titleOriginal =
+      state.titleOriginal ??
+      (paragraph.container.ownerDocument.title || paragraph.text);
+    return;
+  }
   const state = newState(paragraph);
   const target = createTarget(paragraph, "loading");
   target.classList.add("imt-loading");
@@ -383,6 +607,10 @@ export function setError(
   message: string,
   retry: () => void,
 ): void {
+  if (isTitleContainer(paragraph.container)) {
+    removeTranslation(paragraph);
+    return;
+  }
   const state = newState(paragraph);
   const target = createTarget(paragraph, "error");
   target.classList.add("imt-error");
@@ -402,10 +630,11 @@ export function setError(
 
 /** Remove the rendered state for one paragraph and restore its source DOM. */
 export function removeTranslation(paragraph: Paragraph): void {
-  const state = statesByContainer.get(paragraph.container);
+  const containerMap = statesByContainer.get(paragraph.container);
+  const state = containerMap?.get(paragraph.id);
   if (state) {
     clearState(state);
-  } else {
+  } else if (!containerMap || containerMap.size === 0) {
     paragraph.container.removeAttribute("data-imt-id");
   }
 }
@@ -434,14 +663,7 @@ function removeInjectedStyles(root: Document | ShadowRoot): void {
   styleStates.delete(root);
 }
 
-/** Remove every rendered translation below a root and restore source nodes. */
-export function removeAll(root: Document | ShadowRoot | Element): void {
-  for (const state of [...states]) {
-    if (belongsToRoot(root, state.paragraph.container)) {
-      clearState(state);
-    }
-  }
-
+function cleanDomNodesInRoot(root: Document | ShadowRoot | Element): void {
   for (const wrapper of queryElements(root, '[data-imt="source"]')) {
     wrapper.replaceWith(...wrapper.childNodes);
   }
@@ -454,9 +676,37 @@ export function removeAll(root: Document | ShadowRoot | Element): void {
   for (const element of queryElements(root, "[data-imt-id]")) {
     element.removeAttribute("data-imt-id");
   }
+}
 
-  if (root instanceof Document || root instanceof ShadowRoot) {
+/** Remove every rendered translation below a root and restore source nodes. */
+export function removeAll(root: Document | ShadowRoot | Element): void {
+  for (const state of [...states]) {
+    if (stateBelongsToRoot(root, state)) {
+      clearState(state);
+    }
+  }
+
+  cleanDomNodesInRoot(root);
+
+  for (const shadowRoot of [...trackedShadowRoots]) {
+    if (!shadowRoot.host.isConnected) {
+      removeInjectedStyles(shadowRoot);
+      trackedShadowRoots.delete(shadowRoot);
+      continue;
+    }
+    if (shadowRoot === root || belongsToRoot(root, shadowRoot.host)) {
+      cleanDomNodesInRoot(shadowRoot);
+      removeInjectedStyles(shadowRoot);
+      shadowRoot.host.classList.remove("imt-translation-mask");
+      trackedShadowRoots.delete(shadowRoot);
+    }
+  }
+
+  if (root instanceof Document || isShadowRootNode(root)) {
     removeInjectedStyles(root);
+    if (root instanceof Document) {
+      lastExtraCssByDoc.delete(root);
+    }
   }
 }
 
@@ -466,26 +716,72 @@ export function setMode(
   mode: TranslationMode,
 ): void {
   for (const state of states) {
-    if (belongsToRoot(root, state.paragraph.container)) {
+    if (stateBelongsToRoot(root, state)) {
       applyMode(state, mode);
     }
   }
 }
 
+/** Live-update theme classes and typography CSS variables on already-rendered targets. */
+export function updateRenderedStyles(
+  root: Document | ShadowRoot | Element,
+  options: { theme: string; style?: TargetStyleOptions },
+): void {
+  const nextThemeClass = `imt-theme-${options.theme}`;
+  const managedProps = [
+    "--imt-target-font",
+    "--imt-target-font-size",
+    "--imt-target-color",
+    "--imt-target-line-height",
+  ];
+  for (const state of states) {
+    if (!stateBelongsToRoot(root, state)) continue;
+    const target = state.target;
+    if (!target || target.dataset.imt !== "target") continue;
+    for (const cls of [...target.classList]) {
+      if (cls.startsWith("imt-theme-") && cls !== nextThemeClass) {
+        target.classList.remove(cls);
+      }
+    }
+    target.classList.add(nextThemeClass);
+    for (const prop of managedProps) {
+      target.style.removeProperty(prop);
+    }
+    applyTargetStyle(target, options.style);
+  }
+}
+
 /** Toggle learning-mode blur without changing the selected translation theme. */
-export function setMask(root: Document | ShadowRoot | Element, enabled: boolean): void {
+export function setMask(
+  root: Document | ShadowRoot | Element,
+  enabled: boolean,
+): void {
   const element =
     root instanceof Document
       ? root.documentElement
-      : root instanceof ShadowRoot
+      : isShadowRootNode(root)
         ? root.host
         : root;
   element.classList.toggle("imt-translation-mask", enabled);
+
+  if (root instanceof Document || root instanceof Element) {
+    for (const shadowRoot of trackedShadowRoots) {
+      if (!shadowRoot.host.isConnected) {
+        trackedShadowRoots.delete(shadowRoot);
+        continue;
+      }
+      if (belongsToRoot(root, shadowRoot.host)) {
+        shadowRoot.host.classList.toggle("imt-translation-mask", enabled);
+      }
+    }
+  }
 }
 
 /** Store the paragraph id on its source container. */
 export function markTranslated(container: Element, id: string): void {
-  container.setAttribute("data-imt-id", id);
+  if (!container.hasAttribute("data-imt-id")) {
+    container.setAttribute("data-imt-id", id);
+  }
 }
 
 /** Report whether a source container has a translation marker. */
@@ -498,6 +794,21 @@ export function injectStyles(
   root: Document | ShadowRoot,
   extraCss: readonly string[] = [],
 ): void {
+  if (root instanceof Document) {
+    lastExtraCssByDoc.set(root, [...extraCss]);
+    for (const shadowRoot of [...trackedShadowRoots]) {
+      if (!shadowRoot.host.isConnected) {
+        trackedShadowRoots.delete(shadowRoot);
+        continue;
+      }
+      if (belongsToRoot(root, shadowRoot.host)) {
+        injectStyles(shadowRoot, extraCss);
+      }
+    }
+  } else if (isShadowRootNode(root)) {
+    trackedShadowRoots.add(root);
+  }
+
   const css = [themeCss, ...extraCss].join("\n");
   const current = styleStates.get(root);
   if (current?.kind === "sheet") {

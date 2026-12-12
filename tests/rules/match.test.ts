@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { generalRule } from "../../src/background/rules/defaults";
 import {
+  applySelectorCandidates,
   globToRegExp,
   isBlockedSiteUrl,
   matchRule,
@@ -37,6 +38,20 @@ describe("globToRegExp", () => {
     expect(pattern.test("https://example.com/a.b/value")).toBe(true);
     expect(pattern.test("https://example.com/axb/value")).toBe(false);
     expect(pattern.test("prefix-https://example.com/a.b/value")).toBe(false);
+  });
+
+  it("caches compiled RegExp instances and matches bare origin globs despite URL trailing slash", () => {
+    const first = globToRegExp("https://example.com");
+    const second = globToRegExp("https://example.com");
+    expect(first).toBe(second);
+    expect(first.test("https://example.com/")).toBe(true);
+    expect(first.test("https://example.com")).toBe(true);
+    expect(first.test("https://example.com/path")).toBe(false);
+
+    const matched = matchRule("https://example.com", [
+      { id: "origin-only", matches: ["https://example.com"], theme: "paper" },
+    ]);
+    expect(matched.id).toBe("origin-only");
   });
 });
 
@@ -315,6 +330,73 @@ describe("matchRule", () => {
     expect(withUser.id).toBe("user-github");
     expect(withUser.theme).toBe("paper");
     expect(withUser.excludeSelectors).toContain(".user-control");
+  });
+
+  it("activates builtin selectorMatches rules in content DOM via applySelectorCandidates", () => {
+    document.body.innerHTML = '<div id="mastodon"><p>Toot content</p></div>';
+    const backgroundRule = matchRule("https://mastodon.social/@user/1");
+    expect(backgroundRule.id).toBe("general");
+
+    const resolved = applySelectorCandidates(backgroundRule, document);
+    expect(resolved.id).toBe("ported-mastodon");
+
+    document.body.innerHTML = "<main><p>Plain site</p></main>";
+    const plainResolved = applySelectorCandidates(backgroundRule, document);
+    expect(plainResolved.id).toBe("general");
+  });
+
+  it("preserves exact builtin < remote < user precedence with zero duplicate additional* entries in applySelectorCandidates", () => {
+    document.body.innerHTML = '<div id="mastodon"><p>Toot content</p></div>';
+    const remoteRules: Rule[] = [
+      {
+        id: "remote-selector",
+        matches: ["*://mastodon.social/*"],
+        selectorMatches: ["div#mastodon"],
+        additionalExcludeSelectors: [".remote-sel-excl"],
+        theme: "grey",
+      },
+      {
+        id: "remote-plain",
+        matches: ["*://mastodon.social/*"],
+        additionalExcludeSelectors: [".remote-plain-excl"],
+      },
+    ];
+    const userRules: Rule[] = [
+      {
+        id: "user-plain",
+        matches: ["*://mastodon.social/*"],
+        additionalExcludeSelectors: [".user-plain-excl"],
+        theme: "paper",
+      },
+      {
+        id: "user-selector",
+        matches: ["*://mastodon.social/*"],
+        selectorMatches: ["div#mastodon"],
+        additionalExcludeSelectors: [".user-sel-excl"],
+      },
+    ];
+
+    const bgRule = matchRule("https://mastodon.social/@user/1", userRules, {
+      remoteRules,
+      baseOverrides: { theme: "underline" },
+    });
+    const resolved = applySelectorCandidates(bgRule, document);
+    const direct = matchRule("https://mastodon.social/@user/1", userRules, {
+      remoteRules,
+      baseOverrides: { theme: "underline" },
+      hasSelector: (sel) => document.querySelector(sel) !== null,
+    });
+
+    expect(resolved).toEqual(direct);
+    expect(resolved.id).toBe("user-selector");
+    expect(resolved.theme).toBe("paper");
+    // Ensure additionalExcludeSelectors were never double-merged
+    expect(
+      resolved.excludeSelectors?.filter((s) => s === ".user-plain-excl"),
+    ).toHaveLength(1);
+    expect(
+      resolved.excludeSelectors?.filter((s) => s === ".remote-plain-excl"),
+    ).toHaveLength(1);
   });
 });
 

@@ -150,4 +150,191 @@ describe("manga-service background cache & in-flight deduplication", () => {
     });
     expect(rAfterPurge.dataUrl).toBe("data:image/webp;base64,FRESH");
   });
+
+  it("validates image URL protocols, rejects HTML error pages, scopes DNR rules to extension initiatorDomains, and gates byok_debug_* to extension pages", async () => {
+    const updateSessionRules = vi.fn<
+      (opts: {
+        removeRuleIds?: number[];
+        addRules?: Array<{ condition?: { initiatorDomains?: string[] } }>;
+      }) => Promise<void>
+    >(async () => undefined);
+    (globalThis as unknown as { chrome: Record<string, unknown> }).chrome = {
+      ...(globalThis as unknown as { chrome: Record<string, unknown> }).chrome,
+      runtime: {
+        ...((globalThis as unknown as { chrome: { runtime: Record<string, unknown> } }).chrome
+          .runtime),
+        id: "ext-test-id-123",
+      },
+      declarativeNetRequest: {
+        updateSessionRules,
+        RuleActionType: { MODIFY_HEADERS: "modifyHeaders" },
+        HeaderOperation: { SET: "set" },
+        ResourceType: {
+          XMLHTTPREQUEST: "xmlhttprequest",
+          IMAGE: "image",
+          OTHER: "other",
+        },
+      },
+    };
+
+    const mod = await import("./manga-service");
+
+    // Reject non-http/https protocols
+    await expect(mod.fetchImageWithAntiHotlink("file:///etc/passwd")).rejects.toThrow(
+      /Unsupported image URL protocol/i,
+    );
+    await expect(mod.fetchImageWithAntiHotlink("chrome://settings")).rejects.toThrow(
+      /Unsupported image URL protocol/i,
+    );
+    await expect(mod.fetchImageWithAntiHotlink("javascript:alert(1)")).rejects.toThrow(
+      /Unsupported image URL protocol/i,
+    );
+
+    // Reject HTML error pages instead of coercing to image/jpeg
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers({ "content-type": "text/html; charset=utf-8" }),
+      blob: async () => new Blob(["<html>403 Forbidden</html>"], { type: "text/html" }),
+    } as unknown as Response);
+    await expect(
+      mod.fetchImageWithAntiHotlink("https://cdn.test/blocked.jpg"),
+    ).rejects.toThrow(/Non-image response/i);
+
+    // 403 triggers DNR rule scoped with initiatorDomains: [chrome.runtime.id]
+    fetchSpy
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        headers: new Headers(),
+      } as unknown as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "image/png" }),
+        blob: async () => {
+          const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]);
+          return {
+            size: bytes.length,
+            type: "image/png",
+            arrayBuffer: async () => bytes.buffer,
+          };
+        },
+      } as unknown as Response);
+
+    const dataUrl = await mod.fetchImageWithAntiHotlink(
+      "https://hotlink.test/p1.png",
+      "https://reader.test/ch/1",
+    );
+    expect(dataUrl).toMatch(/^data:image\/png;base64,/);
+    expect(updateSessionRules).toHaveBeenCalledTimes(1);
+    const addedRule = updateSessionRules.mock.calls[0]?.[0]?.addRules?.[0];
+    expect(addedRule?.condition?.initiatorDomains).toEqual(["ext-test-id-123"]);
+
+    // byok_debug_* messages must reject non-extension senders and accept extension page senders
+    const blocked = await dispatch(
+      { type: "byok_debug_get" },
+      { url: "https://evil.example/page" } as never,
+    );
+    expect(blocked.ok).toBe(false);
+    expect(blocked.error).toBe("Forbidden");
+
+    const allowed = await dispatch(
+      { type: "byok_debug_get" },
+      { url: "chrome-extension://test/options.html" } as never,
+    );
+    expect(allowed.ok).toBe(true);
+
+    fetchSpy.mockRestore();
+  });
+
+  it("retries initial message to a freshly created offscreen document and auto-closes it after 3 minutes idle", async () => {
+    vi.useFakeTimers();
+    try {
+      const closeDocument = vi.fn<() => Promise<void>>(async () => undefined);
+      const createDocument = vi.fn(async () => undefined);
+      const getContexts = vi
+        .fn()
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([{ contextType: "OFFSCREEN_DOCUMENT" }]);
+      offscreenSendMock
+        .mockRejectedValueOnce(new Error("Could not establish connection. Receiving end does not exist."))
+        .mockResolvedValueOnce({
+          ok: true,
+          dataUrl: "data:image/webp;base64,RETRY_OK",
+          translatedCount: 1,
+        });
+
+      (globalThis as unknown as { chrome: Record<string, unknown> }).chrome = {
+        ...(globalThis as unknown as { chrome: Record<string, unknown> }).chrome,
+        offscreen: { createDocument, closeDocument },
+        runtime: {
+          ...((globalThis as unknown as { chrome: { runtime: Record<string, unknown> } }).chrome
+            .runtime),
+          getContexts,
+          sendMessage: offscreenSendMock,
+        },
+      };
+
+      const p = dispatch({
+        type: "byok_translate_manga_image",
+        imageUrl: "https://cdn.test/fresh-offscreen.jpg",
+        imageDataUrl: "data:image/png;base64,AAA",
+        pageUrl: "https://cdn.test/1",
+        pageOrder: 1,
+      });
+
+      await vi.advanceTimersByTimeAsync(300);
+      const res = await p;
+      expect(res.ok).toBe(true);
+      expect(res.dataUrl).toBe("data:image/webp;base64,RETRY_OK");
+      expect(offscreenSendMock).toHaveBeenCalledTimes(2);
+
+      // Idle 3 minutes -> closeDocument called; an overlapping ensureOffscreenDocument waits for closeDocument to finish first
+      let resolveClose!: () => void;
+      closeDocument.mockImplementationOnce(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveClose = resolve;
+          }),
+      );
+      expect(closeDocument).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(3 * 60 * 1000 + 50);
+      expect(closeDocument).toHaveBeenCalledTimes(1);
+
+      const mod = await import("./manga-service");
+      getContexts.mockResolvedValueOnce([]);
+      let ensureDone = false;
+      const ensurePromise = mod.ensureOffscreenDocument().then(() => {
+        ensureDone = true;
+      });
+      await Promise.resolve();
+      expect(ensureDone).toBe(false);
+      resolveClose();
+      await ensurePromise;
+      expect(ensureDone).toBe(true);
+
+      // Undefined response on an already-open offscreen doc still retries once cleanly
+      offscreenSendMock
+        .mockResolvedValueOnce(undefined)
+        .mockResolvedValueOnce({
+          ok: true,
+          dataUrl: "data:image/webp;base64,AFTER_TEARDOWN_RACE",
+          translatedCount: 1,
+        });
+      const raceP = dispatch({
+        type: "byok_translate_manga_image",
+        imageUrl: "https://cdn.test/teardown-race.jpg",
+        imageDataUrl: "data:image/png;base64,AAA",
+        pageUrl: "https://cdn.test/1",
+        pageOrder: 2,
+      });
+      await vi.advanceTimersByTimeAsync(300);
+      const raceRes = await raceP;
+      expect(raceRes.ok).toBe(true);
+      expect(raceRes.dataUrl).toBe("data:image/webp;base64,AFTER_TEARDOWN_RACE");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

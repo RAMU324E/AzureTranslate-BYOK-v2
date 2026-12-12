@@ -201,9 +201,9 @@ describe("static anti-hotlink & local LLM CORS DNR rules", () => {
         "https://img1.newtoki21*.org/*",
         "https://*.whatsnew*.net/*",
         "||stcdn.manhwato.com/images/manga/",
-        "http://*:11434/*",
-        "http://*:1234/*",
       ]),
     );
+    expect(filters).not.toContain("http://*:11434/*");
+    expect(filters).not.toContain("http://*:1234/*");
   });
 });

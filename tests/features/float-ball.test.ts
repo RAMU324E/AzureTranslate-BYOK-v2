@@ -148,4 +148,115 @@ describe("float ball", () => {
       vi.useRealTimers();
     }
   });
+
+  it("uses host rect for drag & clamping, preserves anchorPosition across viewport resize, ignores synthetic touch hover, clamps menu, and opens via keyboard", () => {
+    const origWidth = window.innerWidth;
+    const origHeight = window.innerHeight;
+    Object.defineProperty(window, "innerWidth", {
+      value: 800,
+      configurable: true,
+    });
+    Object.defineProperty(window, "innerHeight", {
+      value: 600,
+      configurable: true,
+    });
+
+    try {
+      const ctx = context();
+      const dispose = init(ctx);
+      const host = document.querySelector<HTMLElement>(
+        '[data-imt="float-ball"]',
+      )!;
+      const wrap = host.shadowRoot!.querySelector<HTMLElement>(".wrap")!;
+      const button = host.shadowRoot!.querySelector<HTMLButtonElement>(".ball")!;
+      const menu = host.shadowRoot!.querySelector<HTMLElement>(".menu")!;
+
+      // Mobile 40px dock rect
+      vi.spyOn(host, "getBoundingClientRect").mockReturnValue({
+        x: 700,
+        y: 10,
+        left: 700,
+        top: 10,
+        right: 740,
+        bottom: 50,
+        width: 40,
+        height: 40,
+        toJSON: () => ({}),
+      });
+      vi.spyOn(wrap, "getBoundingClientRect").mockReturnValue({
+        x: 700,
+        y: 10,
+        left: 700,
+        top: 10,
+        right: 740,
+        bottom: 50,
+        width: 40,
+        height: 40,
+        toJSON: () => ({}),
+      });
+      vi.spyOn(menu, "getBoundingClientRect").mockReturnValue({
+        x: 500,
+        y: 0,
+        left: 500,
+        top: 0,
+        right: 680,
+        bottom: 240,
+        width: 180,
+        height: 240,
+        toJSON: () => ({}),
+      });
+
+      // Drag near right edge -> clamps to 800 - 40 = 760
+      button.dispatchEvent(pointerEvent("pointerdown", 710, 20));
+      window.dispatchEvent(pointerEvent("pointermove", 820, 20));
+      window.dispatchEvent(pointerEvent("pointerup", 820, 20));
+      expect(host.style.left).toBe("760px");
+
+      // Rotate to narrow portrait (400px wide) -> clamps to 360px
+      Object.defineProperty(window, "innerWidth", {
+        value: 400,
+        configurable: true,
+      });
+      window.dispatchEvent(new Event("resize"));
+      expect(host.style.left).toBe("360px");
+
+      // Rotate back to 800px wide -> restores original 760px anchor
+      Object.defineProperty(window, "innerWidth", {
+        value: 800,
+        configurable: true,
+      });
+      window.dispatchEvent(new Event("resize"));
+      expect(host.style.left).toBe("760px");
+
+      // Synthetic mouseenter right after touch tap must NOT flash menu open
+      const touchDown = pointerEvent("pointerdown", 710, 20);
+      Object.defineProperty(touchDown, "pointerType", { value: "touch" });
+      button.dispatchEvent(touchDown);
+      const touchUp = pointerEvent("pointerup", 710, 20);
+      Object.defineProperty(touchUp, "pointerType", { value: "touch" });
+      window.dispatchEvent(touchUp);
+      wrap.dispatchEvent(new MouseEvent("mouseenter"));
+      expect(menu.hidden).toBe(true);
+
+      // Keyboard ArrowDown opens menu and clamps top within viewport (>= 12px from top)
+      button.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
+      );
+      expect(menu.hidden).toBe(false);
+      // wrap.top is 10, clamped viewport top is 12 -> relative top is 2px
+      expect(menu.style.top).toBe("2px");
+      expect(menu.style.transform).toBe("none");
+
+      dispose();
+    } finally {
+      Object.defineProperty(window, "innerWidth", {
+        value: origWidth,
+        configurable: true,
+      });
+      Object.defineProperty(window, "innerHeight", {
+        value: origHeight,
+        configurable: true,
+      });
+    }
+  });
 });

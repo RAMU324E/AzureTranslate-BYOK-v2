@@ -38,13 +38,18 @@ function crc32(buf) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
+const EXCLUDED_DIRS = new Set(["_metadata"]);
+const EXCLUDED_FILES = new Set([".DS_Store", "Thumbs.db"]);
+
 function collectFiles(dir, baseDir = dir) {
   const entries = [];
   for (const dirent of fs.readdirSync(dir, { withFileTypes: true })) {
     const fullPath = path.join(dir, dirent.name);
     if (dirent.isDirectory()) {
+      if (EXCLUDED_DIRS.has(dirent.name)) continue;
       entries.push(...collectFiles(fullPath, baseDir));
     } else if (dirent.isFile()) {
+      if (EXCLUDED_FILES.has(dirent.name)) continue;
       const relPosix = path
         .relative(baseDir, fullPath)
         .split(path.sep)

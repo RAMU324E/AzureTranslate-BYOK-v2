@@ -14,6 +14,7 @@ export const LIVE_CAPTION_VALUE = "live-caption-tr";
 export const LIVE_CAPTION_STYLE_VALUE = "live-caption-style";
 export const LIVE_CAPTION_CLASS = "byok-live-caption-tr";
 export const DEFAULT_MUTATION_CHANGE_DELAY_MS = 650;
+export const DEFAULT_MAX_WAIT_MS = 1_200;
 export const MAX_LIVE_CAPTION_CACHE_SIZE = 200;
 export const LIVE_CAPTION_ERROR_COOLDOWN_MS = 20_000;
 
@@ -385,6 +386,7 @@ export function initLiveDomSubtitles(
     rule.mutationChangeDelay >= 0
       ? rule.mutationChangeDelay
       : DEFAULT_MUTATION_CHANGE_DELAY_MS;
+  const maxWaitMs = Math.max(DEFAULT_MAX_WAIT_MS, debounceMs * 2);
 
   const cache = new LruCache(MAX_LIVE_CAPTION_CACHE_SIZE);
   const failedCooldown = new Map<string, number>();
@@ -427,6 +429,7 @@ export function initLiveDomSubtitles(
   let stopPortDisconnect: (() => void) | undefined;
   let styleEl: HTMLStyleElement | undefined;
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+  let debounceWindowStart: number | undefined;
   let requestSeq = 0;
 
   const ensureStyle = (): void => {
@@ -679,13 +682,21 @@ export function initLiveDomSubtitles(
 
   const scheduleScan = (): void => {
     if (disposed) return;
+    const now = Date.now();
+    if (debounceWindowStart === undefined) {
+      debounceWindowStart = now;
+    }
+    const elapsed = now - debounceWindowStart;
+    const remaining = Math.max(0, maxWaitMs - elapsed);
+    const delay = Math.min(debounceMs, remaining);
     if (debounceTimer !== undefined) {
       clearTimeout(debounceTimer);
     }
     debounceTimer = setTimeout(() => {
       debounceTimer = undefined;
+      debounceWindowStart = undefined;
       scanCaptions();
-    }, debounceMs);
+    }, delay);
   };
 
   const observerTarget = doc.body ?? doc.documentElement;
@@ -713,6 +724,7 @@ export function initLiveDomSubtitles(
       clearTimeout(debounceTimer);
       debounceTimer = undefined;
     }
+    debounceWindowStart = undefined;
     observer.disconnect();
     const activePort = port;
     resetPort("Live DOM subtitle translator disposed.");

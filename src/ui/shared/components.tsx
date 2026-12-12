@@ -1,4 +1,4 @@
-import type { ComponentChildren, JSX } from "preact";
+import type { ComponentChildren, JSX, Ref } from "preact";
 
 export interface SelectOption {
   value: string;
@@ -13,6 +13,7 @@ interface SelectProps {
   onChange: (value: string) => void;
   disabled?: boolean;
   ariaLabel?: string;
+  selectRef?: Ref<HTMLSelectElement>;
 }
 
 export function Select({
@@ -22,9 +23,11 @@ export function Select({
   onChange,
   disabled,
   ariaLabel,
+  selectRef,
 }: SelectProps): JSX.Element {
   return (
     <select
+      ref={selectRef}
       id={id}
       value={value}
       disabled={disabled}
@@ -47,6 +50,8 @@ export function Select({
 interface ToggleProps {
   checked: boolean;
   label: string;
+  ariaLabel?: string;
+  hideLabel?: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
 }
@@ -54,18 +59,20 @@ interface ToggleProps {
 export function Toggle({
   checked,
   label,
+  ariaLabel,
+  hideLabel,
   onChange,
   disabled,
 }: ToggleProps): JSX.Element {
   return (
     <label class="ui-toggle">
-      <span>{label}</span>
+      {!hideLabel && <span>{label}</span>}
       <span class="ui-toggle-control">
         <input
           type="checkbox"
           checked={checked}
           disabled={disabled}
-          aria-label={label}
+          aria-label={ariaLabel ?? label}
           onChange={(event) => onChange(event.currentTarget.checked)}
         />
         <span aria-hidden="true" class="ui-toggle-track" />

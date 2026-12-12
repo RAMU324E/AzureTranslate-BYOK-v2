@@ -25,7 +25,7 @@ import {
   resolvePromptPreset,
 } from "../shared/prompt-presets";
 import { sendTabMessageWithRecover } from "../shared/tab-messaging";
-import type { Rule, ServiceConfig } from "../shared/types";
+import type { Config, ConfigPatch, Rule, ServiceConfig } from "../shared/types";
 import {
   clearRecentTranslationCache,
   clearTranslationCache,
@@ -77,11 +77,230 @@ function actionApi(): BadgeActionApi {
   return native ?? (browser.action as unknown as BadgeActionApi);
 }
 
+const SENSITIVE_QUERY_PARAM_RE = /^(?:key|api[_-]?key|token|access_token)$/i;
+
+function redactServiceBaseUrl(rawUrl?: string): string | undefined {
+  if (!rawUrl) return rawUrl;
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.username = "";
+    parsed.password = "";
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      if (SENSITIVE_QUERY_PARAM_RE.test(key)) {
+        parsed.searchParams.delete(key);
+      }
+    }
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
+const CONTENT_ALLOWED_CONFIG_KEYS = new Set<string>([
+  "translationMode",
+  "alwaysTranslateSites",
+  "neverTranslateSites",
+  "floatBall",
+  "uiTheme",
+  "uiLanguage",
+  "theme",
+  "translationTheme",
+  "hover",
+  "selection",
+  "input",
+  "pdf",
+  "subtitle",
+]);
+
+const LOCAL_LLM_DNR_RULE_IDS = [9029, 9030];
+
+function getExtensionId(): string | undefined {
+  const nativeId = (
+    globalThis as unknown as { chrome?: { runtime?: { id?: string } } }
+  ).chrome?.runtime?.id;
+  return nativeId ?? browser.runtime?.id;
+}
+
+function getExtensionBaseUrl(): string {
+  try {
+    const nativeUrl = (
+      globalThis as unknown as {
+        chrome?: { runtime?: { getURL?: (path: string) => string } };
+      }
+    ).chrome?.runtime?.getURL?.("");
+    if (nativeUrl) return nativeUrl;
+  } catch {
+    // ignore
+  }
+  try {
+    return browser.runtime?.getURL?.("") ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function isExtensionPageSender(
+  sender?: browser.Runtime.MessageSender,
+): boolean {
+  if (!sender) return false;
+  const extId = getExtensionId();
+  if (extId && sender.id === extId && !sender.tab) {
+    return true;
+  }
+  const extBase = getExtensionBaseUrl();
+  return (
+    typeof sender.url === "string" &&
+    extBase.length > 0 &&
+    sender.url.startsWith(extBase) &&
+    (!extId || sender.id === extId)
+  );
+}
+
+export function redactConfigForContent(config: Config): Config {
+  const services: Record<string, ServiceConfig> = {};
+  for (const [id, svc] of Object.entries(config.services)) {
+    const { headers: _omittedHeaders, ...rest } = svc;
+    services[id] = {
+      ...rest,
+      ...(svc.apiKey !== undefined ? { apiKey: "" } : {}),
+      ...(svc.secret !== undefined ? { secret: "" } : {}),
+      ...(svc.baseUrl !== undefined
+        ? { baseUrl: redactServiceBaseUrl(svc.baseUrl) }
+        : {}),
+    };
+  }
+  return {
+    ...config,
+    services,
+    subtitle: {
+      ...config.subtitle,
+      asrApiKey: "",
+    },
+  };
+}
+
+async function saveConfigForContent(patch: ConfigPatch): Promise<Config> {
+  if (typeof patch !== "object" || patch === null || Array.isArray(patch)) {
+    throw new Error("Invalid config patch.");
+  }
+  const rawPatch = patch as Record<string, unknown>;
+  for (const key of Object.keys(rawPatch)) {
+    if (!CONTENT_ALLOWED_CONFIG_KEYS.has(key)) {
+      throw new Error(
+        `Content scripts are not allowed to modify config key: ${key}`,
+      );
+    }
+  }
+
+  const sanitized: Record<string, unknown> = { ...rawPatch };
+  if ("subtitle" in sanitized) {
+    const subRaw = sanitized.subtitle;
+    if (typeof subRaw !== "object" || subRaw === null || Array.isArray(subRaw)) {
+      throw new Error("Invalid subtitle config patch.");
+    }
+    const sub = subRaw as Record<string, unknown>;
+    const current = await loadConfig();
+    if (
+      "asrApiKey" in sub &&
+      sub.asrApiKey !== undefined &&
+      sub.asrApiKey !== ""
+    ) {
+      throw new Error(
+        "Content scripts are not allowed to modify subtitle.asrApiKey.",
+      );
+    }
+    if (
+      "asrApiUrl" in sub &&
+      sub.asrApiUrl !== undefined &&
+      sub.asrApiUrl !== current.subtitle.asrApiUrl
+    ) {
+      throw new Error(
+        "Content scripts are not allowed to modify subtitle.asrApiUrl.",
+      );
+    }
+    sanitized.subtitle = {
+      ...current.subtitle,
+      ...sub,
+      asrApiUrl: current.subtitle.asrApiUrl,
+      asrApiKey: current.subtitle.asrApiKey,
+    };
+  }
+
+  const saved = await saveConfig(sanitized as ConfigPatch);
+  return redactConfigForContent(saved);
+}
+
+function registerLocalLlmSessionRules(): void {
+  const extId = getExtensionId();
+  const dnr = (
+    globalThis as unknown as {
+      chrome?: {
+        declarativeNetRequest?: {
+          updateSessionRules?: (options: {
+            removeRuleIds?: number[];
+            addRules?: unknown[];
+          }) => Promise<void> | void;
+        };
+      };
+    }
+  ).chrome?.declarativeNetRequest;
+  if (!extId || !dnr?.updateSessionRules) return;
+
+  void Promise.resolve(
+    dnr.updateSessionRules({
+      removeRuleIds: LOCAL_LLM_DNR_RULE_IDS,
+      addRules: [
+        {
+          id: 9029,
+          priority: 1,
+          action: {
+            type: "modifyHeaders",
+            requestHeaders: [
+              {
+                header: "Origin",
+                operation: "set",
+                value: "http://127.0.0.1:11434",
+              },
+            ],
+          },
+          condition: {
+            urlFilter: "http://*:11434/*",
+            initiatorDomains: [extId],
+            resourceTypes: ["xmlhttprequest", "other"],
+          },
+        },
+        {
+          id: 9030,
+          priority: 1,
+          action: {
+            type: "modifyHeaders",
+            requestHeaders: [
+              {
+                header: "Origin",
+                operation: "set",
+                value: "http://127.0.0.1:1234",
+              },
+            ],
+          },
+          condition: {
+            urlFilter: "http://*:1234/*",
+            initiatorDomains: [extId],
+            resourceTypes: ["xmlhttprequest", "other"],
+          },
+        },
+      ],
+    }),
+  ).catch((error: unknown) => {
+    console.warn("[imt] Failed to register local LLM DNR session rules", error);
+  });
+}
+
 initTranslationServices();
 registerRemoteRules();
 initPdfInterception();
 registerMangaBackgroundHandlers();
 registerAsrBackgroundHandlers();
+registerLocalLlmSessionRules();
 const pageBadges = new PageBadgeController(actionApi());
 
 async function configuredRule(url: string): Promise<Rule> {
@@ -122,7 +341,7 @@ async function configuredService(serviceId: string): Promise<{
 }> {
   const config = await loadConfig();
   const serviceConfig = config.services[serviceId];
-  if (serviceConfig?.enabled === false) {
+  if (serviceConfig && serviceConfig.enabled !== true) {
     throw new TranslateError(
       "invalid_config",
       `Translation service ${serviceId} is disabled.`,
@@ -252,22 +471,46 @@ browser.runtime.onMessage.addListener(
     }
 
     const request = message as BackgroundRequest;
+    const isExtPage = isExtensionPageSender(sender);
     switch (request.type) {
       case "getRule":
         return configuredRule(request.url);
       case "getConfig":
-        return loadConfig();
+        return isExtPage
+          ? loadConfig()
+          : loadConfig().then(redactConfigForContent);
       case "setConfig":
-        return saveConfig(request.patch);
-      case "translate":
-        runTranslation(request);
+        return isExtPage
+          ? saveConfig(request.patch)
+          : saveConfigForContent(request.patch);
+      case "translate": {
+        const tabId = isExtPage
+          ? (request.tabId ?? sender.tab?.id)
+          : sender.tab?.id;
+        if (tabId === undefined) {
+          return Promise.resolve({ accepted: false });
+        }
+        runTranslation({ ...request, tabId });
         return Promise.resolve({ accepted: true });
-      case "cancel":
-        cancel(request.tabId, request.requestId);
+      }
+      case "cancel": {
+        const tabId = isExtPage
+          ? (request.tabId ?? sender.tab?.id)
+          : sender.tab?.id;
+        if (tabId === undefined) {
+          return Promise.resolve({ cancelled: false });
+        }
+        cancel(tabId, request.requestId);
         return Promise.resolve({ cancelled: true });
+      }
       case "getServices":
         return serviceList();
       case "testService":
+        if (!isExtPage) {
+          return Promise.reject(
+            new Error("testService is restricted to extension pages."),
+          );
+        }
         return testService(request.serviceId, request.config);
       case "getCacheStats":
         return getTranslationCacheCount().then((count) => ({ count }));
@@ -297,10 +540,17 @@ browser.runtime.onMessage.addListener(
         return configuredService(request.serviceId).then(({ service }) => ({
           streaming: typeof service.onPartial === "function",
         }));
-      case "openSidePanel":
-        return openConfiguredSidePanel(request.tabId).then((opened) => ({
+      case "openSidePanel": {
+        const tabId = isExtPage
+          ? (request.tabId ?? sender.tab?.id)
+          : sender.tab?.id;
+        if (tabId === undefined) {
+          return Promise.resolve({ opened: false });
+        }
+        return openConfiguredSidePanel(tabId).then((opened) => ({
           opened,
         }));
+      }
       default:
         return undefined;
     }
@@ -346,7 +596,28 @@ browser.runtime.onConnect.addListener((port) => {
     if (
       typeof message !== "object" ||
       message === null ||
-      !("type" in message) ||
+      !("type" in message)
+    ) {
+      return;
+    }
+    if (message.type === "cancel") {
+      const cancelId =
+        "requestId" in message && typeof message.requestId === "string"
+          ? message.requestId
+          : undefined;
+      if (cancelId) {
+        const existing = controllers.get(cancelId);
+        if (existing) {
+          existing.abort();
+          controllers.delete(cancelId);
+        }
+      } else {
+        for (const controller of controllers.values()) controller.abort();
+        controllers.clear();
+      }
+      return;
+    }
+    if (
       message.type !== "assistantRequest" ||
       !("requestId" in message) ||
       typeof message.requestId !== "string" ||
@@ -356,12 +627,17 @@ browser.runtime.onConnect.addListener((port) => {
     }
     const requestId = message.requestId;
     const request = message.request as AssistantRequest;
+    const existing = controllers.get(requestId);
+    if (existing) {
+      existing.abort();
+      controllers.delete(requestId);
+    }
     const controller = new AbortController();
     controllers.set(requestId, controller);
     void configuredService(request.service)
       .then(async ({ service, config }) => {
         const emit = (text: string): void => {
-          if (!disconnected) {
+          if (!disconnected && !controller.signal.aborted) {
             port.postMessage({
               type: "assistantPartial",
               requestId,
@@ -401,7 +677,7 @@ browser.runtime.onConnect.addListener((port) => {
               controller.signal,
               port.sender?.tab?.url,
             );
-        if (!disconnected) {
+        if (!disconnected && !controller.signal.aborted) {
           port.postMessage({
             type: "assistantPartial",
             requestId,
@@ -411,7 +687,7 @@ browser.runtime.onConnect.addListener((port) => {
         }
       })
       .catch((error: unknown) => {
-        if (!disconnected) {
+        if (!disconnected && !controller.signal.aborted) {
           port.postMessage({
             type: "assistantPartial",
             requestId,
@@ -420,7 +696,11 @@ browser.runtime.onConnect.addListener((port) => {
           });
         }
       })
-      .finally(() => controllers.delete(requestId));
+      .finally(() => {
+        if (controllers.get(requestId) === controller) {
+          controllers.delete(requestId);
+        }
+      });
   });
   port.onDisconnect.addListener(() => {
     disconnected = true;
@@ -504,23 +784,30 @@ browser.runtime.onInstalled.addListener(() => {
       >[0],
     );
     registerMangaContextMenu();
+    registerLocalLlmSessionRules();
   })().catch((error: unknown) => {
     console.error("[imt] Installation setup failed", error);
   });
 });
 
 onConfigChange((config) => {
+  const extBase = getExtensionBaseUrl();
+  const redacted = redactConfigForContent(config);
   void browser.tabs
     .query({})
     .then((tabs) =>
       Promise.all(
-        tabs.map((tab) =>
-          tab.id === undefined
-            ? Promise.resolve()
-            : sendToTab(tab.id, { type: "configChanged", config }).catch(
-                () => undefined,
-              ),
-        ),
+        tabs.map((tab) => {
+          if (tab.id === undefined) return Promise.resolve();
+          const isExtTab =
+            typeof tab.url === "string" &&
+            extBase.length > 0 &&
+            tab.url.startsWith(extBase);
+          return sendToTab(tab.id, {
+            type: "configChanged",
+            config: isExtTab ? config : redacted,
+          }).catch(() => undefined);
+        }),
       ),
     );
 });
@@ -529,6 +816,17 @@ browser.webNavigation.onCommitted.addListener((details) => {
   if (details.frameId === 0) {
     void pageBadges.clear(details.tabId).catch(() => undefined);
   }
+});
+
+browser.webNavigation.onHistoryStateUpdated?.addListener((details) => {
+  if (details.frameId !== 0) return;
+  void browser.tabs
+    .sendMessage(
+      details.tabId,
+      { type: "imt:spa-url-changed", url: details.url },
+      { frameId: 0 },
+    )
+    .catch(() => undefined);
 });
 
 browser.tabs.onRemoved.addListener((tabId) => {

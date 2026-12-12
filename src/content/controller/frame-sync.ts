@@ -24,6 +24,7 @@ export interface FrameSync {
   readonly isTop: boolean;
   broadcast(command: PageCommandId): void;
   report(state: PageTranslationState): void;
+  pruneDisconnected(frameStates: Map<string, PageTranslationState>): boolean;
   dispose(): void;
 }
 
@@ -49,11 +50,15 @@ export function createFrameSync(
 ): FrameSync {
   const isTop = win.top === win;
   const frameId = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  const frameSources = new Map<string, Window>();
   const listener = (event: MessageEvent<unknown>): void => {
     if (!isEnvelope(event.data)) return;
     if (!isTop && event.data.kind === "command" && event.source === win.top) {
       onCommand(event.data.command);
     } else if (isTop && event.data.kind === "state") {
+      if (event.source && "closed" in event.source) {
+        frameSources.set(event.data.frameId, event.source as Window);
+      }
       onFrameState?.(event.data.frameId, event.data.state);
     }
   };
@@ -73,7 +78,24 @@ export function createFrameSync(
       const message: FrameStateEnvelope = { channel: CHANNEL, kind: "state", frameId, state };
       win.top?.postMessage(message, "*");
     },
+    pruneDisconnected(frameStates) {
+      let pruned = false;
+      for (const [id, sourceWin] of [...frameSources.entries()]) {
+        let isClosed = false;
+        try {
+          isClosed = Boolean(sourceWin.closed);
+        } catch {
+          isClosed = true;
+        }
+        if (isClosed) {
+          frameSources.delete(id);
+          if (frameStates.delete(id)) pruned = true;
+        }
+      }
+      return pruned;
+    },
     dispose() {
+      frameSources.clear();
       win.removeEventListener("message", listener);
     },
   };

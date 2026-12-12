@@ -232,6 +232,12 @@ export interface ControllerCommandMessage {
   command: PageCommandId;
 }
 
+/** Notification pushed from background webNavigation when a tab's SPA history URL changes. */
+export interface SpaUrlChangedMessage {
+  type: "imt:spa-url-changed";
+  url: string;
+}
+
 /** Content-to-background port request; the tab id comes from Port.sender. */
 export type TranslatePortMessage = Omit<TranslateMessage, "tabId">;
 
@@ -266,6 +272,7 @@ export type Msg =
   | ToggleVideoSubtitlePreTranslationMessage
   | PageTranslationStateMessage
   | ControllerCommandMessage
+  | SpaUrlChangedMessage
   | TranslatePortMessage
   | CancelPortMessage;
 
@@ -343,7 +350,8 @@ export type TabMessage =
   | GetPageStateMessage
   | GetSelectionTextMessage
   | ToggleVideoSubtitlePreTranslationMessage
-  | ControllerCommandMessage;
+  | ControllerCommandMessage
+  | SpaUrlChangedMessage;
 
 /** Send a request to the background worker with an inferred response type. */
 export async function sendToBackground<T extends BackgroundRequest>(

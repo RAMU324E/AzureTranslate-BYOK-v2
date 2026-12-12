@@ -40,6 +40,7 @@ export class TranslateError extends Error implements SerializedTranslateError {
   readonly serviceId?: string;
   readonly details?: JsonValue;
   readonly kind: TranslateErrorKind;
+  readonly retryAfterMs?: number;
 
   constructor(
     kind: TranslateErrorKind,
@@ -48,6 +49,7 @@ export class TranslateError extends Error implements SerializedTranslateError {
       serviceId?: string;
       retryable?: boolean;
       details?: JsonValue;
+      retryAfterMs?: number;
       cause?: unknown;
     } = {},
   ) {
@@ -60,6 +62,7 @@ export class TranslateError extends Error implements SerializedTranslateError {
       (kind === "network" || kind === "rate_limit" || kind === "timeout");
     this.serviceId = options.serviceId;
     this.details = options.details;
+    this.retryAfterMs = options.retryAfterMs;
   }
 
   toJSON(): SerializedTranslateError {
@@ -72,6 +75,8 @@ export class TranslateError extends Error implements SerializedTranslateError {
     };
   }
 }
+
+export type ServiceError = TranslateError;
 
 export type { ServiceTranslateResult };
 
@@ -199,6 +204,24 @@ export async function fetchWithTimeout(
   }
 }
 
+/** Parse HTTP Retry-After header (delta-seconds or HTTP-date) into milliseconds. */
+export function parseRetryAfterMs(headerValue: string | null): number | undefined {
+  if (!headerValue) return undefined;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return undefined;
+  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    const seconds = Number(trimmed);
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return Math.round(seconds * 1000);
+    }
+  }
+  const timestamp = Date.parse(trimmed);
+  if (!Number.isNaN(timestamp)) {
+    return Math.max(0, timestamp - Date.now());
+  }
+  return undefined;
+}
+
 /** Convert an HTTP failure into a stable service error. */
 export async function responseError(
   response: Response,
@@ -211,9 +234,13 @@ export async function responseError(
     // The status still carries enough information to classify the error.
   }
 
+  const retryAfterMs = parseRetryAfterMs(
+    response.headers?.get?.("retry-after") ?? null,
+  );
   const details: JsonValue = {
     status: response.status,
     ...(body ? { body } : {}),
+    ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
   };
   if (response.status === 401 || response.status === 403) {
     return new TranslateError(
@@ -233,6 +260,7 @@ export async function responseError(
       {
         serviceId,
         details,
+        retryAfterMs,
       },
     );
   }
@@ -243,6 +271,7 @@ export async function responseError(
       serviceId,
       retryable: response.status >= 500,
       details,
+      retryAfterMs,
     },
   );
 }

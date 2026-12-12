@@ -81,7 +81,7 @@ describe("placeholder encoding and decoding", () => {
     expect(fragmentHtml(decoded)).toBe('<a href="/">mot</a>');
   });
 
-  it("drops malformed and missing markers while ignoring unknown extras", () => {
+  it("drops malformed and missing markers while preserving unknown tokens as literal text", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const encoded = encode(
       sourceNodes("<span>first</span><span>second</span>"),
@@ -94,13 +94,50 @@ describe("placeholder encoding and decoding", () => {
       braces,
     );
 
-    expect(fragmentHtml(decoded)).toBe("extra kept");
+    expect(fragmentHtml(decoded)).toBe("{99}extra{/99} kept");
     expect(warn).toHaveBeenCalledWith(
       "[imt] Dropped unmatched opening placeholder 1",
     );
     expect(warn).toHaveBeenCalledWith(
       "[imt] Translation omitted placeholder 2",
     );
+  });
+
+  it("escapes literal {digits} and {/digits} tokens in source text and strips duplicate ids", () => {
+    const encoded = encode(
+      sourceNodes(
+        'Format {0} and {1} and {/1} with <a id="dup-link" href="/x">word</a> and <code id="dup-code"><span id="inner-id">x</span></code>',
+      ),
+      braces,
+    );
+
+    expect(encoded.text).toBe(
+      "Format {\\0} and {\\1} and {\\/1} with {1}word{/1} and {2}",
+    );
+    const decoded = decode(
+      "格式 {\\0} 和 {\\1} 和 {\\/1} 用 {1}词{/1} 和 {2}",
+      encoded.placeholders,
+      braces,
+    );
+    expect(fragmentHtml(decoded)).toBe(
+      '格式 {0} 和 {1} 和 {/1} 用 <a href="/x">词</a> 和 <code><span>x</span></code>',
+    );
+  });
+
+  it("leaves literal {digits} untouched when a paragraph has no inline placeholders", () => {
+    const encoded = encode(
+      sourceNodes("Plain format {0} and {/1} without tags"),
+      braces,
+    );
+    expect(encoded.placeholders.size).toBe(0);
+    expect(encoded.text).toBe("Plain format {0} and {/1} without tags");
+
+    const decoded = decode(
+      "纯文本格式 {0} 和 {/1} 无标签",
+      encoded.placeholders,
+      braces,
+    );
+    expect(fragmentHtml(decoded)).toBe("纯文本格式 {0} 和 {/1} 无标签");
   });
 
   it("ignores duplicate placeholder pairs without warning", () => {

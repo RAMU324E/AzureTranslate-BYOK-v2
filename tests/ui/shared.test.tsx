@@ -28,7 +28,8 @@ vi.mock("webextension-polyfill", () => ({ default: browserMock }));
 import { DEFAULT_CONFIG } from "../../src/shared/config";
 import { Button, Card, Field, Select, Toggle } from "../../src/ui/shared";
 import {
-  parseConfigImport,
+  mergeImportedConfig,
+  parseImportedConfig,
   serializeConfig,
 } from "../../src/ui/shared/config-transfer";
 import {
@@ -102,6 +103,9 @@ describe("i18n", () => {
   it("supports Traditional Chinese and Japanese locale tables", () => {
     expect(t("popup.translate", {}, "zh-TW")).toBe("翻譯");
     expect(t("popup.translate", {}, "ja")).toBe("翻訳");
+    expect(t("app.name", {}, "ja")).toBe("訳 BYOK");
+    expect(t("manga.sitesCardSubtitle", {}, "zh-CN")).toContain("434");
+    expect(t("manga.sitesCardSubtitle", {}, "en")).toContain("434");
     expect(normalizeUiLocale("zh-HK")).toBe("zh-TW");
     expect(normalizeUiLocale("ja-JP")).toBe("ja");
     expect(normalizeUiLocale("fr-FR")).toBe("en");
@@ -151,15 +155,13 @@ describe("configuration transfer", () => {
       refresh_token: "oauth-refresh-secret",
     });
     expect(serializeConfig(unsafeConfig, false)).not.toContain("oauth-");
-    expect(parseConfigImport("not json")).toEqual({
-      ok: false,
-      reason: "invalid-json",
-    });
-    expect(parseConfigImport('{"targetLanguage":"unsupported"}')).toEqual({
-      ok: false,
-      reason: "invalid-schema",
-    });
-    expect(parseConfigImport(JSON.stringify(config)).ok).toBe(true);
+    expect(() => parseImportedConfig("not json")).toThrow();
+    expect(() => parseImportedConfig('{"unknown":"only"}')).toThrow();
+    const parsed = parseImportedConfig(JSON.stringify(config));
+    expect(parsed.sourceFormat).toBe("v2");
+    const redacted = serializeConfig(config, true);
+    const merged = mergeImportedConfig(config, parseImportedConfig(redacted));
+    expect(merged.services?.["openai-compatible"]?.apiKey).toBe("secret");
   });
 });
 

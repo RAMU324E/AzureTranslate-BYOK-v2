@@ -296,6 +296,27 @@ describe("content controller feature lifecycle", () => {
     expect(featureSpies.floatBallDispose).toHaveBeenCalledTimes(1);
     expect(featureSpies.subtitlesDispose).toHaveBeenCalledTimes(1);
 
+    // Changing service or subtitle styles remounts selection, input, and subtitles live
+    const selectionBefore = featureSpies.selectionInit.mock.calls.length;
+    const inputBefore = featureSpies.inputInit.mock.calls.length;
+    const serviceChangedConfig = makeConfig({
+      translationMode: "translation",
+      neverTranslateSites: [window.location.hostname],
+      floatBall: { enabled: true, position: "left" },
+      manga: { ...initialConfig.manga, customSites: "custom-manga.example" },
+      service: "google",
+    });
+    for (const listener of messageListeners) {
+      listener({ type: "configChanged", config: serviceChangedConfig });
+    }
+    await flushMicrotasks();
+
+    expect(featureSpies.selectionInit.mock.calls.length).toBe(
+      selectionBefore + 1,
+    );
+    expect(featureSpies.inputInit.mock.calls.length).toBe(inputBefore + 1);
+    expect(featureSpies.subtitlesInit).toHaveBeenCalledTimes(3);
+
     disposeController();
   });
 });

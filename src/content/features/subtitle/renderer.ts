@@ -34,6 +34,9 @@ export class SubtitleRenderer {
   private readonly resizeObserver?: ResizeObserver;
   private cues: readonly BilingualSubtitleCue[] = [];
   private style: SubtitleConfig;
+  private validFrom = Number.NaN;
+  private validUntil = Number.NaN;
+  private lastRenderKey = "";
   private frame?: number;
   private drag?: {
     startX: number;
@@ -103,27 +106,62 @@ export class SubtitleRenderer {
 
   setCues(cues: readonly BilingualSubtitleCue[]): void {
     this.cues = cues;
+    this.validFrom = Number.NaN;
+    this.validUntil = Number.NaN;
+    this.lastRenderKey = "";
     this.renderAt(this.media.currentTime);
   }
 
   updateStyle(patch: Partial<SubtitleConfig>): void {
     this.style = { ...this.style, ...patch };
     this.applyStyle();
-    this.renderAt(this.media.currentTime);
+    this.lastRenderKey = "";
+    this.renderAt(this.media.currentTime, true);
   }
 
-  renderAt(currentTime: number): void {
-    const cue = this.cues.find(
-      (item) => item.start <= currentTime && currentTime < item.end,
-    );
-    this.box.hidden = !cue;
-    if (!cue) return;
+  renderAt(currentTime: number, force = false): void {
+    if (
+      !force &&
+      currentTime >= this.validFrom &&
+      currentTime < this.validUntil
+    ) {
+      return;
+    }
 
-    this.sourceLine.textContent = cue.text;
-    this.translationLine.textContent = cue.translation ?? "";
+    const active: BilingualSubtitleCue[] = [];
+    let validFrom = -Infinity;
+    let validUntil = Infinity;
+    for (const item of this.cues) {
+      if (item.start <= currentTime && currentTime < item.end) {
+        active.push(item);
+        if (item.start > validFrom) validFrom = item.start;
+        if (item.end < validUntil) validUntil = item.end;
+      } else if (item.end <= currentTime) {
+        if (item.end > validFrom) validFrom = item.end;
+      } else if (item.start > currentTime) {
+        if (item.start < validUntil) validUntil = item.start;
+      }
+    }
+    this.validFrom = validFrom;
+    this.validUntil = validUntil;
+
+    const sourceText = active.map((cue) => cue.text).join("\n");
+    const translatedParts = active
+      .map((cue) => cue.translation)
+      .filter((part): part is string => part !== undefined);
+    const translationText = translatedParts.join("\n");
+    const renderKey = `${this.style.mode}\u0000${active.length}\u0000${sourceText}\u0000${translationText}`;
+    if (!force && renderKey === this.lastRenderKey) return;
+    this.lastRenderKey = renderKey;
+
+    this.box.hidden = active.length === 0;
+    if (!active.length) return;
+
+    this.sourceLine.textContent = sourceText;
+    this.translationLine.textContent = translationText;
     this.sourceLine.hidden = this.style.mode === "translation-only";
     this.translationLine.hidden =
-      this.style.mode === "source-only" || cue.translation === undefined;
+      this.style.mode === "source-only" || translatedParts.length === 0;
   }
 
   dispose(): void {

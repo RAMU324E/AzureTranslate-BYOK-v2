@@ -1,5 +1,9 @@
 import browser from "webextension-polyfill";
 
+import {
+  applySelectorCandidates,
+  hasSelectorCandidates,
+} from "../../background/rules/merge";
 import { isBlockedSiteUrl } from "../../shared/blocked-sites";
 import type {
   ControllerCommandMessage,
@@ -35,7 +39,7 @@ import {
 import { onUrlChange } from "../observe/url-change";
 import { isPageCommandId, runPageCommand } from "./commands";
 import { createFrameSync, frameHasEnoughText } from "./frame-sync";
-import { controllerT } from "./i18n";
+import { controllerT, setUiLocaleOverride } from "./i18n";
 import { mergePageStates } from "./page-state";
 import { glossaryForDomain } from "./patterns";
 import { TranslationController } from "./translation-controller";
@@ -456,11 +460,29 @@ export async function init(): Promise<() => void> {
     mountedFeatures.set(id, { key, dispose: mount(liveContext) });
   };
 
+  let initialRefreshDone = false;
+  let initialRefreshPromise: Promise<void> = Promise.resolve();
+  const runWhenReady = (fn: () => void): void => {
+    if (initialRefreshDone) {
+      fn();
+    } else {
+      void initialRefreshPromise.then(fn);
+    }
+  };
+  let pendingDomReadyListener: (() => void) | undefined;
+  const clearDomReadyListener = (): void => {
+    if (pendingDomReadyListener) {
+      document.removeEventListener("DOMContentLoaded", pendingDomReadyListener);
+      pendingDomReadyListener = undefined;
+    }
+  };
+
   const sendState = (): void => {
     if (!frameSync.isTop) {
       frameSync.report(ownState);
       return;
     }
+    frameSync.pruneDisconnected(frameStates);
     const message: PageTranslationStateMessage = {
       type: "pageTranslationState",
       state: mergePageStates(ownState, frameStates.values()),
@@ -476,10 +498,16 @@ export async function init(): Promise<() => void> {
     runPageCommand(command, controller);
     debugState.active = controller.isTranslated();
   };
-  const frameSync = createFrameSync(window, runCommand, (frameId, state) => {
-    frameStates.set(frameId, state);
-    sendState();
-  });
+  const frameSync = createFrameSync(
+    window,
+    (command) => {
+      runWhenReady(() => runCommand(command));
+    },
+    (frameId, state) => {
+      frameStates.set(frameId, state);
+      sendState();
+    },
+  );
 
   const mountFeatures = (current: TranslationController): void => {
     disposeLiteTranslator();
@@ -517,6 +545,11 @@ export async function init(): Promise<() => void> {
         config.selection?.dictionary,
         config.selection?.autoRead,
         config.selection?.enabledPatterns ?? [],
+        config.selection?.voiceByLanguage ?? {},
+        config.service,
+        config.services,
+        config.sourceLanguage,
+        config.targetLanguage,
         config.uiLanguage,
         config.uiTheme,
         pageKey,
@@ -536,6 +569,11 @@ export async function init(): Promise<() => void> {
         config.input?.showTargetBar,
         config.input?.autoTargetLanguage,
         config.input?.targetLanguage,
+        config.input?.languageAliases ?? {},
+        config.service,
+        config.services,
+        config.sourceLanguage,
+        config.targetLanguage,
         config.uiLanguage,
         pageKey,
       ]),
@@ -586,6 +624,24 @@ export async function init(): Promise<() => void> {
       JSON.stringify([
         config.subtitle?.enabled,
         config.subtitle?.youtube,
+        config.subtitle?.preTranslation,
+        config.subtitle?.asrEnabled,
+        config.subtitle?.asrApiUrl,
+        config.subtitle?.asrModel,
+        config.subtitle?.asrLanguage,
+        config.subtitle?.mode,
+        config.subtitle?.fontSize,
+        config.subtitle?.sourceColor,
+        config.subtitle?.translationColor,
+        config.subtitle?.backgroundColor,
+        config.subtitle?.backgroundOpacity,
+        config.subtitle?.position,
+        config.subtitle?.offsetX,
+        config.subtitle?.offsetY,
+        config.service,
+        config.services,
+        config.sourceLanguage,
+        config.targetLanguage,
         isNeverSite,
         isAlwaysSite,
         isChineseTargetLanguage(config.targetLanguage),
@@ -641,6 +697,24 @@ export async function init(): Promise<() => void> {
       JSON.stringify([
         config.subtitle?.enabled,
         config.subtitle?.youtube,
+        config.subtitle?.preTranslation,
+        config.subtitle?.asrEnabled,
+        config.subtitle?.asrApiUrl,
+        config.subtitle?.asrModel,
+        config.subtitle?.asrLanguage,
+        config.subtitle?.mode,
+        config.subtitle?.fontSize,
+        config.subtitle?.sourceColor,
+        config.subtitle?.translationColor,
+        config.subtitle?.backgroundColor,
+        config.subtitle?.backgroundOpacity,
+        config.subtitle?.position,
+        config.subtitle?.offsetX,
+        config.subtitle?.offsetY,
+        config.service,
+        config.services,
+        config.sourceLanguage,
+        config.targetLanguage,
         isNeverSite,
         isAlwaysSite,
         isChineseTargetLanguage(config.targetLanguage),
@@ -669,11 +743,28 @@ export async function init(): Promise<() => void> {
       debugState.active = false;
       return;
     }
-    const [config, rule] = await Promise.all([
+    const [config, rawRule] = await Promise.all([
       incomingConfig ?? sendToBackground({ type: "getConfig" }),
       sendToBackground({ type: "getRule", url: window.location.href }),
     ]);
     if (disposed) return;
+    setUiLocaleOverride(config.uiLanguage);
+    clearDomReadyListener();
+    const rule = applySelectorCandidates(rawRule, document);
+    if (document.readyState === "loading" && hasSelectorCandidates(rawRule)) {
+      const capturedHref = window.location.href;
+      pendingDomReadyListener = () => {
+        pendingDomReadyListener = undefined;
+        if (disposed || window.location.href !== capturedHref) return;
+        const reevaluated = applySelectorCandidates(rawRule, document);
+        if (JSON.stringify(reevaluated) !== JSON.stringify(currentRule)) {
+          enqueueRefresh(currentConfig);
+        }
+      };
+      document.addEventListener("DOMContentLoaded", pendingDomReadyListener, {
+        once: true,
+      });
+    }
     const minimum =
       (rule as { mainFrameMinTextCount?: number }).mainFrameMinTextCount ??
       (config as { mainFrameMinTextCount?: number }).mainFrameMinTextCount ??
@@ -720,16 +811,6 @@ export async function init(): Promise<() => void> {
       .catch(() => undefined)
       .then(() => refresh(incomingConfig))
       .catch(() => undefined);
-  };
-
-  let initialRefreshDone = false;
-  let initialRefreshPromise: Promise<void> = Promise.resolve();
-  const runWhenReady = (fn: () => void): void => {
-    if (initialRefreshDone) {
-      fn();
-    } else {
-      void initialRefreshPromise.then(fn);
-    }
   };
 
   const runtimeListener = (message: unknown): unknown => {
@@ -801,6 +882,8 @@ export async function init(): Promise<() => void> {
   };
   browser.runtime.onMessage.addListener(runtimeListener);
   const stopUrl = onUrlChange(() => {
+    frameStates.clear();
+    sendState();
     clearUrlChangeTimer();
     const rawDelay = controller?.rule.urlChangeDelay ?? 0;
     const delay = Math.min(MAX_URL_CHANGE_DELAY_MS, Math.max(0, rawDelay));
@@ -829,6 +912,7 @@ export async function init(): Promise<() => void> {
 
   return () => {
     disposed = true;
+    clearDomReadyListener();
     clearUrlChangeTimer();
     browser.runtime.onMessage.removeListener(runtimeListener);
     stopUrl();

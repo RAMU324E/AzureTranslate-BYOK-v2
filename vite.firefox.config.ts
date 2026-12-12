@@ -1,8 +1,25 @@
 import { crx, type ManifestV3Export } from "@crxjs/vite-plugin";
 import { fileURLToPath } from "node:url";
-import { defineConfig, type ConfigEnv } from "vite";
+import { defineConfig, type ConfigEnv, type Plugin } from "vite";
 
 import chromeManifest from "./src/manifest.ts";
+
+/**
+ * onnxruntime-web loads its WASM from public/wasm/ via ort.env.wasm.wasmPaths;
+ * drop the duplicate hashed WASM asset that Vite's bundler emits under assets/.
+ */
+function dedupeOrtWasmPlugin(): Plugin {
+  return {
+    name: "dedupe-ort-wasm",
+    generateBundle(_options, bundle) {
+      for (const fileName of Object.keys(bundle)) {
+        if (/^assets\/ort-wasm-simd-threaded.*\.wasm$/i.test(fileName)) {
+          delete bundle[fileName];
+        }
+      }
+    },
+  };
+}
 
 export const FIREFOX_EXTENSION_ID = "bilingual-translator@local";
 
@@ -89,7 +106,7 @@ export function transformFirefoxManifest(
   delete rest.sidebar_action;
   if (Array.isArray(rest.permissions)) {
     rest.permissions = rest.permissions.filter(
-      (permission) => permission !== "sidePanel",
+      (permission) => permission !== "sidePanel" && permission !== "offscreen",
     );
   }
   const currentSettings = isRecord(browserSpecificSettings)
@@ -145,6 +162,7 @@ export default defineConfig(async (env) => {
         browser: "firefox",
         manifest: manifest as unknown as ManifestV3Export,
       }),
+      dedupeOrtWasmPlugin(),
     ],
     build: {
       outDir: "dist-firefox",

@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   batchCueSentences,
+  MAX_CONCURRENT_TRANSLATIONS,
+  MAX_UNPUNCTUATED_CUES,
   SubtitleEngine,
 } from "../../src/content/features/subtitle/engine";
 import type { FeatureContext } from "../../src/content/features/context";
@@ -14,7 +16,7 @@ function context(translateText = vi.fn(async (text: string) => `译:${text}`)) {
 }
 
 describe("SubtitleEngine", () => {
-  it("joins cues at sentence boundaries and enforces cue and character limits", () => {
+  it("joins cues at sentence boundaries, caps unpunctuated auto-CC merging, and joins CJK without spaces", () => {
     const sentences = batchCueSentences([
       { start: 0, end: 1, text: "Hello" },
       { start: 1, end: 2, text: "world." },
@@ -29,11 +31,66 @@ describe("SubtitleEngine", () => {
         text: "word",
       })),
     );
-    expect(many).toHaveLength(2);
-    expect(many[0].text.split(" ")).toHaveLength(50);
+    expect(many).toHaveLength(Math.ceil(51 / MAX_UNPUNCTUATED_CUES));
+    expect(many[0].text.split(" ")).toHaveLength(MAX_UNPUNCTUATED_CUES);
+
+    const longDuration = batchCueSentences([
+      { start: 0, end: 6, text: "first part" },
+      { start: 6, end: 12, text: "second part" },
+    ]);
+    expect(longDuration).toHaveLength(2);
+
+    const cjk = batchCueSentences([
+      { start: 0, end: 1, text: "今日は" },
+      { start: 1, end: 2, text: "いい天気。" },
+    ]);
+    expect(cjk.map((cue) => cue.text)).toEqual(["今日はいい天気。"]);
+
     expect(
       batchCueSentences([{ start: 0, end: 1, text: "a".repeat(4001) }]),
     ).toHaveLength(2);
+  });
+
+  it("caps translation concurrency and cancels remaining batches on dispose()", async () => {
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const resolvers: Array<() => void> = [];
+    const translateText = vi.fn(
+      (text: string) =>
+        new Promise<string>((resolve) => {
+          inFlight += 1;
+          peakInFlight = Math.max(peakInFlight, inFlight);
+          resolvers.push(() => {
+            inFlight -= 1;
+            resolve(`译:${text}`);
+          });
+        }),
+    );
+
+    const engine = new SubtitleEngine(context(translateText), {
+      preTranslation: true,
+    });
+    const loadPromise = engine.load(
+      Array.from({ length: 12 }, (_, index) => ({
+        start: index,
+        end: index + 1,
+        text: `Line ${index}.`,
+      })),
+    );
+
+    await Promise.resolve();
+    expect(peakInFlight).toBeLessThanOrEqual(MAX_CONCURRENT_TRANSLATIONS);
+    expect(translateText.mock.calls.length).toBeLessThanOrEqual(
+      MAX_CONCURRENT_TRANSLATIONS,
+    );
+
+    engine.dispose();
+    while (resolvers.length) resolvers.shift()!();
+    await loadPromise;
+    expect(translateText.mock.calls.length).toBeLessThanOrEqual(
+      MAX_CONCURRENT_TRANSLATIONS,
+    );
+    expect(engine.bilingualCues).toEqual([]);
   });
 
   it("pre-translates the whole track and reuses in-flight cache entries", async () => {

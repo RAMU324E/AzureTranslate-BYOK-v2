@@ -76,6 +76,67 @@ export function resolveClaudeThinkingBudget(
   }
 }
 
+function claudeMaxTokensCap(model: string): number | undefined {
+  if (/claude-3[-.]5/i.test(model)) return 8_192;
+  if (/claude-3-(?:opus|sonnet|haiku)/i.test(model)) return 4_096;
+  return undefined;
+}
+
+function shouldRetryClaude400(bodyText: string): boolean {
+  if (!bodyText.trim()) return true;
+  if (
+    /prompt is too long|credit balance|authentication|invalid_api_key|model.*not found/i.test(
+      bodyText,
+    )
+  ) {
+    return false;
+  }
+  return /cache_control|thinking|budget|max_tokens|unsupported|not supported|invalid|unknown|extra_forbidden|unexpected/i.test(
+    bodyText,
+  );
+}
+
+function parseClaudeSseChunk(
+  event: string,
+  serviceId: string,
+): string | undefined {
+  try {
+    const chunk = JSON.parse(event) as {
+      type?: string;
+      delta?: { type?: string; text?: unknown };
+      error?: { type?: string; message?: string };
+    };
+    if (chunk.type === "error") {
+      const errType = chunk.error?.type ?? "";
+      const errMsg =
+        chunk.error?.message || "Claude stream returned an error.";
+      const kind =
+        errType === "authentication_error" || errType === "permission_error"
+          ? "auth"
+          : errType === "rate_limit_error" || errType === "overloaded_error"
+            ? "rate_limit"
+            : "network";
+      const retryable =
+        errType === "rate_limit_error" ||
+        errType === "overloaded_error" ||
+        errType === "api_error";
+      throw new TranslateError(kind, errMsg, { serviceId, retryable });
+    }
+    return chunk.type === "content_block_delta" &&
+      chunk.delta?.type === "text_delta" &&
+      typeof chunk.delta.text === "string"
+      ? chunk.delta.text
+      : undefined;
+  } catch (error) {
+    if (error instanceof TranslateError) throw error;
+    throw new TranslateError("parse", "Claude stream returned invalid JSON.", {
+      serviceId,
+      retryable: false,
+      cause: error,
+    });
+  }
+}
+
 /** Anthropic Claude Messages API adapter. */
 export class ClaudeService extends BaseService {
   private readonly apiKey?: string;
@@ -149,13 +210,24 @@ export class ClaudeService extends BaseService {
     useCacheControl: boolean;
     includeThinking: boolean;
   }): Record<string, unknown> {
-    const budget = params.includeThinking
+    const cap = claudeMaxTokensCap(this.model);
+    let budget = params.includeThinking
       ? resolveClaudeThinkingBudget(this.reasoningEffort)
       : undefined;
-    const maxTokens =
+    let maxTokens =
       budget !== undefined
         ? Math.max(this.maxTokens, budget + 2_048)
         : this.maxTokens;
+    if (cap !== undefined) {
+      maxTokens = Math.min(maxTokens, cap);
+      if (budget !== undefined) {
+        if (cap <= 2_048) {
+          budget = undefined;
+        } else if (budget >= maxTokens) {
+          budget = Math.max(1_024, maxTokens - 1_024);
+        }
+      }
+    }
     const system =
       params.useCacheControl && params.systemText.length > 0
         ? [
@@ -215,23 +287,26 @@ export class ClaudeService extends BaseService {
     );
 
     if (!response.ok && response.status === 400 && hasCacheOrThinking) {
-      response = await fetchWithTimeout(
-        url,
-        {
-          method: "POST",
-          headers,
-          body: JSON.stringify(
-            this.buildMessagesBody({
-              ...params,
-              useCacheControl: false,
-              includeThinking: false,
-            }),
-          ),
-        },
-        signal,
-        this.timeoutMs,
-        this.id,
-      );
+      const errBody = await response.clone().text().catch(() => "");
+      if (shouldRetryClaude400(errBody)) {
+        response = await fetchWithTimeout(
+          url,
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify(
+              this.buildMessagesBody({
+                ...params,
+                useCacheControl: false,
+                includeThinking: false,
+              }),
+            ),
+          },
+          signal,
+          this.timeoutMs,
+          this.id,
+        );
+      }
     }
 
     if (!response.ok) throw await responseError(response, this.id);
@@ -264,26 +339,8 @@ export class ClaudeService extends BaseService {
       ? await readSse(
           response,
           this.id,
-          (event) => {
-            try {
-              const chunk = JSON.parse(event) as {
-                type?: string;
-                delta?: { type?: string; text?: unknown };
-              };
-              return chunk.type === "content_block_delta" &&
-                chunk.delta?.type === "text_delta" &&
-                typeof chunk.delta.text === "string"
-                ? chunk.delta.text
-                : undefined;
-            } catch (error) {
-              throw new TranslateError(
-                "parse",
-                "Claude stream returned invalid JSON.",
-                { serviceId: this.id, retryable: false, cause: error },
-              );
-            }
-          },
-          options,
+          (event) => parseClaudeSseChunk(event, this.id),
+          { ...options, signal, idleTimeoutMs: this.timeoutMs },
         )
       : ((await parseJsonResponse(response, this.id)) as ClaudeResponse).content
           ?.filter(
@@ -342,30 +399,8 @@ export class ClaudeService extends BaseService {
       content = await readSse(
         response,
         this.id,
-        (event) => {
-          try {
-            const chunk = JSON.parse(event) as {
-              type?: string;
-              delta?: { type?: string; text?: unknown };
-            };
-            return chunk.type === "content_block_delta" &&
-              chunk.delta?.type === "text_delta" &&
-              typeof chunk.delta.text === "string"
-              ? chunk.delta.text
-              : undefined;
-          } catch (error) {
-            throw new TranslateError(
-              "parse",
-              "Claude stream returned invalid JSON.",
-              {
-                serviceId: this.id,
-                retryable: false,
-                cause: error,
-              },
-            );
-          }
-        },
-        options,
+        (event) => parseClaudeSseChunk(event, this.id),
+        { ...options, signal, idleTimeoutMs: this.timeoutMs },
       );
     } else {
       data = (await parseJsonResponse(response, this.id)) as ClaudeResponse;

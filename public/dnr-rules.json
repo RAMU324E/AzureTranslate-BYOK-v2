@@ -390,33 +390,5 @@
       "urlFilter": "||img2mw.xyz/manhwas/",
       "resourceTypes": ["xmlhttprequest", "image", "other"]
     }
-  },
-  {
-    "id": 9029,
-    "priority": 1,
-    "action": {
-      "type": "modifyHeaders",
-      "requestHeaders": [
-        { "header": "Origin", "operation": "set", "value": "http://127.0.0.1:11434" }
-      ]
-    },
-    "condition": {
-      "urlFilter": "http://*:11434/*",
-      "resourceTypes": ["xmlhttprequest", "other"]
-    }
-  },
-  {
-    "id": 9030,
-    "priority": 1,
-    "action": {
-      "type": "modifyHeaders",
-      "requestHeaders": [
-        { "header": "Origin", "operation": "set", "value": "http://127.0.0.1:1234" }
-      ]
-    },
-    "condition": {
-      "urlFilter": "http://*:1234/*",
-      "resourceTypes": ["xmlhttprequest", "other"]
-    }
   }
 ]

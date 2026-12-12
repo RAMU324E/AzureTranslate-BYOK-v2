@@ -142,6 +142,28 @@ interface MountedAsrState {
   btn: HTMLButtonElement;
   baseCues: SubtitleCue[];
   status: "idle" | "busy" | "active" | "hidden";
+  mediaKey: string;
+  activePort?: { disconnect(): void };
+  cleanupListeners(): void;
+}
+
+function getVideoSourceKey(video: HTMLVideoElement): string {
+  return `${window.location.href}\u0000${video.currentSrc || video.getAttribute("src") || video.src || ""}`;
+}
+
+function isDecorativeLoopVideo(video: HTMLVideoElement): boolean {
+  return Boolean(video.loop && video.muted && !video.controls);
+}
+
+function nodeContainsVideo(node: Node): boolean {
+  if (node.nodeName === "VIDEO") return true;
+  if (node.nodeType === Node.ELEMENT_NODE) {
+    const el = node as Element;
+    return (
+      el.childElementCount > 0 && el.getElementsByTagName("video").length > 0
+    );
+  }
+  return false;
 }
 
 export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
@@ -188,8 +210,49 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
     }
   };
 
+  const unmountVideo = (
+    video: HTMLVideoElement,
+    state: MountedAsrState,
+  ): void => {
+    state.cleanupListeners();
+    if (state.activePort) {
+      activePorts.delete(state.activePort);
+      try {
+        state.activePort.disconnect();
+      } catch {
+        // ignore
+      }
+      state.activePort = undefined;
+    }
+    state.host.remove();
+    mounted.delete(video);
+  };
+
+  const resetVideoStateIfSourceChanged = (
+    video: HTMLVideoElement,
+    state: MountedAsrState,
+  ): void => {
+    const nextKey = getVideoSourceKey(video);
+    if (nextKey === state.mediaKey) return;
+    state.mediaKey = nextKey;
+    if (state.activePort) {
+      activePorts.delete(state.activePort);
+      try {
+        state.activePort.disconnect();
+      } catch {
+        // ignore
+      }
+      state.activePort = undefined;
+    }
+    if (state.baseCues.length || state.status !== "idle") {
+      state.baseCues = [];
+      state.status = "idle";
+      applyButtonVisual(state.btn, "idle");
+    }
+  };
+
   const mountButtonOnVideo = (video: HTMLVideoElement): void => {
-    if (disposed || mounted.has(video)) return;
+    if (disposed || mounted.has(video) || isDecorativeLoopVideo(video)) return;
     const container = resolveMountContainer(video);
     if (!container) return;
     ensurePositionedContainer(container);
@@ -281,16 +344,33 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
     `;
 
     const btn = shadow.querySelector<HTMLButtonElement>(".asr-pill")!;
+    const onSourceChange = (): void => {
+      if (disposed) return;
+      if (isDecorativeLoopVideo(video)) {
+        unmountVideo(video, state);
+        return;
+      }
+      resetVideoStateIfSourceChanged(video, state);
+    };
+    video.addEventListener("emptied", onSourceChange);
+    video.addEventListener("loadstart", onSourceChange);
     const state: MountedAsrState = {
       host,
       btn,
       baseCues: [],
       status: "idle",
+      mediaKey: getVideoSourceKey(video),
+      cleanupListeners: () => {
+        video.removeEventListener("emptied", onSourceChange);
+        video.removeEventListener("loadstart", onSourceChange);
+      },
     };
     applyButtonVisual(btn, "idle");
     mounted.set(video, state);
 
     const requestAsr = (force: boolean): void => {
+      const requestMediaKey = getVideoSourceKey(video);
+      state.mediaKey = requestMediaKey;
       const previousStatus = state.baseCues.length ? state.status : "idle";
       state.status = "busy";
       applyButtonVisual(btn, "busy", force);
@@ -305,11 +385,13 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
       try {
         const port = chrome.runtime.connect({ name: "byok-asr-req" });
         activePorts.add(port);
+        state.activePort = port;
         let settled = false;
         const finish = () => {
           if (settled) return;
           settled = true;
           activePorts.delete(port);
+          if (state.activePort === port) state.activePort = undefined;
           try {
             port.disconnect();
           } catch {
@@ -319,7 +401,7 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
 
         port.onMessage.addListener((raw: unknown) => {
           finish();
-          if (disposed) return;
+          if (disposed || state.mediaKey !== requestMediaKey) return;
           const res = raw as
             | {
                 ok?: boolean;
@@ -365,7 +447,7 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
         port.onDisconnect.addListener(() => {
           if (!settled) {
             finish();
-            if (disposed) return;
+            if (disposed || state.mediaKey !== requestMediaKey) return;
             state.status = previousStatus === "busy" ? "idle" : previousStatus;
             applyButtonVisual(btn, state.status);
           }
@@ -391,6 +473,7 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       e.preventDefault();
+      resetVideoStateIfSourceChanged(video, state);
       if (state.status === "busy") return;
 
       if (e.shiftKey) {
@@ -427,8 +510,7 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
     if (disposed) return;
     for (const [video, state] of mounted) {
       if (!video.isConnected) {
-        state.host.remove();
-        mounted.delete(video);
+        unmountVideo(video, state);
         continue;
       }
       syncMountContainer(video, state);
@@ -438,9 +520,10 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
   const scanVideos = (): void => {
     if (disposed) return;
     for (const [video, state] of mounted) {
-      if (!video.isConnected) {
-        state.host.remove();
-        mounted.delete(video);
+      if (!video.isConnected || isDecorativeLoopVideo(video)) {
+        unmountVideo(video, state);
+      } else {
+        resetVideoStateIfSourceChanged(video, state);
       }
     }
 
@@ -472,6 +555,7 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
     }
 
     for (const v of videos) {
+      if (isDecorativeLoopVideo(v)) continue;
       const playable = helper?.isPlayableVideoElement
         ? helper.isPlayableVideoElement(v)
         : v.getBoundingClientRect().width >= 200 &&
@@ -482,14 +566,74 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
     }
   };
 
+  let scanTimer: ReturnType<typeof setTimeout> | undefined;
+  const scheduleScan = (): void => {
+    if (disposed || scanTimer !== undefined) return;
+    scanTimer = setTimeout(() => {
+      scanTimer = undefined;
+      scanVideos();
+    }, 250);
+  };
+
+  const onMediaEvent = (event: Event): void => {
+    if (event.target instanceof HTMLVideoElement) {
+      scheduleScan();
+    }
+  };
+
+  const onRouteChange = (): void => {
+    for (const [video, state] of mounted) {
+      resetVideoStateIfSourceChanged(video, state);
+    }
+    if (mounted.size > 0 || document.getElementsByTagName("video").length > 0) {
+      scheduleScan();
+    }
+  };
+
+  let observer: MutationObserver | undefined;
+  if (typeof MutationObserver !== "undefined" && document.documentElement) {
+    observer = new MutationObserver((records) => {
+      if (disposed) return;
+      for (const record of records) {
+        if (mounted.size > 0 && record.removedNodes.length > 0) {
+          scheduleScan();
+          return;
+        }
+        for (const node of record.addedNodes) {
+          if (nodeContainsVideo(node)) {
+            scheduleScan();
+            return;
+          }
+        }
+      }
+    });
+    observer.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+  }
+
   document.addEventListener("fullscreenchange", onFullscreenChange);
-  const scanTimer = window.setInterval(scanVideos, 2500);
+  document.addEventListener("loadedmetadata", onMediaEvent, true);
+  document.addEventListener("play", onMediaEvent, true);
+  window.addEventListener("popstate", onRouteChange);
+  window.addEventListener("hashchange", onRouteChange);
+  window.addEventListener("yt-navigate-finish", onRouteChange);
   scanVideos();
 
   return () => {
     disposed = true;
-    window.clearInterval(scanTimer);
+    if (scanTimer !== undefined) {
+      clearTimeout(scanTimer);
+      scanTimer = undefined;
+    }
+    observer?.disconnect();
     document.removeEventListener("fullscreenchange", onFullscreenChange);
+    document.removeEventListener("loadedmetadata", onMediaEvent, true);
+    document.removeEventListener("play", onMediaEvent, true);
+    window.removeEventListener("popstate", onRouteChange);
+    window.removeEventListener("hashchange", onRouteChange);
+    window.removeEventListener("yt-navigate-finish", onRouteChange);
     for (const port of activePorts) {
       try {
         port.disconnect();
@@ -498,9 +642,10 @@ export function initVideoAsrOverlay(opts: AsrOverlayOptions): () => void {
       }
     }
     activePorts.clear();
-    for (const state of mounted.values()) {
+    for (const [video, state] of mounted) {
+      state.cleanupListeners();
       state.host.remove();
+      mounted.delete(video);
     }
-    mounted.clear();
   };
 }

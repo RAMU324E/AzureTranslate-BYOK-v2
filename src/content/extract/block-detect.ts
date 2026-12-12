@@ -8,6 +8,21 @@ const BLOCK_DISPLAYS = new Set([
   "table-cell",
 ]);
 
+const EMPTY_TAG_SET: ReadonlySet<string> = new Set();
+const blockTagSetCache = new WeakMap<readonly string[], ReadonlySet<string>>();
+
+function getBlockTagSet(
+  tags: readonly string[] | undefined,
+): ReadonlySet<string> {
+  if (!tags?.length) return EMPTY_TAG_SET;
+  let cached = blockTagSetCache.get(tags);
+  if (!cached) {
+    cached = new Set(tags.map((tag) => tag.toUpperCase()));
+    blockTagSetCache.set(tags, cached);
+  }
+  return cached;
+}
+
 function matchesAny(element: Element, selectors: readonly string[]): boolean {
   return selectors.some((selector) => {
     try {
@@ -23,10 +38,9 @@ export function isBlockElement(element: Element, rule: Rule): boolean {
   if (matchesAny(element, rule.extraInlineSelectors ?? [])) return false;
   if (matchesAny(element, rule.extraBlockSelectors ?? [])) return true;
 
-  const blockTags = new Set(
-    (rule.allBlockTags ?? []).map((tag) => tag.toUpperCase()),
-  );
-  if (blockTags.has(element.tagName.toUpperCase())) return true;
+  if (getBlockTagSet(rule.allBlockTags).has(element.tagName.toUpperCase())) {
+    return true;
+  }
 
   try {
     const display = element.ownerDocument.defaultView

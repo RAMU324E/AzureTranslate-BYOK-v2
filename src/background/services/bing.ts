@@ -25,13 +25,19 @@ interface BingResponseItem {
   translations?: Array<{ text?: unknown }>;
 }
 
+const sharedTokenCache = new Map<string, { value: string; expiresAt: number }>();
+
+/** Clear the module-level Bing Edge auth token cache (primarily for tests). */
+export function resetBingTokenCache(): void {
+  sharedTokenCache.clear();
+}
+
 /** Free Bing Edge translator using Microsoft's short-lived bearer token. */
 export class BingService extends BaseService {
   private readonly authUrl: string;
   private readonly baseUrl: string;
   private readonly timeoutMs: number;
   private readonly tokenTtlMs: number;
-  private token?: { value: string; expiresAt: number };
 
   constructor(options: BingServiceOptions = {}) {
     super({
@@ -62,8 +68,10 @@ export class BingService extends BaseService {
     signal: AbortSignal,
     refresh = false,
   ): Promise<string> {
-    if (!refresh && this.token && this.token.expiresAt > Date.now())
-      return this.token.value;
+    const cached = sharedTokenCache.get(this.authUrl);
+    if (!refresh && cached && cached.expiresAt > Date.now()) {
+      return cached.value;
+    }
     const response = await fetchWithTimeout(
       this.authUrl,
       { method: "GET" },
@@ -83,7 +91,10 @@ export class BingService extends BaseService {
         },
       );
     }
-    this.token = { value, expiresAt: Date.now() + this.tokenTtlMs };
+    sharedTokenCache.set(this.authUrl, {
+      value,
+      expiresAt: Date.now() + this.tokenTtlMs,
+    });
     return value;
   }
 

@@ -51,4 +51,26 @@ describe("ASS parser and serializer", () => {
     expect(output).toContain(",,Translation\r\n");
     expect(output).not.toContain("Hello, world\\N");
   });
+
+  it("protects and restores ASS override tags and escapes literal newlines as \\N", () => {
+    const styled = `[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\\an8}Hello {\\i1}world{\\i0}\n`;
+    const doc = parseAss(styled);
+    expect(doc.cues[0]?.text).toBe("Hello world");
+
+    const bilingual = serializeAss(
+      doc,
+      [{ ...doc.cues[0]!, translation: "你好\n世界" }],
+      "bilingual",
+    );
+    expect(bilingual).toContain(
+      ",,{\\an8}Hello {\\i1}world{\\i0}\\N你好\\N世界\n",
+    );
+
+    const translatedOnly = serializeAss(
+      doc,
+      [{ ...doc.cues[0]!, translation: "你好\n世界" }],
+      "translation-only",
+    );
+    expect(translatedOnly).toContain(",,{\\an8}你好\\N世界\n");
+  });
 });

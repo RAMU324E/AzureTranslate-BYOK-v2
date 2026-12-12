@@ -29,15 +29,25 @@ export function sanitizeLogMessage(raw: unknown): string {
   let s = String(raw ?? "")
     .replace(/[\r\n\t]+/g, " ")
     .trim();
-  // Redact Bearer / key patterns
-  s = s.replace(/Bearer\s+[A-Za-z0-9._~+/-]{8,}/gi, "Bearer ***");
-  s = s.replace(/\b(sk|zk|pk|rk|key|AIza)[-_]?[A-Za-z0-9]{12,}\b/g, "$1-***");
+  // Redact query-string keys (?key=..., &api_key=..., etc.)
   s = s.replace(
-    /((?:api[_-]?key|x-api-key|authorization|token|secret)\s*[:=]\s*["']?)[^\s"',;]+/gi,
+    /([?&](?:key|api[_-]?key|token|access_token)=)[^&\s"'#]+/gi,
     "$1***",
   );
-  // Redact query-string keys (?key=...)
-  s = s.replace(/([?&](?:key|api_key|token|access_token)=)[^&\s]+/gi, "$1***");
+  // Redact Bearer / provider-specific API key patterns
+  s = s.replace(/Bearer\s+[A-Za-z0-9._~+/-]{8,}/gi, "Bearer ***");
+  s = s.replace(
+    /\b(sk-(?:ant|proj|or-v1|live|test)|gsk|xai|sk|zk|pk|rk|key)[-_][A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g,
+    "$1-***",
+  );
+  s = s.replace(
+    /\bAIza[A-Za-z0-9_-]{12,}(?![A-Za-z0-9_-])/g,
+    "AIza-***",
+  );
+  s = s.replace(
+    /((?:api[_-]?key|x-api-key|x-goog-api-key|authorization|token|secret)\s*[:=]\s*["']?)[^\s"',;]+/gi,
+    "$1***",
+  );
   if (s.length > 420) s = s.slice(0, 420) + "…";
   return s;
 }

@@ -339,11 +339,14 @@ export function PdfReader(): preact.JSX.Element {
     if (!document || !originalBytes) return;
     setEager(true);
     const allParagraphs = Array.from(pageParagraphs.values()).flat();
-    const complete =
-      pageParagraphs.size === document.numPages &&
-      allParagraphs.length > 0 &&
-      allParagraphs.every((paragraph) => translations.get(paragraph.id)?.text);
-    if (!complete) {
+    const translatedEntries = allParagraphs
+      .map((paragraph) => ({
+        ...paragraph,
+        translation: translations.get(paragraph.id)?.text ?? "",
+      }))
+      .filter((paragraph) => paragraph.translation.trim().length > 0);
+    if (!translatedEntries.length) {
+      translateAll();
       setStatus({ kind: "info", text: pdfT("exportWait") });
       return;
     }
@@ -351,13 +354,7 @@ export function PdfReader(): preact.JSX.Element {
     setStatus({ kind: "info", text: pdfT("exporting") });
     try {
       const { downloadPdf, exportBilingualPdf } = await import("./export");
-      const bytes = await exportBilingualPdf(
-        originalBytes,
-        allParagraphs.map((paragraph) => ({
-          ...paragraph,
-          translation: translations.get(paragraph.id)?.text ?? "",
-        })),
-      );
+      const bytes = await exportBilingualPdf(originalBytes, translatedEntries);
       downloadPdf(bytes, bilingualFilename(filename));
       setStatus({ kind: "success", text: pdfT("exportReady") });
     } catch (cause) {
@@ -369,7 +366,7 @@ export function PdfReader(): preact.JSX.Element {
   };
 
   const goToPage = (page: number): void => {
-    if (!document) return;
+    if (!document || !Number.isFinite(page) || page < 1) return;
     const next = Math.min(document.numPages, Math.max(1, Math.round(page)));
     setCurrentPage(next);
     document
@@ -477,7 +474,12 @@ export function PdfReader(): preact.JSX.Element {
               aria-label={pdfT("page")}
               value={currentPage}
               disabled={!document}
-              onChange={(event) => goToPage(Number(event.currentTarget.value))}
+              onChange={(event) => {
+                const raw = event.currentTarget.value.trim();
+                if (!raw) return;
+                const parsed = Number(raw);
+                if (Number.isFinite(parsed)) goToPage(parsed);
+              }}
             />
             <span class="pdf-page-total">/ {document?.numPages ?? 0}</span>
             <button

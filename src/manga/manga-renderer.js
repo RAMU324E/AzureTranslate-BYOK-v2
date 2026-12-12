@@ -113,7 +113,7 @@
   function isTateChuYokoToken(tk) {
     if (!tk || tk.length < 2) return false;
     if (/^[!?！？]{2}$/.test(tk)) return true;
-    if (/^\d[\d%]$/.test(tk)) return true;
+    if (/^\d{1,2}[%+]$/.test(tk) || /^\d{2}$/.test(tk)) return true;
     if (/^[A-Z]{2,3}$/.test(tk)) return true;
     return false;
   }
@@ -489,13 +489,12 @@
    * 从外扩 3px 框四边非底色像素做连通域 BFS，保护气泡外部画面与弧形黑边，
    * 仅填充被黑边包裹的气泡内部白底与原文字区域。
    */
-  function eraseSolidBubbleContourAware(ctx, x, y, w, h, primaryColor, maxProtectedRatio = 0.78) {
+  function eraseSolidBubbleContourAware(ctx, x, y, w, h, primaryColor, maxProtectedRatio = 0.78, readCtx = ctx) {
     if (!ctx || typeof ctx.putImageData !== "function") return false;
-    const m = computeBubbleProtectedMask(ctx, x, y, w, h, primaryColor);
+    const sampleCtx = readCtx || ctx;
+    const m = computeBubbleProtectedMask(sampleCtx, x, y, w, h, primaryColor);
     if (!m) return false;
     const {
-      imgData,
-      data,
       rx,
       ry,
       rw,
@@ -524,6 +523,16 @@
       return false;
     }
 
+    let targetImgData = m.imgData;
+    if (sampleCtx !== ctx && typeof ctx.getImageData === "function") {
+      try {
+        targetImgData = ctx.getImageData(rx, ry, rw, rh);
+      } catch (_) {
+        targetImgData = m.imgData;
+      }
+    }
+    const data = targetImgData.data;
+
     for (let py = 0; py < rh; py++) {
       const rowOff = py * rw;
       const insideY = py >= iy1 && py < iy2;
@@ -540,7 +549,7 @@
       }
     }
 
-    ctx.putImageData(imgData, rx, ry);
+    ctx.putImageData(targetImgData, rx, ry);
     return true;
   }
 
@@ -1159,11 +1168,13 @@
    *   在 100% 擦净日文原笔画（零残影）的同时消除「平滑高斯模糊方块感」；
    * - 平底或渐变背景高频残差自然趋近于 0，零人工噪点；框外做柔和圆角羽化过渡。
    */
-  function inpaintBoxBilinearEdge(ctx, x, y, w, h) {
+  function inpaintBoxBilinearEdge(ctx, x, y, w, h, readCtx = ctx) {
+    const sampleCtx = readCtx || ctx;
     if (
       !ctx ||
       !ctx.canvas ||
-      typeof ctx.getImageData !== "function" ||
+      !sampleCtx ||
+      typeof sampleCtx.getImageData !== "function" ||
       typeof ctx.putImageData !== "function"
     ) {
       return false;
@@ -1179,14 +1190,17 @@
     const rh = Math.min(ch - ry, by + bh + stripDepth - ry);
     if (rw <= 8 || rh <= 8 || rw * rh > 900000) return false;
 
-    let imgData;
+    let origImgData;
+    let dstImgData;
     try {
-      imgData = ctx.getImageData(rx, ry, rw, rh);
+      origImgData = sampleCtx.getImageData(rx, ry, rw, rh);
+      dstImgData =
+        sampleCtx === ctx ? origImgData : ctx.getImageData(rx, ry, rw, rh);
     } catch (_) {
       return false;
     }
-    const src = new Uint8ClampedArray(imgData.data);
-    const dst = imgData.data;
+    const src = new Uint8ClampedArray(origImgData.data);
+    const dst = dstImgData.data;
 
     const ix1 = Math.max(0, bx - rx);
     const iy1 = Math.max(0, by - ry);
@@ -1372,8 +1386,22 @@
         const u = (px - fx1) / spanW;
         const te = topEdge[px];
         const be = botEdge[px];
-        const wx = 1 / (Math.min(u, 1 - u) + 0.14);
-        const wy = 1 / (Math.min(v, 1 - v) + 0.14);
+        const wx =
+          availL === 0 && availR === 0
+            ? 0
+            : availL === 0
+              ? 1 / ((1 - u) + 0.14)
+              : availR === 0
+                ? 1 / (u + 0.14)
+                : 1 / (Math.min(u, 1 - u) + 0.14);
+        const wy =
+          availT === 0 && availB === 0
+            ? 0
+            : availT === 0
+              ? 1 / ((1 - v) + 0.14)
+              : availB === 0
+                ? 1 / (v + 0.14)
+                : 1 / (Math.min(v, 1 - v) + 0.14);
         const wSum = wx + wy;
         const uEff = availL === 0 ? 1 : availR === 0 ? 0 : u;
         const vEff = availT === 0 ? 1 : availB === 0 ? 0 : v;
@@ -1384,9 +1412,9 @@
         const vg = te[1] * (1 - vEff) + be[1] * vEff;
         const vb = te[2] * (1 - vEff) + be[2] * vEff;
 
-        let nr = (hr * wx + vr * wy) / wSum;
-        let ng = (hg * wx + vg * wy) / wSum;
-        let nb = (hb * wx + vb * wy) / wSum;
+        let nr = wSum > 0 ? (hr * wx + vr * wy) / wSum : (hr + vr) * 0.5;
+        let ng = wSum > 0 ? (hg * wx + vg * wy) / wSum : (hg + vg) * 0.5;
+        let nb = wSum > 0 ? (hb * wx + vb * wy) / wSum : (hb + vb) * 0.5;
 
         // Re-inject reflected high-frequency texture using zero-allocation scalar candidate tracking
         if (hasAnyTextureStrip) {
@@ -1451,23 +1479,26 @@
         // 框内 100% 彻底擦除（绝不在四角残留原字）；框外用欧氏圆角距离做柔和羽化过渡
         const outDist = outX === 0 && outY === 0 ? 0 : Math.hypot(outX, outY);
         const blend = outDist <= 0 ? 1 : Math.max(0, 1 - outDist / (pad + 1));
-        const o = (py * rw + px) * 4;
-        dst[o] = Math.round(src[o] * (1 - blend) + nr * blend);
-        dst[o + 1] = Math.round(src[o + 1] * (1 - blend) + ng * blend);
-        dst[o + 2] = Math.round(src[o + 2] * (1 - blend) + nb * blend);
-        dst[o + 3] = 255;
+        if (blend > 0) {
+          const o = (py * rw + px) * 4;
+          dst[o] = Math.round(dst[o] * (1 - blend) + nr * blend);
+          dst[o + 1] = Math.round(dst[o + 1] * (1 - blend) + ng * blend);
+          dst[o + 2] = Math.round(dst[o + 2] * (1 - blend) + nb * blend);
+          dst[o + 3] = 255;
+        }
       }
     }
 
-    ctx.putImageData(imgData, rx, ry);
+    ctx.putImageData(dstImgData, rx, ry);
     return true;
   }
 
-  function drawBoxBackground(ctx, box, colors) {
+  function drawBoxBackground(ctx, box, colors, readCtx = ctx) {
+    const sampleCtx = readCtx || ctx;
     const [x, y, w, h] = box.bounding;
-    const floatingArt = analyzeFloatingOutlineArtBox(ctx, box, colors);
+    const floatingArt = analyzeFloatingOutlineArtBox(sampleCtx, box, colors);
     if (floatingArt) {
-      if (inpaintBoxBilinearEdge(ctx, x, y, w, h)) {
+      if (inpaintBoxBilinearEdge(ctx, x, y, w, h, sampleCtx)) {
         return floatingArt.avgPerimLum < 70 ? "floating_halo_dark" : "floating_halo";
       }
     }
@@ -1500,7 +1531,7 @@
     } else {
       const primary = colors?.primary || "#ffffff";
       const maxProt = box.label === 2 ? 0.35 : 0.78;
-      if (!eraseSolidBubbleContourAware(ctx, x, y, w, h, primary, maxProt)) {
+      if (!eraseSolidBubbleContourAware(ctx, x, y, w, h, primary, maxProt, sampleCtx)) {
         const outPad = w < 24 || h < 24 ? 2 : 1;
         const rx = Math.max(0, x - outPad);
         const ry = Math.max(0, y - outPad);
@@ -1690,7 +1721,8 @@
       .replace(/[—―─━–‒−－]{2,}/g, "——")
       .replace(/--+(?![A-Za-z0-9])/g, "——")
       .replace(/[—―─━]/g, "—")
-      .replace(/([，。！？；：])\1+/g, "$1")
+      .replace(/([，。；：])\1+/g, "$1")
+      .replace(/([！？!?])\1{2,}/g, "$1$1")
       .trim();
 
     const rawChars = Array.from(norm)
@@ -1978,14 +2010,10 @@
     const [bx, by, bw, bh] = (opts && opts.textRect) || box.bounding;
     const maxSzCap = (opts && opts.maxFontSize) || MAX_FONT_SIZE;
     const fontFamily = (opts && opts.fontFamily) || FONT_PRESETS.default;
-    const { bestSz, bestCols, colFactor } = measureVerticalFit(
-      ctx,
-      text,
-      bw,
-      bh,
-      maxSzCap,
-      fontFamily
-    );
+    const { bestSz, bestCols, colFactor } =
+      opts && opts.precomputedFit
+        ? opts.precomputedFit
+        : measureVerticalFit(ctx, text, bw, bh, maxSzCap, fontFamily);
 
     const charStep = bestSz * (bestSz < MIN_FONT_SIZE ? 1.03 : 1.06);
     const colStep = bestSz * colFactor;
@@ -1999,7 +2027,10 @@
     const topY = by + (bh - blockH) / 2 + charStep / 2;
 
     ctx.save();
-    const isComplex = opts && opts.skipBgErase ? false : drawBoxBackground(ctx, box, colors);
+    const isComplex =
+      opts && opts.skipBgErase
+        ? (opts.bgStyle !== undefined ? opts.bgStyle : false)
+        : drawBoxBackground(ctx, box, colors, opts && opts.readCtx ? opts.readCtx : ctx);
     ctx.font = `${DEFAULT_FONT_WEIGHT} ${bestSz}px ${fontFamily}`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
@@ -2132,7 +2163,10 @@
       }
       return out.length ? out : [rawStr.trim()];
     }
-    const clean = rawStr.replace(/([，。！？；：])\1+/g, "$1").trim();
+    const clean = rawStr
+      .replace(/([，。；：])\1+/g, "$1")
+      .replace(/([！？!?])\1{2,}/g, "$1$1")
+      .trim();
     const tokens = tokenizeHorizontal(clean);
     let lines = [];
     let cur = "";
@@ -2200,8 +2234,9 @@
     let bestSz = sz;
     ctx.font = `${DEFAULT_FONT_WEIGHT} ${sz}px ${fontFamily}`;
     let bestLines = breakTextIntoHorizontalLines(ctx, text, maxW);
+    let foundFit = false;
 
-    while (sz < upperCap) {
+    while (sz <= upperCap) {
       ctx.font = `${DEFAULT_FONT_WEIGHT} ${sz}px ${fontFamily}`;
       const lineH = sz * lineHeightRatio;
       const lines = breakTextIntoHorizontalLines(ctx, text, maxW);
@@ -2213,22 +2248,38 @@
       if (totalH + padV > bh || maxLineW > maxW * 1.05 || asc + desc > bh) break;
       bestSz = sz;
       bestLines = lines;
-      sz += FONT_STEP;
+      foundFit = true;
+      if (sz >= upperCap) break;
+      sz = Math.min(upperCap, sz + FONT_STEP);
     }
 
+    ctx.font = `${DEFAULT_FONT_WEIGHT} ${bestSz}px ${fontFamily}`;
     const curTotalH = bestLines.length * bestSz * lineHeightRatio;
-    if (bestLines.length === 0 || bestSz >= upperCap || curTotalH > bh - padV) {
+    const curMaxLineW = Math.max(...bestLines.map((l) => ctx.measureText(l).width), 0);
+    if (!foundFit || bestLines.length === 0 || curTotalH > bh - padV || curMaxLineW > maxW * 1.05) {
       let downSz = Math.min(bestSz, upperCap);
-      while (downSz > HARD_MIN_FONT_SIZE) {
+      let shrunkFit = false;
+      while (downSz >= HARD_MIN_FONT_SIZE) {
         ctx.font = `${DEFAULT_FONT_WEIGHT} ${downSz}px ${fontFamily}`;
         const lineH = downSz * Math.max(1.2, lineHeightRatio - 0.02);
         const lines = breakTextIntoHorizontalLines(ctx, text, maxW);
-        if (lines.length * lineH <= bh - padV) {
+        const maxLineW = Math.max(...lines.map((l) => ctx.measureText(l).width), 0);
+        if (lines.length * lineH <= bh - padV && maxLineW <= maxW * 1.05) {
           bestSz = downSz;
           bestLines = lines;
+          shrunkFit = true;
           break;
         }
-        downSz -= downSz <= MIN_FONT_SIZE ? 1 : FONT_STEP;
+        if (downSz <= HARD_MIN_FONT_SIZE) break;
+        downSz = Math.max(
+          HARD_MIN_FONT_SIZE,
+          downSz - (downSz <= MIN_FONT_SIZE ? 1 : FONT_STEP)
+        );
+      }
+      if (!shrunkFit) {
+        bestSz = HARD_MIN_FONT_SIZE;
+        ctx.font = `${DEFAULT_FONT_WEIGHT} ${bestSz}px ${fontFamily}`;
+        bestLines = breakTextIntoHorizontalLines(ctx, text, maxW);
       }
     }
 
@@ -2252,7 +2303,10 @@
 
     const lineH = bestSz * lineHeightRatio;
     ctx.save();
-    const isComplex = opts && opts.skipBgErase ? false : drawBoxBackground(ctx, box, colors);
+    const isComplex =
+      opts && opts.skipBgErase
+        ? (opts.bgStyle !== undefined ? opts.bgStyle : false)
+        : drawBoxBackground(ctx, box, colors, opts && opts.readCtx ? opts.readCtx : ctx);
     ctx.font = `${DEFAULT_FONT_WEIGHT} ${bestSz}px ${fontFamily}`;
     const m = ctx.measureText("M");
     const asc = m.actualBoundingBoxAscent || lineH * 0.75;
@@ -2455,20 +2509,22 @@
     if (/<br\s*\/?>/i.test(t) && t.split(/<br\s*\/?>/i).filter((s) => s.trim()).length >= 2) {
       return true;
     }
-    if (t.split(/\r?\n/).filter((s) => s.trim()).length >= 3) return true;
+    const nlLines = t.split(/\r?\n/).filter((s) => s.trim());
+    if (nlLines.length >= 3) return true;
+    // Explicit bullet / numbered list markers (require actual list/bullet markers, never plain spaces)
+    const bulletHits = (t.match(/(?:^|\s)[•●▪▫◆◇★☆‣⁃]\s*\S/g) || []).length;
+    if (bulletHits >= 2) return true;
+    if (nlLines.length >= 2) {
+      const listLineHits = nlLines.filter((l) =>
+        /^(?:[-*•●▪▫◆◇★☆・‣⁃]\s*\S|\d+[.、)）]\s*\S)/.test(l.trim())
+      ).length;
+      if (listLineHits >= 2) return true;
+    }
     const colonCount = (t.match(/[:：]/g) || []).length + (o.match(/[:：]/g) || []).length;
     if (colonCount >= 4 && (t.includes("\n") || o.includes("\n") || /<br\s*\/?>/i.test(t))) return true;
     // Detect livestream chat / danmaku streams (e.g., repeated "www" / "草")
     const laughMatches = ((t + " " + o).match(/(?:w{2,}|ｗ{2,}|草{2,}|哈哈{2,})/gi) || []).length;
     if (laughMatches >= 3 && (t.length >= 16 || o.length >= 16)) return true;
-    const nonSpaceT = t.replace(/\s+/g, "");
-    const cjkT = (nonSpaceT.match(/[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]/g) || []).length;
-    const isCjkDominant = nonSpaceT.length > 0 && cjkT / nonSpaceT.length >= 0.4;
-    if (isCjkDominant) {
-      const tSpaceParts = t.split(/\s+/).filter(Boolean);
-      const oSpaceParts = o.split(/\s+/).filter(Boolean);
-      if (tSpaceParts.length >= 5 || oSpaceParts.length >= 5) return true;
-    }
     return false;
   }
 
@@ -2555,15 +2611,19 @@
       opts && typeof opts.useVertical === "boolean"
         ? opts.useVertical
         : decideBoxVertical(box, text, dir, false);
+    let vFit = opts && opts.precomputedFit ? opts.precomputedFit : null;
     if (useVertical) {
-      const [, , bw, bh] = (opts && opts.textRect) || box.bounding;
-      const maxSzCap = (opts && opts.maxFontSize) || MAX_FONT_SIZE;
-      const fontFamily = (opts && opts.fontFamily) || FONT_PRESETS.default;
-      const vFit = measureVerticalFit(ctx, text, bw, bh, maxSzCap, fontFamily);
+      if (!vFit) {
+        const [, , bw, bh] = (opts && opts.textRect) || box.bounding;
+        const maxSzCap = (opts && opts.maxFontSize) || MAX_FONT_SIZE;
+        const fontFamily = (opts && opts.fontFamily) || FONT_PRESETS.default;
+        vFit = measureVerticalFit(ctx, text, bw, bh, maxSzCap, fontFamily);
+      }
       if (isDegenerateSingleRowVertical(vFit)) useVertical = false;
     }
     if (useVertical) {
-      renderVerticalText(ctx, text, box, colors, opts);
+      const verticalOpts = vFit ? Object.assign({}, opts, { precomputedFit: vFit }) : opts;
+      renderVerticalText(ctx, text, box, colors, verticalOpts);
     } else {
       renderHorizontalText(ctx, text, box, colors, align, isRtl, opts);
     }
@@ -2731,11 +2791,14 @@
         if (splitMinSz < Math.max(11, Math.round(fit.bestSz * minRatio))) {
           e.doubleSplit = null;
           e.naturalSz = fit.bestSz;
+          e.initialFit = e.useVertical ? fit : null;
         } else {
           e.naturalSz = splitMinSz;
+          e.doubleSplitFits = pFits;
         }
       } else {
         e.naturalSz = fit.bestSz;
+        e.initialFit = e.useVertical ? fit : null;
       }
       const cleanLen = e.text.replace(/\s+/g, "").length;
       if (!e.box.isExtra && cleanLen >= 4 && cleanLen <= 55) {
@@ -2802,9 +2865,46 @@
           ? [bx, e.textRect[1], Math.max(bw, e.textRect[2] - (bx - e.textRect[0])), e.textRect[3]]
           : e.textRect;
 
-      if (e.doubleSplit) {
-        const sharedCap = Math.min(maxFontSize, e.naturalSz);
-        if (e.doubleSplit.erasePerPart) {
+      e.renderPlan = {
+        maxFontSize,
+        boxAlign,
+        lineHeightRatio,
+        effectiveTextRect,
+      };
+    }
+
+    // 5. 两遍渲染：
+    //    Pass 1：从原始页面未修改快照读取底色/轮廓/纹理，统一完成全部擦除与修复，
+    //            确保后擦除的框绝不会把先画好的中文译文镜像进纹理，也不会裁掉相邻框的字形；
+    //    Pass 2：在干净底图上统一绘制全部译文，并完整保留 floating_halo / 复杂底描边样式。
+    let origSnapshotCanvas = null;
+    let origCtx = ctx;
+    if (
+      typeof document !== "undefined" &&
+      ctx.canvas &&
+      ctx.canvas.width > 0 &&
+      ctx.canvas.height > 0 &&
+      typeof ctx.drawImage === "function"
+    ) {
+      try {
+        const snap = document.createElement("canvas");
+        snap.width = ctx.canvas.width;
+        snap.height = ctx.canvas.height;
+        const sctx = snap.getContext("2d", { willReadFrequently: true });
+        if (sctx) {
+          sctx.drawImage(ctx.canvas, 0, 0);
+          origSnapshotCanvas = snap;
+          origCtx = sctx;
+        }
+      } catch (_) {
+        origCtx = ctx;
+      }
+    }
+
+    try {
+      // Pass 1: Erase / inpaint all boxes using unmodified original pixel snapshot
+      for (const e of entries) {
+        if (e.doubleSplit && e.doubleSplit.erasePerPart) {
           for (const pt of e.doubleSplit.parts) {
             const ptColors = pt.colors || e.colors;
             const [px, py, pw, ph] = pt.rect;
@@ -2812,33 +2912,69 @@
             ctx.fillStyle = ptColors.primary || "#ffffff";
             ctx.fillRect(px + 1, py + 1, Math.max(1, pw - 2), Math.max(1, ph - 2));
             ctx.restore();
-            renderVerticalText(ctx, pt.text, { ...e.box, bounding: pt.rect }, ptColors, {
-              textRect: pt.rect,
-              maxFontSize: sharedCap,
-              fontFamily,
-              skipBgErase: true,
+          }
+          e.bgStyle = false;
+        } else {
+          e.bgStyle = drawBoxBackground(ctx, e.box, e.colors, origCtx);
+        }
+      }
+
+      // Pass 2: Render all text on top of clean erased backgrounds
+      for (const e of entries) {
+        const { maxFontSize, boxAlign, lineHeightRatio, effectiveTextRect } = e.renderPlan;
+        if (e.doubleSplit) {
+          const sharedCap = Math.min(maxFontSize, e.naturalSz);
+          if (e.doubleSplit.erasePerPart) {
+            e.doubleSplit.parts.forEach((pt, pIdx) => {
+              const ptColors = pt.colors || e.colors;
+              const pFit = e.doubleSplitFits && e.doubleSplitFits[pIdx];
+              const reuseFit = pFit && sharedCap >= pFit.bestSz ? pFit : null;
+              renderVerticalText(ctx, pt.text, { ...e.box, bounding: pt.rect }, ptColors, {
+                textRect: pt.rect,
+                maxFontSize: sharedCap,
+                fontFamily,
+                skipBgErase: true,
+                bgStyle: false,
+                precomputedFit: reuseFit,
+              });
+            });
+          } else {
+            e.doubleSplit.parts.forEach((pt, pIdx) => {
+              const pFit = e.doubleSplitFits && e.doubleSplitFits[pIdx];
+              const reuseFit = pFit && sharedCap >= pFit.bestSz ? pFit : null;
+              renderVerticalText(ctx, pt.text, e.box, e.colors, {
+                textRect: pt.rect,
+                maxFontSize: sharedCap,
+                fontFamily,
+                skipBgErase: true,
+                bgStyle: e.bgStyle,
+                precomputedFit: reuseFit,
+              });
             });
           }
         } else {
-          drawBoxBackground(ctx, e.box, e.colors);
-          for (const pt of e.doubleSplit.parts) {
-            renderVerticalText(ctx, pt.text, e.box, e.colors, {
-              textRect: pt.rect,
-              maxFontSize: sharedCap,
-              fontFamily,
-              skipBgErase: true,
-            });
-          }
+          const canReuseVerticalFit =
+            e.useVertical &&
+            e.initialFit &&
+            effectiveTextRect === e.textRect &&
+            maxFontSize >= e.initialFit.bestSz;
+          renderBoxText(ctx, e.text, e.box, e.colors, boxAlign, isRtl, dir, {
+            useVertical: e.useVertical,
+            textRect: effectiveTextRect,
+            maxFontSize,
+            fontFamily,
+            lineHeightRatio,
+            valign: e.isWideProse ? "top" : "middle",
+            skipBgErase: true,
+            bgStyle: e.bgStyle,
+            precomputedFit: canReuseVerticalFit ? e.initialFit : null,
+          });
         }
-      } else {
-        renderBoxText(ctx, e.text, e.box, e.colors, boxAlign, isRtl, dir, {
-          useVertical: e.useVertical,
-          textRect: effectiveTextRect,
-          maxFontSize,
-          fontFamily,
-          lineHeightRatio,
-          valign: e.isWideProse ? "top" : "middle",
-        });
+      }
+    } finally {
+      if (origSnapshotCanvas) {
+        origSnapshotCanvas.width = 0;
+        origSnapshotCanvas.height = 0;
       }
     }
   }
@@ -3015,7 +3151,13 @@
     });
   }
 
-  bindAltOriginalPeek();
+  const isExtensionDocument =
+    typeof global.location === "object" &&
+    global.location !== null &&
+    /^(?:chrome-extension|moz-extension):$/i.test(String(global.location.protocol || ""));
+  if (!isExtensionDocument) {
+    bindAltOriginalPeek();
+  }
 
   global.BYOKMangaRenderer = {
     FONT_PRESETS,
@@ -3027,6 +3169,11 @@
     renderHorizontalText,
     breakTextIntoVerticalColumns,
     breakTextIntoHorizontalLines,
+    measureVerticalFit,
+    measureHorizontalFit,
+    isTateChuYokoToken,
+    isSidewaysVerticalToken,
+    isMultiLineChatOrList,
     eraseSolidBubbleContourAware,
     detectAndSplitColoredTwinBars,
     inpaintBoxBilinearEdge,

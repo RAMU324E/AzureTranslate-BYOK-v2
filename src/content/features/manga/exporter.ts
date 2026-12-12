@@ -219,11 +219,103 @@ export function buildTranslatedMangaZip(
   });
 }
 
+export const MAX_SAFE_CANVAS_DIM = 16_384;
+
+/**
+ * Parse pixel dimensions from a baseline RGB JPEG (SOF0, 8-bit, 3 components)
+ * so already-baseline JPEG pages can be embedded directly into PDF /DCTDecode without re-encoding.
+ * Returns null for progressive (SOF2), grayscale/CMYK, or malformed JPEGs.
+ */
+export function parseBaselineJpegDimensions(
+  bytes: Uint8Array,
+): { width: number; height: number } | null {
+  if (bytes.length < 14 || bytes[0] !== 0xff || bytes[1] !== 0xd8) {
+    return null;
+  }
+  // Verify complete JPEG ending with EOI (0xFF 0xD9), allowing trailing zero/whitespace padding
+  let end = bytes.length;
+  while (
+    end > 2 &&
+    (bytes[end - 1] === 0x00 ||
+      bytes[end - 1] === 0x20 ||
+      bytes[end - 1] === 0x0a ||
+      bytes[end - 1] === 0x0d ||
+      bytes[end - 1] === 0x09)
+  ) {
+    end--;
+  }
+  if (end < 14 || bytes[end - 2] !== 0xff || bytes[end - 1] !== 0xd9) {
+    return null;
+  }
+
+  let offset = 2;
+  while (offset + 1 < end) {
+    if (bytes[offset] !== 0xff) return null;
+    while (offset < end && bytes[offset] === 0xff) {
+      offset++;
+    }
+    if (offset >= end) return null;
+    const marker = bytes[offset++]!;
+    if (marker === 0x00) return null;
+    if (marker === 0xd9 || marker === 0xda) break; // EOI or SOS
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue; // standalone markers
+    if (offset + 1 >= end) return null;
+    const segLen = (bytes[offset]! << 8) | bytes[offset + 1]!;
+    if (segLen < 2 || offset + segLen > end) return null;
+
+    if (marker === 0xc0) {
+      // SOF0: Baseline DCT (2-byte len + precision + height + width + components + 3 bytes/component)
+      if (segLen < 8) return null;
+      const precision = bytes[offset + 2]!;
+      const height = (bytes[offset + 3]! << 8) | bytes[offset + 4]!;
+      const width = (bytes[offset + 5]! << 8) | bytes[offset + 6]!;
+      const components = bytes[offset + 7]!;
+      if (
+        precision !== 8 ||
+        components !== 3 ||
+        segLen < 8 + 3 * components ||
+        width < 1 ||
+        height < 1
+      ) {
+        return null;
+      }
+      return { width, height };
+    }
+    // Reject progressive / non-baseline SOF frames so caller re-encodes via canvas
+    if (
+      marker >= 0xc1 &&
+      marker <= 0xcf &&
+      marker !== 0xc4 &&
+      marker !== 0xc8 &&
+      marker !== 0xcc
+    ) {
+      return null;
+    }
+    offset += segLen;
+  }
+  return null;
+}
+
 /** Convert an image data URL into baseline JPEG bytes + natural pixel dimensions via canvas. */
 export async function convertDataUrlToJpeg(
   dataUrl: string,
   quality = 0.92,
 ): Promise<JpegPageData> {
+  // Fast path: skip canvas decode & re-encode if already a valid 8-bit RGB baseline JPEG
+  if (/^data:image\/jpe?g\b/i.test(dataUrl.trim())) {
+    try {
+      const { mime, bytes } = decodeDataUrlBytes(dataUrl);
+      if (mime === "image/jpeg" || mime === "image/jpg") {
+        const dims = parseBaselineJpegDimensions(bytes);
+        if (dims) {
+          return { jpegBytes: bytes, width: dims.width, height: dims.height };
+        }
+      }
+    } catch {
+      // fall through to canvas re-encode
+    }
+  }
+
   const img = new Image();
   img.decoding = "sync";
   await new Promise<void>((resolve, reject) => {
@@ -238,9 +330,17 @@ export async function convertDataUrlToJpeg(
     throw new Error("Decoded image has invalid dimensions");
   }
 
+  let targetW = width;
+  let targetH = height;
+  if (targetW > MAX_SAFE_CANVAS_DIM || targetH > MAX_SAFE_CANVAS_DIM) {
+    const scale = MAX_SAFE_CANVAS_DIM / Math.max(targetW, targetH);
+    targetW = Math.max(1, Math.round(targetW * scale));
+    targetH = Math.max(1, Math.round(targetH * scale));
+  }
+
   const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
+  canvas.width = targetW;
+  canvas.height = targetH;
   let jpegDataUrl = "";
   try {
     const ctx = canvas.getContext("2d");
@@ -249,8 +349,8 @@ export async function convertDataUrlToJpeg(
     }
     // Fill white behind transparent PNG/WebP before JPEG encoding
     ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, width, height);
-    ctx.drawImage(img, 0, 0, width, height);
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, 0, 0, targetW, targetH);
     jpegDataUrl = canvas.toDataURL("image/jpeg", quality);
   } finally {
     canvas.width = 0;
@@ -266,7 +366,7 @@ export async function convertDataUrlToJpeg(
   ) {
     throw new Error("Canvas failed to encode JPEG image");
   }
-  return { jpegBytes: bytes, width, height };
+  return { jpegBytes: bytes, width: targetW, height: targetH };
 }
 
 const PDF_DEFAULT_WIDTH_PT = 595;

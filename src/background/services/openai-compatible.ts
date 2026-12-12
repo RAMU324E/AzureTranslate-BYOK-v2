@@ -99,8 +99,41 @@ export function buildYamlBatch(texts: readonly string[]): string {
     .join("\n");
 }
 
+function stripInlineYamlComment(value: string): string {
+  let inSingle = false;
+  let inDouble = false;
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i];
+    if (ch === "\\" && inDouble) {
+      i += 1;
+      continue;
+    }
+    if (ch === "'" && !inDouble) {
+      if (inSingle && value[i + 1] === "'") {
+        i += 1;
+        continue;
+      }
+      inSingle = !inSingle;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      continue;
+    }
+    if (
+      ch === "#" &&
+      !inSingle &&
+      !inDouble &&
+      (i === 0 || /\s/.test(value[i - 1]))
+    ) {
+      return value.slice(0, i).trimEnd();
+    }
+  }
+  return value;
+}
+
 function parseInlineValue(value: string): string {
-  const trimmed = value.trim();
+  const trimmed = stripInlineYamlComment(value).trim();
   if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
     try {
       const parsed: unknown = JSON.parse(trimmed);
@@ -132,7 +165,7 @@ export function parseYamlBatch(content: string): Map<number, string> {
   const items: Array<{ id: number; body: string[] }> = [];
 
   for (const line of lines) {
-    const item = line.match(/^\s*-\s*id\s*:\s*["']?(\d+)["']?\s*$/i);
+    const item = line.match(/^\s*-\s*id\s*:\s*["']?(\d+)["']?\s*(?:#.*)?$/i);
     if (item) {
       items.push({ id: Number(item[1]), body: [] });
     } else if (items.length) {
@@ -147,9 +180,24 @@ export function parseYamlBatch(content: string): Map<number, string> {
 
     const match = item.body[textLine]?.match(/^\s*text\s*:\s*(.*)$/i);
     if (!match) continue;
-    const marker = match[1].trim();
+    const marker = stripInlineYamlComment(match[1]).trim();
     if (/^[>|][+-]?$/.test(marker)) {
-      const block = stripIndent(item.body.slice(textLine + 1));
+      const textIndent = item.body[textLine]?.match(/^\s*/)?.[0].length ?? 0;
+      const rawBlock = item.body.slice(textLine + 1);
+      while (rawBlock.length) {
+        const tail = rawBlock.at(-1) ?? "";
+        if (!tail.trim()) {
+          rawBlock.pop();
+          continue;
+        }
+        const tailIndent = tail.match(/^\s*/)?.[0].length ?? 0;
+        if (tailIndent <= textIndent && tail.trimStart().startsWith("#")) {
+          rawBlock.pop();
+          continue;
+        }
+        break;
+      }
+      const block = stripIndent(rawBlock);
       parsed.set(
         item.id,
         marker.startsWith(">")
@@ -159,7 +207,15 @@ export function parseYamlBatch(content: string): Map<number, string> {
       continue;
     }
 
-    const continuation = stripIndent(item.body.slice(textLine + 1));
+    const rawContinuation = item.body.slice(textLine + 1);
+    while (
+      rawContinuation.length &&
+      (!rawContinuation.at(-1)?.trim() ||
+        /^\s*#/.test(rawContinuation.at(-1) ?? ""))
+    ) {
+      rawContinuation.pop();
+    }
+    const continuation = stripIndent(rawContinuation);
     const first = parseInlineValue(marker);
     parsed.set(
       item.id,
@@ -192,7 +248,32 @@ export function isOpenAiReasoningModel(model: string): boolean {
 }
 
 function isOfficialOpenAiUrl(url: string): boolean {
-  return /\/\/api\.openai\.com(?:\/|:|$)/i.test(url);
+  try {
+    return new URL(url).hostname.toLowerCase() === "api.openai.com";
+  } catch {
+    return false;
+  }
+}
+
+function mapOpenAiReasoningEffort(
+  effort?: ReasoningEffort,
+): Exclude<ReasoningEffort, "default" | "max"> | undefined {
+  if (!effort || effort === "default") return undefined;
+  return effort === "max" ? "high" : effort;
+}
+
+function shouldRetryOpenAiParam400(bodyText: string): boolean {
+  if (!bodyText.trim()) return true;
+  if (
+    /context_length_exceeded|maximum context length|model_not_found|does not exist|insufficient_quota|content_policy_violation|content_filter/i.test(
+      bodyText,
+    )
+  ) {
+    return false;
+  }
+  return /reasoning|temperature|max_completion_tokens|max_tokens|unsupported|unknown|unrecognized|not supported|extra_forbidden|unexpected|param/i.test(
+    bodyText,
+  );
 }
 
 /** OpenAI-compatible chat-completions adapter. */
@@ -260,6 +341,7 @@ export class OpenAICompatibleService extends BaseService {
     const allowTemperature =
       this.temperature !== undefined &&
       (!isReasoning || this.temperature === 1);
+    const mappedEffort = mapOpenAiReasoningEffort(this.reasoningEffort);
     return {
       model: this.model,
       messages,
@@ -270,9 +352,7 @@ export class OpenAICompatibleService extends BaseService {
           ? { max_completion_tokens: this.maxTokens }
           : { max_tokens: this.maxTokens }
         : {}),
-      ...(this.reasoningEffort && this.reasoningEffort !== "default"
-        ? { reasoning_effort: this.reasoningEffort }
-        : {}),
+      ...(mappedEffort ? { reasoning_effort: mappedEffort } : {}),
     };
   }
 
@@ -296,24 +376,26 @@ export class OpenAICompatibleService extends BaseService {
         "temperature" in body ||
         "max_completion_tokens" in body)
     ) {
-      const fallbackBody: Record<string, unknown> = { ...body };
-      delete fallbackBody.reasoning_effort;
-      delete fallbackBody.temperature;
-      if (
-        "max_completion_tokens" in fallbackBody &&
-        !("reasoning_effort" in body) &&
-        !isOfficialOpenAiUrl(url)
-      ) {
-        fallbackBody.max_tokens = fallbackBody.max_completion_tokens;
-        delete fallbackBody.max_completion_tokens;
+      const errBody = await response.clone().text().catch(() => "");
+      if (shouldRetryOpenAiParam400(errBody)) {
+        const fallbackBody: Record<string, unknown> = { ...body };
+        delete fallbackBody.reasoning_effort;
+        delete fallbackBody.temperature;
+        if (
+          "max_completion_tokens" in fallbackBody &&
+          (!isOfficialOpenAiUrl(url) || /max_completion_tokens/i.test(errBody))
+        ) {
+          fallbackBody.max_tokens = fallbackBody.max_completion_tokens;
+          delete fallbackBody.max_completion_tokens;
+        }
+        response = await fetchWithTimeout(
+          url,
+          { method: "POST", headers, body: JSON.stringify(fallbackBody) },
+          signal,
+          this.timeoutMs,
+          this.id,
+        );
       }
-      response = await fetchWithTimeout(
-        url,
-        { method: "POST", headers, body: JSON.stringify(fallbackBody) },
-        signal,
-        this.timeoutMs,
-        this.id,
-      );
     }
     if (!response.ok) throw await responseError(response, this.id);
     return response;
@@ -352,11 +434,20 @@ export class OpenAICompatibleService extends BaseService {
           (event) => {
             try {
               const chunk = JSON.parse(event) as {
+                error?: { message?: string };
                 choices?: Array<{ delta?: { content?: unknown } }>;
               };
+              if (chunk.error) {
+                throw new TranslateError(
+                  "network",
+                  chunk.error.message || "OpenAI stream returned an error.",
+                  { serviceId: this.id, retryable: false },
+                );
+              }
               const delta = chunk.choices?.[0]?.delta?.content;
               return typeof delta === "string" ? delta : undefined;
             } catch (error) {
+              if (error instanceof TranslateError) throw error;
               throw new TranslateError(
                 "parse",
                 "OpenAI stream returned invalid JSON.",
@@ -364,7 +455,7 @@ export class OpenAICompatibleService extends BaseService {
               );
             }
           },
-          options,
+          { ...options, signal, idleTimeoutMs: this.timeoutMs },
         )
       : ((await parseJsonResponse(response, this.id)) as OpenAIResponse)
           .choices?.[0]?.message?.content;
@@ -438,11 +529,20 @@ export class OpenAICompatibleService extends BaseService {
         (event) => {
           try {
             const chunk = JSON.parse(event) as {
+              error?: { message?: string };
               choices?: Array<{ delta?: { content?: unknown } }>;
             };
+            if (chunk.error) {
+              throw new TranslateError(
+                "network",
+                chunk.error.message || "OpenAI stream returned an error.",
+                { serviceId: this.id, retryable: false },
+              );
+            }
             const delta = chunk.choices?.[0]?.delta?.content;
             return typeof delta === "string" ? delta : undefined;
           } catch (error) {
+            if (error instanceof TranslateError) throw error;
             throw new TranslateError(
               "parse",
               "OpenAI stream returned invalid JSON.",
@@ -454,7 +554,7 @@ export class OpenAICompatibleService extends BaseService {
             );
           }
         },
-        options,
+        { ...options, signal, idleTimeoutMs: this.timeoutMs },
       );
     } else {
       data = (await parseJsonResponse(response, this.id)) as OpenAIResponse;

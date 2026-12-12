@@ -104,40 +104,35 @@ describe("translation service metadata", () => {
     );
   });
 
-  it("places static rules, styleGuide, and glossary before per-page title/summary for cross-page prefix caching", () => {
+  it("keeps static rules, styleGuide, and glossary in system prompt and moves per-page title/summary to user prompt for cross-page prefix caching", () => {
     for (const variant of ["default", "subtitle", "selection"] as const) {
-      const pageA = renderPromptTemplate(
-        DEFAULT_PROMPTS[variant].system,
-        {
-          texts: ["hello"],
-          from: "en",
-          to: "zh-CN",
-          promptPreset: "tech",
-          glossary: [{ k: "LLM", v: "大语言模型" }],
-          context: { title: "Page A Title", summary: "Page A Summary" },
-        },
-        "",
-      );
-      const pageB = renderPromptTemplate(
-        DEFAULT_PROMPTS[variant].system,
-        {
-          texts: ["world"],
-          from: "en",
-          to: "zh-CN",
-          promptPreset: "tech",
-          glossary: [{ k: "LLM", v: "大语言模型" }],
-          context: { title: "Different Page B", summary: "Completely new URL" },
-        },
-        "",
-      );
+      const reqA = {
+        texts: ["hello"],
+        from: "en" as const,
+        to: "zh-CN" as const,
+        promptPreset: "tech" as const,
+        glossary: [{ k: "LLM", v: "大语言模型" }],
+        context: { title: "Page A Title", summary: "Page A Summary" },
+      };
+      const reqB = {
+        texts: ["world"],
+        from: "en" as const,
+        to: "zh-CN" as const,
+        promptPreset: "tech" as const,
+        glossary: [{ k: "LLM", v: "大语言模型" }],
+        context: { title: "Different Page B", summary: "Completely new URL" },
+      };
 
-      const titleMarker =
-        variant === "subtitle" ? "Video title:" : "Page title:";
-      const glossaryIdx = pageA.indexOf("Required terminology:\nLLM: 大语言模型");
-      const titleIdx = pageA.indexOf(titleMarker);
-      expect(glossaryIdx).toBeGreaterThan(0);
-      expect(titleIdx).toBeGreaterThan(glossaryIdx);
-      expect(pageA.slice(0, titleIdx)).toBe(pageB.slice(0, titleIdx));
+      const sysA = renderPromptTemplate(DEFAULT_PROMPTS[variant].system, reqA, "");
+      const sysB = renderPromptTemplate(DEFAULT_PROMPTS[variant].system, reqB, "");
+      const userA = renderPromptTemplate(DEFAULT_PROMPTS[variant].user, reqA, "- id: 1\n  text: hello");
+
+      expect(sysA).toContain("Required terminology:\nLLM: 大语言模型");
+      expect(sysA).toBe(sysB);
+      expect(sysA).not.toContain("Page A Title");
+      expect(sysA).not.toContain("Page A Summary");
+      expect(userA).toContain("Page A Title");
+      expect(userA).toContain("Page A Summary");
     }
   });
 

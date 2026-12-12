@@ -15,10 +15,7 @@ import type {
   ServiceConfig,
   ServiceKind,
 } from "../../shared/types";
-
-export type ConfigImportResult =
-  | { ok: true; config: KConfig }
-  | { ok: false; reason: "invalid-json" | "invalid-schema" };
+import { t } from "./i18n";
 
 export interface ImportedConfigResult {
   patch: Partial<Config>;
@@ -27,6 +24,108 @@ export interface ImportedConfigResult {
   v1SubtitlePatch?: Partial<Config["subtitle"]>;
   sourceFormat: "v2" | "v1";
   summary: string;
+}
+
+const SENSITIVE_HEADER_NAMES = new Set<string>([
+  "authorization",
+  "x-authorization",
+  "proxy-authorization",
+  "x-api-key",
+  "api-key",
+  "x-goog-api-key",
+  "cookie",
+  "set-cookie",
+  "token",
+]);
+
+const SENSITIVE_QUERY_KEYS = new Set<string>([
+  "key",
+  "api_key",
+  "apikey",
+  "token",
+  "access_token",
+]);
+
+function isSensitiveHeaderName(name: string): boolean {
+  return SENSITIVE_HEADER_NAMES.has(name.trim().toLowerCase());
+}
+
+function redactSensitiveHeaders(
+  headers: Record<string, string> | undefined,
+): Record<string, string> | undefined {
+  if (!headers) return undefined;
+  const kept: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (!isSensitiveHeaderName(key)) {
+      kept[key] = value;
+    }
+  }
+  return Object.keys(kept).length > 0 ? kept : undefined;
+}
+
+function redactSensitiveUrlQuery(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || !trimmed.includes("?")) return rawUrl;
+  try {
+    const parsed = new URL(trimmed);
+    let changed = false;
+    for (const key of Array.from(parsed.searchParams.keys())) {
+      if (SENSITIVE_QUERY_KEYS.has(key.toLowerCase())) {
+        parsed.searchParams.delete(key);
+        changed = true;
+      }
+    }
+    if (!changed) return rawUrl;
+    return parsed.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+function mergeServicePreservingCredentials(
+  existing: ServiceConfig | undefined,
+  incoming: ServiceConfig,
+): ServiceConfig {
+  if (!existing) return incoming;
+  const merged: ServiceConfig = { ...incoming };
+  if (!merged.apiKey?.trim() && existing.apiKey?.trim()) {
+    merged.apiKey = existing.apiKey;
+  }
+  if (!merged.secret?.trim() && existing.secret?.trim()) {
+    merged.secret = existing.secret;
+  }
+  if (existing.headers) {
+    const incomingHeaders = merged.headers ? { ...merged.headers } : {};
+    const incomingLowerKeys = new Set(
+      Object.entries(incomingHeaders)
+        .filter(([, val]) => typeof val === "string" && val.trim().length > 0)
+        .map(([key]) => key.trim().toLowerCase()),
+    );
+    let restoredHeader = false;
+    for (const [key, value] of Object.entries(existing.headers)) {
+      if (
+        isSensitiveHeaderName(key) &&
+        typeof value === "string" &&
+        value.trim().length > 0 &&
+        !incomingLowerKeys.has(key.trim().toLowerCase())
+      ) {
+        incomingHeaders[key] = value;
+        restoredHeader = true;
+      }
+    }
+    if (restoredHeader) {
+      merged.headers = incomingHeaders;
+    }
+  }
+  if (
+    existing.baseUrl &&
+    merged.baseUrl &&
+    existing.baseUrl !== merged.baseUrl &&
+    redactSensitiveUrlQuery(existing.baseUrl) === merged.baseUrl
+  ) {
+    merged.baseUrl = existing.baseUrl;
+  }
+  return merged;
 }
 
 const RECOGNIZED_V2_KEYS = new Set<string>([
@@ -370,30 +469,114 @@ export function serializeConfig(
       if (redactApiKeys) {
         delete copy.apiKey;
         delete copy.secret;
+        if (isRecord(copy.headers)) {
+          const filtered = redactSensitiveHeaders(
+            copy.headers as Record<string, string>,
+          );
+          if (filtered) {
+            copy.headers = filtered;
+          } else {
+            delete copy.headers;
+          }
+        }
+        if (typeof copy.baseUrl === "string") {
+          copy.baseUrl = redactSensitiveUrlQuery(copy.baseUrl);
+        }
       }
       return [id, copy];
     }),
   );
   const subtitle =
     redactApiKeys && config.subtitle
-      ? { ...config.subtitle, asrApiKey: "" }
+      ? {
+          ...config.subtitle,
+          asrApiKey: "",
+          ...(typeof config.subtitle.asrApiUrl === "string"
+            ? { asrApiUrl: redactSensitiveUrlQuery(config.subtitle.asrApiUrl) }
+            : {}),
+        }
       : config.subtitle;
   return JSON.stringify({ ...config, services, subtitle }, null, 2);
 }
 
-export function parseConfigImport(text: string): ConfigImportResult {
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return { ok: false, reason: "invalid-json" };
+/**
+ * Merge a parsed v1 or v2 import into the user's current config while preserving
+ * existing saved API keys, secrets, auth headers, and query-param credentials
+ * whenever the imported backup has them redacted/empty.
+ */
+export function mergeImportedConfig(
+  current: Config,
+  imported: ImportedConfigResult,
+): Partial<Config> {
+  const { version: _version, ...patch } = imported.patch as Partial<KConfig>;
+  void _version;
+
+  if (imported.sourceFormat === "v1") {
+    const mergedServices = patch.services
+      ? {
+          ...current.services,
+          ...Object.fromEntries(
+            Object.entries(patch.services).map(([id, svc]) => [
+              id,
+              mergeServicePreservingCredentials(current.services[id], svc),
+            ]),
+          ),
+        }
+      : current.services;
+    const mergedSubtitle = imported.v1SubtitlePatch
+      ? {
+          ...current.subtitle,
+          ...imported.v1SubtitlePatch,
+          asrApiKey:
+            imported.v1SubtitlePatch.asrApiKey?.trim()
+              ? imported.v1SubtitlePatch.asrApiKey
+              : current.subtitle.asrApiKey,
+        }
+      : current.subtitle;
+    return {
+      ...patch,
+      services: mergedServices,
+      manga: imported.v1MangaPatch
+        ? { ...current.manga, ...imported.v1MangaPatch }
+        : current.manga,
+      subtitle: mergedSubtitle,
+    };
   }
 
-  try {
-    return { ok: true, config: migrateConfig(value) };
-  } catch {
-    return { ok: false, reason: "invalid-schema" };
+  const mergedServices = patch.services
+    ? Object.fromEntries(
+        Object.entries(patch.services).map(([id, svc]) => [
+          id,
+          mergeServicePreservingCredentials(current.services[id], svc),
+        ]),
+      )
+    : undefined;
+
+  let mergedSubtitle = patch.subtitle;
+  if (mergedSubtitle && current.subtitle) {
+    const preserveAsrKey =
+      !mergedSubtitle.asrApiKey?.trim() &&
+      Boolean(current.subtitle.asrApiKey?.trim());
+    const preserveAsrUrl =
+      Boolean(current.subtitle.asrApiUrl) &&
+      Boolean(mergedSubtitle.asrApiUrl) &&
+      current.subtitle.asrApiUrl !== mergedSubtitle.asrApiUrl &&
+      redactSensitiveUrlQuery(current.subtitle.asrApiUrl) ===
+        mergedSubtitle.asrApiUrl;
+    if (preserveAsrKey || preserveAsrUrl) {
+      mergedSubtitle = {
+        ...mergedSubtitle,
+        ...(preserveAsrKey ? { asrApiKey: current.subtitle.asrApiKey } : {}),
+        ...(preserveAsrUrl ? { asrApiUrl: current.subtitle.asrApiUrl } : {}),
+      };
+    }
   }
+
+  return {
+    ...patch,
+    ...(mergedServices ? { services: mergedServices } : {}),
+    ...(mergedSubtitle ? { subtitle: mergedSubtitle } : {}),
+  };
 }
 
 /**
@@ -405,10 +588,10 @@ export function parseImportedConfig(raw: string): ImportedConfigResult {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new Error("无效的 JSON 配置文件");
+    throw new Error(t("configTransfer.invalidJson"));
   }
   if (!isRecord(parsed)) {
-    throw new Error("配置文件必须是 JSON 对象");
+    throw new Error(t("configTransfer.mustBeObject"));
   }
 
   if (isV2Payload(parsed)) {
@@ -421,15 +604,21 @@ export function parseImportedConfig(raw: string): ImportedConfigResult {
     const enabledCount = Object.values(migrated.services).filter(
       (svc) => svc.enabled,
     ).length;
-    const sections = [`${enabledCount} 个已启用翻译服务`];
-    if (migrated.manga?.customSites) sections.push("漫画站点");
+    const sections = [
+      t("configTransfer.enabledServices", { count: enabledCount }),
+    ];
+    if (migrated.manga?.customSites) {
+      sections.push(t("configTransfer.sectionMangaSites"));
+    }
     if (migrated.subtitle?.asrApiKey || migrated.subtitle?.asrApiUrl) {
-      sections.push("ASR 设置");
+      sections.push(t("configTransfer.sectionAsr"));
     }
     return {
       patch,
       sourceFormat: "v2",
-      summary: `已导入 v2 配置：${sections.join("、")}`,
+      summary: t("configTransfer.v2SummaryWithSections", {
+        sections: sections.join(t("configTransfer.listSeparator")),
+      }),
     };
   }
 
@@ -438,7 +627,7 @@ export function parseImportedConfig(raw: string): ImportedConfigResult {
       RECOGNIZED_V2_KEYS.has(key),
     );
     if (!hasRecognizedKey) {
-      throw new Error("未识别的配置格式");
+      throw new Error(t("configTransfer.unrecognizedFormat"));
     }
     // Attempt v2 schema validation for minimal partial v2 objects (e.g. targetLanguage / theme)
     const migrated = migrateConfig(parsed);
@@ -449,7 +638,7 @@ export function parseImportedConfig(raw: string): ImportedConfigResult {
         services: stripOAuthFields(migrated.services),
       },
       sourceFormat: "v2",
-      summary: "已导入 v2 配置",
+      summary: t("configTransfer.v2Summary"),
     };
   }
 
@@ -533,13 +722,16 @@ export function parseImportedConfig(raw: string): ImportedConfigResult {
       importedServices[mapped.id] = nextService;
       importedAnyService = true;
 
-      if (mapped.id === "deepseek") serviceSummaryLabels.add("DeepSeek 服务");
-      else if (mapped.kind === "claude") serviceSummaryLabels.add("Claude 服务");
-      else if (mapped.kind === "gemini") serviceSummaryLabels.add("Gemini 服务");
-      else if (mapped.kind === "openai-compatible") {
-        serviceSummaryLabels.add("OpenAI 兼容服务");
+      if (mapped.id === "deepseek") {
+        serviceSummaryLabels.add(t("configTransfer.serviceDeepSeek"));
+      } else if (mapped.kind === "claude") {
+        serviceSummaryLabels.add(t("configTransfer.serviceClaude"));
+      } else if (mapped.kind === "gemini") {
+        serviceSummaryLabels.add(t("configTransfer.serviceGemini"));
+      } else if (mapped.kind === "openai-compatible") {
+        serviceSummaryLabels.add(t("configTransfer.serviceOpenAICompat"));
       } else {
-        serviceSummaryLabels.add("翻译服务");
+        serviceSummaryLabels.add(t("configTransfer.serviceGeneric"));
       }
     }
   }
@@ -603,7 +795,7 @@ export function parseImportedConfig(raw: string): ImportedConfigResult {
     patch.uiTheme = root.uiTheme;
   }
   if (preferenceImported.length) {
-    summaryParts.push("翻译偏好");
+    summaryParts.push(t("configTransfer.sectionPreferences"));
   }
 
   // 3. Manga settings
@@ -728,11 +920,13 @@ export function parseImportedConfig(raw: string): ImportedConfigResult {
       ...DEFAULT_MANGA_CONFIG,
       ...mangaPatch,
     };
-    if (mangaPatch.customSites) summaryParts.push("漫画站点");
+    if (mangaPatch.customSites) {
+      summaryParts.push(t("configTransfer.sectionMangaSites"));
+    }
     if (
       Object.keys(mangaPatch).some((key) => key !== "customSites")
     ) {
-      summaryParts.push("漫画设置");
+      summaryParts.push(t("configTransfer.sectionMangaSettings"));
     }
   }
 
@@ -757,15 +951,36 @@ export function parseImportedConfig(raw: string): ImportedConfigResult {
     return undefined;
   };
 
+  const pickAsrBool = (...keys: string[]): boolean | undefined => {
+    for (let i = subtitleSources.length - 1; i >= 0; i -= 1) {
+      const source = subtitleSources[i]!;
+      for (const key of keys) {
+        if (typeof source[key] === "boolean") return source[key] as boolean;
+      }
+    }
+    return undefined;
+  };
+
+  const asrEnabledExplicit = pickAsrBool("byokAsrEnabled", "asrEnabled");
   const asrApiUrl = pickAsr("byokAsrApiUrl", "asrApiUrl");
   const asrApiKey = pickAsr("byokAsrApiKey", "asrApiKey");
   const asrModel = pickAsr("byokAsrModel", "asrModel");
   const asrLanguage = pickAsr("byokAsrLanguage", "asrLanguage");
 
   let v1SubtitlePatch: Partial<Config["subtitle"]> | undefined;
-  if (asrApiUrl || asrApiKey || asrModel || asrLanguage) {
+  if (
+    asrEnabledExplicit !== undefined ||
+    asrApiUrl ||
+    asrApiKey ||
+    asrModel ||
+    asrLanguage
+  ) {
     v1SubtitlePatch = {
-      asrEnabled: true,
+      ...(asrEnabledExplicit !== undefined
+        ? { asrEnabled: asrEnabledExplicit }
+        : asrApiUrl || asrApiKey
+          ? { asrEnabled: true }
+          : {}),
       ...(asrApiUrl ? { asrApiUrl } : {}),
       ...(asrApiKey ? { asrApiKey } : {}),
       ...(asrModel ? { asrModel } : {}),
@@ -775,7 +990,7 @@ export function parseImportedConfig(raw: string): ImportedConfigResult {
       ...DEFAULT_SUBTITLE_CONFIG,
       ...v1SubtitlePatch,
     };
-    summaryParts.push("ASR 设置");
+    summaryParts.push(t("configTransfer.sectionAsr"));
   }
 
   // 5. Always / Never translate sites & glossaries
@@ -791,13 +1006,13 @@ export function parseImportedConfig(raw: string): ImportedConfigResult {
   if (alwaysSites) patch.alwaysTranslateSites = alwaysSites;
   if (neverSites) patch.neverTranslateSites = neverSites;
   if (alwaysSites || neverSites) {
-    summaryParts.push("站点规则");
+    summaryParts.push(t("configTransfer.sectionSiteRules"));
   }
 
   const glossaries = parseGlossaries(root.glossaries ?? root.customTerms);
   if (glossaries) {
     patch.glossaries = glossaries;
-    summaryParts.push("术语表");
+    summaryParts.push(t("configTransfer.sectionGlossary"));
   }
 
   // Validate merged result through migrateConfig so downstream saveConfig never fails
@@ -811,8 +1026,10 @@ export function parseImportedConfig(raw: string): ImportedConfigResult {
 
   const uniqueSummary = Array.from(new Set(summaryParts));
   const summary = uniqueSummary.length
-    ? `已导入 v1 配置：${uniqueSummary.join("、")}`
-    : "已导入 v1 配置";
+    ? t("configTransfer.v1SummaryWithSections", {
+        sections: uniqueSummary.join(t("configTransfer.listSeparator")),
+      })
+    : t("configTransfer.v1Summary");
 
   return {
     patch,

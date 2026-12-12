@@ -481,7 +481,7 @@ describe("v2 manga-vision cross-page prefix caching and Big-3 wire compatibility
       }>;
       expect(msgsP1[0].role).toBe("system");
       expect(msgsP1[0].content).toBe(msgsP2[0].content);
-      expect(openAiBodies[0].max_completion_tokens).toBe(65536);
+      expect(openAiBodies[0].max_completion_tokens).toBe(32768);
       expect(openAiBodies[0].max_tokens).toBeUndefined();
       expect(openAiBodies[0].temperature).toBeUndefined();
       expect(openAiBodies[0].reasoning_effort).toBe("medium");

@@ -104,7 +104,8 @@
   }
 
   function isPlaceholderImageSrc(src) {
-    return !src || src.startsWith("/") || PLACEHOLDER_SRC_RE.test(src);
+    const s = String(src || "").trim();
+    return !s || s === "/" || s === "#" || PLACEHOLDER_SRC_RE.test(s);
   }
 
   function getComicLoomsShadowRoot() {
@@ -159,12 +160,15 @@
         if (!(img instanceof HTMLImageElement) || !img.isConnected) return false;
         const src = img.currentSrc || img.src || "";
         if (!src || isPlaceholderImageSrc(src)) return false;
-        // Comic Looms temporarily mounts low-res data:image/ preview thumbnails (e.g. 200x280) before swapping to full-res blob: URLs
+        // Comic Looms temporarily mounts low-res data:image/ preview thumbnails (e.g. 200x280) before swapping to full-res blob: URLs;
+        // also reject undecoded data:image/ previews while naturalWidth/naturalHeight === 0
         if (
           src.startsWith("data:image/") &&
           img.dataset?.byokTranslated !== "1" &&
-          ((img.naturalWidth > 0 && img.naturalWidth < 360) ||
-            (img.naturalHeight > 0 && img.naturalHeight < 360))
+          (img.naturalWidth === 0 ||
+            img.naturalHeight === 0 ||
+            img.naturalWidth < 360 ||
+            img.naturalHeight < 360)
         ) {
           return false;
         }
@@ -393,9 +397,19 @@
         const strictMinW = vw < 520 ? Math.min(280, Math.round(vw * 0.7)) : 360;
         const widths = bestGroup.map((c) => c.w).filter((w) => w >= strictMinW);
         if (widths.length < 4) return [];
-        const minW = Math.min(...widths);
-        const maxW = Math.max(...widths);
-        if (maxW / Math.max(1, minW) > 1.55) return [];
+        const sortedW = [...widths].sort((a, b) => a - b);
+        const p20 = sortedW[Math.floor((sortedW.length - 1) * 0.2)];
+        const medianW = sortedW[Math.floor(sortedW.length / 2)];
+        const p80 = sortedW[Math.floor((sortedW.length - 1) * 0.8)];
+        // Core page widths must stay consistent (<= 1.55x), while permitting occasional 2x double-page spreads
+        if (p80 / Math.max(1, p20) > 1.55) return [];
+        const spreadCount = sortedW.filter((w) => w > medianW * 1.55).length;
+        const extremeOutlier = sortedW.some(
+          (w) => w > medianW * 2.4 || w < medianW / 1.55
+        );
+        if (extremeOutlier || spreadCount > Math.max(1, Math.floor(sortedW.length * 0.25))) {
+          return [];
+        }
         const out = bestGroup.map((c) => c.img);
         out.forEach((img) => smartTargets.add(img));
         return out;
@@ -718,6 +732,10 @@
     let rafId = 0;
     let cleaned = false;
     let resizeObs = null;
+    let isShown = false;
+    let cachedSw = boxW;
+    let cachedSh = boxH;
+    let hasMeasured = false;
     const cleanup = () => {
       if (cleaned) return;
       cleaned = true;
@@ -740,7 +758,10 @@
         return;
       }
       if (!imgEl.isConnected) {
-        spinnerEl.style.setProperty("display", "none", "important");
+        if (isShown) {
+          spinnerEl.style.setProperty("display", "none", "important");
+          isShown = false;
+        }
         return;
       }
       const g = imgEl.getBoundingClientRect();
@@ -749,19 +770,35 @@
       const visOverlapH = Math.min(g.bottom, vh) - Math.max(g.top, 0);
       const visOverlapW = Math.min(g.right, vw) - Math.max(g.left, 0);
       if (g.width < 80 || g.height < 80 || visOverlapH < 80 || visOverlapW < 60) {
-        spinnerEl.style.setProperty("display", "none", "important");
+        if (isShown) {
+          spinnerEl.style.setProperty("display", "none", "important");
+          isShown = false;
+        } else {
+          spinnerEl.style.setProperty("display", "none", "important");
+        }
         return;
       }
-      spinnerEl.style.setProperty("display", "flex", "important");
-      spinnerEl.style.opacity = "1";
+      // Measure once BEFORE style writes when already laid out, avoiding synchronous layout thrashing after display:flex
+      if (isShown && !hasMeasured) {
+        const mw = spinnerEl.offsetWidth;
+        const mh = spinnerEl.offsetHeight;
+        if (mw > 0) cachedSw = mw;
+        if (mh > 0) cachedSh = mh;
+        hasMeasured = true;
+      }
+      if (!isShown) {
+        spinnerEl.style.setProperty("display", "flex", "important");
+        spinnerEl.style.opacity = "1";
+        isShown = true;
+      }
       const visLeft = Math.max(g.left, 12);
       const visRight = Math.min(g.right, vw - 12);
       const visTop = Math.max(g.top, 16);
       const visBot = Math.min(g.bottom, vh - 16);
       const cx = visRight > visLeft + 40 ? (visLeft + visRight) / 2 : g.left + g.width / 2;
       const cy = visBot > visTop + 40 ? (visTop + visBot) / 2 : g.top + g.height / 2;
-      const sw = spinnerEl.offsetWidth || boxW;
-      const sh = spinnerEl.offsetHeight || boxH;
+      const sw = cachedSw;
+      const sh = cachedSh;
       const left = Math.max(8, Math.min(vw - sw - 8, Math.round(cx - sw / 2)));
       const top = Math.max(8, Math.min(vh - sh - 8, Math.round(cy - sh / 2)));
       spinnerEl.style.setProperty("left", `${left}px`, "important");
@@ -886,9 +923,39 @@
   function _getSlotWeight(ele) {
     if (!ele) return 1;
     try {
-      const nw = ele.naturalWidth || ele.clientWidth || 0;
-      const nh = ele.naturalHeight || ele.clientHeight || 0;
-      if (nw > 0 && nh >= 3500 && nh > nw * 2.5) return 4;
+      const nw = ele.naturalWidth || 0;
+      const nh = ele.naturalHeight || 0;
+      if (nw > 0 && nh > 0) {
+        if (nh >= 3500 && nh > nw * 2.5) return 4;
+        if (nh >= 2200 && nh > nw * 2.5) return 3;
+        return 1;
+      }
+      const attrW = Number(ele.getAttribute?.("width")) || 0;
+      const attrH = Number(ele.getAttribute?.("height")) || 0;
+      if (attrW > 0 && attrH > 0) {
+        if (attrH >= 3500 && attrH > attrW * 2.5) return 4;
+        if (attrH > attrW * 2.5) return 3;
+        return 1;
+      }
+      const rect = typeof ele.getBoundingClientRect === "function" ? ele.getBoundingClientRect() : null;
+      const rw = (rect && rect.width) || ele.clientWidth || 0;
+      const rh = (rect && rect.height) || ele.clientHeight || 0;
+      if (rw > 0 && rh > 0) {
+        if (rh > rw * 2.5 && rh >= 1200) return 4;
+        if (rh > rw * 2.2 && rh >= 800) return 3;
+        return 1;
+      }
+      const parent = ele.parentElement;
+      if (parent && typeof parent.getBoundingClientRect === "function") {
+        const pr = parent.getBoundingClientRect();
+        if (pr.width > 0 && pr.height > 0 && pr.height > pr.width * 2.5 && pr.height >= 1000) {
+          return 4;
+        }
+      }
+      // Unloaded lazy image with unknown dimensions: use conservative weight 2 instead of bypassing throttling blindly
+      if (typeof HTMLImageElement !== "undefined" && ele instanceof HTMLImageElement && (!ele.complete || nw === 0)) {
+        return 2;
+      }
     } catch (_) {}
     return 1;
   }

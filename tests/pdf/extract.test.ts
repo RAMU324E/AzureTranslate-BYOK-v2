@@ -119,4 +119,27 @@ describe("extractPdfParagraphs", () => {
     expect(paragraphs).toHaveLength(1);
     expect(paragraphs[0]?.text).toBe("international");
   });
+
+  it("ignores an outdented line number/bullet when estimating columnX and stays stable across zoom scales", () => {
+    const items = [
+      item("1.", 20, 740, 10),
+      item("First body line without period", 60, 704, 240),
+      item("second body line continues here", 60, 688, 240),
+      item("third body line ends cleanly.", 60, 672, 220),
+    ];
+    const at1x = extractPdfParagraphs(content(items), viewport);
+    const bodyParagraph = at1x.find((p) => p.text.includes("First body line"));
+    expect(bodyParagraph?.text).toBe(
+      "First body line without period second body line continues here third body line ends cleanly.",
+    );
+
+    const viewport2x = {
+      width: 1200,
+      height: 1600,
+      scale: 2,
+      convertToViewportPoint: (x: number, y: number) => [x * 2, (800 - y) * 2],
+    };
+    const at2x = extractPdfParagraphs(content(items), viewport2x);
+    expect(at2x.map((p) => p.text)).toEqual(at1x.map((p) => p.text));
+  });
 });

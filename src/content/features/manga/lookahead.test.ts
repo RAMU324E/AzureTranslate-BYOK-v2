@@ -132,4 +132,18 @@ describe("single-page manga lookahead helpers", () => {
       nextUrl: "https://reader.test/chapter/1/page/3",
     });
   });
+
+  it("does not let a Next Chapter link shadow a subsequent Next Page link with the same selector", () => {
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(
+      `<html><body>
+        <nav><a class="next" href="/manga/foo/chapter-2">Next Chapter</a></nav>
+        <div class="pager"><a class="next" href="/manga/foo/chapter-1/page-2">Next Page</a></div>
+      </body></html>`,
+      "text/html",
+    );
+    expect(findNextPageUrl(doc, "https://reader.test/manga/foo/chapter-1/page-1")).toBe(
+      "https://reader.test/manga/foo/chapter-1/page-2",
+    );
+  });
 });

@@ -40,24 +40,40 @@ function translateBatch(
   port: ContentTranslatePort,
   cues: readonly SubtitleCue[],
   config: Config,
+  signal?: AbortSignal,
 ): Promise<string[]> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException("Translation aborted.", "AbortError"));
+  }
   const requestId = `subtitle-file-${Date.now().toString(36)}-${++sequence}`;
   return new Promise((resolve, reject) => {
     const results = new Map<string, string>();
+    let settled = false;
+    const cleanup = (): void => {
+      stopMessage();
+      stopDisconnect();
+      signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new DOMException("Translation aborted.", "AbortError"));
+    };
     const stopMessage = port.onMessage((message) => {
-      if (message.requestId !== requestId) return;
+      if (settled || message.requestId !== requestId) return;
       for (const result of message.results) {
         if (result.error) {
-          stopMessage();
-          stopDisconnect();
+          settled = true;
+          cleanup();
           reject(new Error(result.error.message));
           return;
         }
         results.set(result.id, result.text ?? "");
       }
       if (!message.done) return;
-      stopMessage();
-      stopDisconnect();
+      settled = true;
+      cleanup();
       const translations = cues.map((_, index) =>
         results.get(`${requestId}-${index}`),
       );
@@ -68,10 +84,16 @@ function translateBatch(
       resolve(translations as string[]);
     });
     const stopDisconnect = port.onDisconnect(() => {
-      stopMessage();
-      stopDisconnect();
-      reject(new Error("Translation connection closed."));
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(
+        signal?.aborted
+          ? new DOMException("Translation aborted.", "AbortError")
+          : new Error("Translation connection closed."),
+      );
     });
+    signal?.addEventListener("abort", onAbort, { once: true });
     port.postMessage({
       type: "translate",
       requestId,
@@ -91,28 +113,80 @@ function translateBatch(
   });
 }
 
-/** Translate every cue through the existing background translation port. */
+/** Translate every untranslated cue through the existing background translation port. */
 export async function translateSubtitleFileCues(
-  cues: readonly SubtitleCue[],
+  cues: readonly BilingualSubtitleCue[],
   config: Config,
   openPort: () => ContentTranslatePort = connectTranslatePort,
   onProgress?: (partial: BilingualSubtitleCue[]) => void,
+  signal?: AbortSignal,
 ): Promise<BilingualSubtitleCue[]> {
+  const output: BilingualSubtitleCue[] = cues.map((cue) => ({ ...cue }));
+  const pendingEntries: Array<{ index: number; cue: BilingualSubtitleCue }> = [];
+  for (let index = 0; index < output.length; index += 1) {
+    const cue = output[index]!;
+    if (!cue.translation?.trim()) {
+      pendingEntries.push({ index, cue });
+    }
+  }
+  if (!pendingEntries.length) return output;
+
+  const batches: Array<Array<{ index: number; cue: BilingualSubtitleCue }>> = [];
+  let currentBatch: Array<{ index: number; cue: BilingualSubtitleCue }> = [];
+  let chars = 0;
+  for (const entry of pendingEntries) {
+    if (
+      currentBatch.length &&
+      (currentBatch.length >= MAX_BATCH_CUES ||
+        chars + entry.cue.text.length > MAX_BATCH_CHARS)
+    ) {
+      batches.push(currentBatch);
+      currentBatch = [];
+      chars = 0;
+    }
+    currentBatch.push(entry);
+    chars += entry.cue.text.length;
+  }
+  if (currentBatch.length) batches.push(currentBatch);
+
   const port = openPort();
-  const output: BilingualSubtitleCue[] = [];
+  const onAbort = (): void => {
+    try {
+      port.disconnect();
+    } catch {
+      // Ignore already-closed port.
+    }
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
   try {
-    for (const batch of batchSubtitleFileCues(cues)) {
-      const translations = await translateBatch(port, batch, config);
-      output.push(
-        ...batch.map((cue, index) => ({
-          ...cue,
-          translation: translations[index],
-        })),
+    for (const batch of batches) {
+      if (signal?.aborted) {
+        throw new DOMException("Translation aborted.", "AbortError");
+      }
+      const translations = await translateBatch(
+        port,
+        batch.map((entry) => entry.cue),
+        config,
+        signal,
       );
-      onProgress?.([...output]);
+      if (signal?.aborted) {
+        throw new DOMException("Translation aborted.", "AbortError");
+      }
+      let maxCompletedIndex = 0;
+      for (let i = 0; i < batch.length; i += 1) {
+        const entry = batch[i]!;
+        output[entry.index] = { ...entry.cue, translation: translations[i] };
+        if (entry.index > maxCompletedIndex) maxCompletedIndex = entry.index;
+      }
+      onProgress?.(output.slice(0, maxCompletedIndex + 1));
     }
     return output;
   } finally {
-    port.disconnect();
+    signal?.removeEventListener("abort", onAbort);
+    try {
+      port.disconnect();
+    } catch {
+      // Ignore already-closed port.
+    }
   }
 }

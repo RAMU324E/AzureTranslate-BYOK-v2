@@ -4,6 +4,8 @@ import type { LangCode, TranslationMode } from "../shared/types";
 const CONFIG_KEY = "imt:userscript:config";
 const GOOGLE_TRANSLATE_URL =
   "https://translate.googleapis.com/translate_a/single";
+const MAX_GET_TEXT_LENGTH = 1_500;
+const MAX_POST_CHUNK_LENGTH = 4_500;
 
 export type UserscriptTheme = "underline" | "highlight" | "grey";
 
@@ -29,8 +31,10 @@ interface GmResponse {
 }
 
 interface GmRequestDetails {
-  method: "GET";
+  method: "GET" | "POST";
   url: string;
+  headers?: Record<string, string>;
+  data?: string;
   responseType: "json";
   timeout: number;
   onload(response: GmResponse): void;
@@ -51,17 +55,6 @@ export interface UserscriptGmApi {
   xmlHttpRequest(details: GmRequestDetails): GmRequestHandle | void;
 }
 
-export type UserscriptRuntimeMessage =
-  | { type: "getConfig" }
-  | { type: "setConfig"; patch: Partial<UserscriptConfig> }
-  | {
-      type: "translate";
-      text: string;
-      from: LangCode;
-      to: LangCode;
-      signal?: AbortSignal;
-    };
-
 export interface UserscriptRuntime {
   getConfig(): Promise<UserscriptConfig>;
   saveConfig(patch: Partial<UserscriptConfig>): Promise<UserscriptConfig>;
@@ -71,12 +64,16 @@ export interface UserscriptRuntime {
     to: LangCode,
     signal?: AbortSignal,
   ): Promise<string>;
-  sendMessage(
-    message: UserscriptRuntimeMessage,
-  ): Promise<UserscriptConfig | string>;
 }
 
+type GmNamespace = {
+  getValue?: <T>(key: string, fallback: T) => MaybePromise<T>;
+  setValue?: <T>(key: string, value: T) => MaybePromise<void>;
+  xmlHttpRequest?: (details: GmRequestDetails) => GmRequestHandle | void;
+};
+
 type GmGlobal = typeof globalThis & {
+  GM?: GmNamespace;
   GM_getValue?: <T>(key: string, fallback: T) => MaybePromise<T>;
   GM_setValue?: <T>(key: string, value: T) => MaybePromise<void>;
   GM_xmlhttpRequest?: (details: GmRequestDetails) => GmRequestHandle | void;
@@ -84,16 +81,39 @@ type GmGlobal = typeof globalThis & {
 
 function createDefaultGmApi(): UserscriptGmApi {
   const gm = globalThis as GmGlobal;
-  if (!gm.GM_getValue || !gm.GM_setValue || !gm.GM_xmlhttpRequest) {
+  const getValue = gm.GM_getValue ?? gm.GM?.getValue?.bind(gm.GM);
+  const setValue = gm.GM_setValue ?? gm.GM?.setValue?.bind(gm.GM);
+  const xmlHttpRequest =
+    gm.GM_xmlhttpRequest ?? gm.GM?.xmlHttpRequest?.bind(gm.GM);
+  if (!getValue || !setValue || !xmlHttpRequest) {
     throw new Error(
-      "This build requires GM_getValue, GM_setValue, and GM_xmlhttpRequest.",
+      "This build requires GM_getValue/GM.getValue, GM_setValue/GM.setValue, and GM_xmlhttpRequest/GM.xmlHttpRequest.",
     );
   }
   return {
-    getValue: (key, fallback) => gm.GM_getValue?.(key, fallback) ?? fallback,
-    setValue: (key, value) => gm.GM_setValue?.(key, value),
-    xmlHttpRequest: (details) => gm.GM_xmlhttpRequest?.(details),
+    getValue: (key, fallback) => getValue(key, fallback) ?? fallback,
+    setValue: (key, value) => setValue(key, value),
+    xmlHttpRequest: (details) => xmlHttpRequest(details),
   };
+}
+
+function splitIntoChunks(text: string, maxLength: number): string[] {
+  if (text.length <= maxLength) return [text];
+  const chunks: string[] = [];
+  let remaining = text;
+  while (remaining.length > maxLength) {
+    let splitAt = remaining.lastIndexOf("\n", maxLength);
+    if (splitAt < maxLength * 0.5) {
+      splitAt = remaining.lastIndexOf(" ", maxLength);
+    }
+    if (splitAt < maxLength * 0.5) {
+      splitAt = maxLength;
+    }
+    chunks.push(remaining.slice(0, splitAt));
+    remaining = remaining.slice(splitAt).replace(/^\s+/, "");
+  }
+  if (remaining) chunks.push(remaining);
+  return chunks;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -172,7 +192,26 @@ export class GmUserscriptRuntime implements UserscriptRuntime {
     return next;
   }
 
-  translateText(
+  async translateText(
+    text: string,
+    from: LangCode,
+    to: LangCode,
+    signal?: AbortSignal,
+  ): Promise<string> {
+    if (signal?.aborted) throw abortError();
+    const chunks = splitIntoChunks(text, MAX_POST_CHUNK_LENGTH);
+    if (chunks.length === 1) {
+      return this.requestChunk(chunks[0]!, from, to, signal);
+    }
+    const translated: string[] = [];
+    for (const chunk of chunks) {
+      if (signal?.aborted) throw abortError();
+      translated.push(await this.requestChunk(chunk, from, to, signal));
+    }
+    return translated.join(" ");
+  }
+
+  private requestChunk(
     text: string,
     from: LangCode,
     to: LangCode,
@@ -180,13 +219,14 @@ export class GmUserscriptRuntime implements UserscriptRuntime {
   ): Promise<string> {
     if (signal?.aborted) return Promise.reject(abortError());
 
-    const query = new URLSearchParams({
+    const usePost = text.length > MAX_GET_TEXT_LENGTH;
+    const baseQuery = new URLSearchParams({
       client: "gtx",
       sl: from,
       tl: to,
       dt: "t",
-      q: text,
     });
+    if (!usePost) baseQuery.set("q", text);
 
     return new Promise<string>((resolve, reject) => {
       let settled = false;
@@ -207,8 +247,17 @@ export class GmUserscriptRuntime implements UserscriptRuntime {
       signal?.addEventListener("abort", onAbort, { once: true });
       try {
         handle = this.gm.xmlHttpRequest({
-          method: "GET",
-          url: `${GOOGLE_TRANSLATE_URL}?${query.toString()}`,
+          method: usePost ? "POST" : "GET",
+          url: `${GOOGLE_TRANSLATE_URL}?${baseQuery.toString()}`,
+          ...(usePost
+            ? {
+                headers: {
+                  "Content-Type":
+                    "application/x-www-form-urlencoded; charset=UTF-8",
+                },
+                data: new URLSearchParams({ q: text }).toString(),
+              }
+            : {}),
           responseType: "json",
           timeout: 30_000,
           onload: (response) => {
@@ -243,18 +292,5 @@ export class GmUserscriptRuntime implements UserscriptRuntime {
         );
       }
     });
-  }
-
-  async sendMessage(
-    message: UserscriptRuntimeMessage,
-  ): Promise<UserscriptConfig | string> {
-    if (message.type === "getConfig") return this.getConfig();
-    if (message.type === "setConfig") return this.saveConfig(message.patch);
-    return this.translateText(
-      message.text,
-      message.from,
-      message.to,
-      message.signal,
-    );
   }
 }

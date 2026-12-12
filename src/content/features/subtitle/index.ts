@@ -216,6 +216,7 @@ export function initSubtitles(ctx: FeatureContext): () => void {
   let disposed = false;
   let pendingTrack: SubtitleCueTrack | null = null;
   let pendingMediaObserver: MutationObserver | null = null;
+  let detachObserver: MutationObserver | null = null;
   let youtubeFallbackTimer: ReturnType<typeof setTimeout> | undefined;
   let currentYouTubeVideoId = isYouTube
     ? extractYouTubeVideoId(window.location.href)
@@ -228,6 +229,49 @@ export function initSubtitles(ctx: FeatureContext): () => void {
     pendingMediaObserver = null;
   };
 
+  const clearDetachObserver = (): void => {
+    detachObserver?.disconnect();
+    detachObserver = null;
+  };
+
+  const pruneDetachedSessions = (): void => {
+    if (disposed) return;
+    for (const [media, session] of sessions) {
+      if (!media.isConnected) {
+        session.dispose();
+        sessions.delete(media);
+        if (activeMedia === media) activeMedia = null;
+      }
+    }
+    if (sessions.size === 0) {
+      clearDetachObserver();
+    }
+  };
+
+  const ensureDetachObserver = (): void => {
+    if (
+      disposed ||
+      detachObserver ||
+      sessions.size === 0 ||
+      !document.documentElement
+    ) {
+      return;
+    }
+    detachObserver = new MutationObserver((records) => {
+      if (disposed || sessions.size === 0) {
+        clearDetachObserver();
+        return;
+      }
+      if (records.some((record) => record.removedNodes.length > 0)) {
+        pruneDetachedSessions();
+      }
+    });
+    detachObserver.observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+    });
+  };
+
   const clearYouTubeFallbackTimer = (): void => {
     if (youtubeFallbackTimer !== undefined) {
       clearTimeout(youtubeFallbackTimer);
@@ -237,6 +281,7 @@ export function initSubtitles(ctx: FeatureContext): () => void {
 
   const acceptTrack = (track: SubtitleCueTrack): void => {
     if (disposed || !track.cues.length) return;
+    pruneDetachedSessions();
     capturedForCurrentVideo = true;
     clearYouTubeFallbackTimer();
     const media =
@@ -326,6 +371,7 @@ export function initSubtitles(ctx: FeatureContext): () => void {
         unsubscribe();
         media.removeEventListener("timeupdate", updateRollingWindow);
         media.removeEventListener("seeking", updateRollingWindow);
+        engine.dispose();
         renderer.dispose();
       },
     };
@@ -336,6 +382,7 @@ export function initSubtitles(ctx: FeatureContext): () => void {
     media.addEventListener("timeupdate", updateRollingWindow);
     media.addEventListener("seeking", updateRollingWindow);
     sessions.set(media, session);
+    ensureDetachObserver();
     void engine
       .load(track.cues)
       .then(updateRollingWindow)
@@ -417,9 +464,15 @@ export function initSubtitles(ctx: FeatureContext): () => void {
     scheduleYouTubeCcFallback(true);
   };
 
+  const onSpaNavigate = (): void => {
+    pruneDetachedSessions();
+    if (isYouTube) onYouTubeNavigate();
+  };
+
+  window.addEventListener("popstate", onSpaNavigate);
+  window.addEventListener("hashchange", onSpaNavigate);
   if (isYouTube) {
     window.addEventListener("yt-navigate-finish", onYouTubeNavigate);
-    window.addEventListener("popstate", onYouTubeNavigate);
     scheduleYouTubeCcFallback(true);
   }
 
@@ -511,10 +564,12 @@ export function initSubtitles(ctx: FeatureContext): () => void {
     disposed = true;
     clearYouTubeFallbackTimer();
     clearPendingMediaObserver();
+    clearDetachObserver();
     pendingTrack = null;
+    window.removeEventListener("popstate", onSpaNavigate);
+    window.removeEventListener("hashchange", onSpaNavigate);
     if (isYouTube) {
       window.removeEventListener("yt-navigate-finish", onYouTubeNavigate);
-      window.removeEventListener("popstate", onYouTubeNavigate);
     }
     document.removeEventListener("keydown", onKeyDown, true);
     browser.runtime.onMessage.removeListener(onMessage);

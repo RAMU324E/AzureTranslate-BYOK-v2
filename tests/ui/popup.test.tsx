@@ -28,6 +28,9 @@ const browserMock = vi.hoisted(() => ({
       removeListener: vi.fn(),
     },
   },
+  commands: {
+    getAll: vi.fn(),
+  },
 }));
 
 vi.mock("webextension-polyfill", () => ({ default: browserMock }));
@@ -56,6 +59,7 @@ beforeEach(() => {
   browserMock.storage.local.set.mockReset();
   browserMock.storage.onChanged.addListener.mockReset();
   browserMock.storage.onChanged.removeListener.mockReset();
+  browserMock.commands.getAll.mockReset().mockResolvedValue([]);
 
   browserMock.tabs.query.mockResolvedValue([
     { id: 42, url: "https://example.com/article" },
@@ -128,14 +132,19 @@ describe("Popup", () => {
     });
   });
 
-  it("dispatches every more-menu action and confirms cache clearing", async () => {
+  it("dispatches every more-menu action, closes menu after actions, and confirms cache clearing inline", async () => {
     render(<Popup />);
     await screen.findByRole("button", { name: "翻译" });
-    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    const moreBtn = screen.getByRole("button", { name: "更多" });
 
+    // Inline two-step confirm without window.confirm()
+    fireEvent.click(moreBtn);
     fireEvent.click(screen.getByRole("menuitem", { name: "清除缓存" }));
+    await screen.findByText("确认清除 4 条缓存吗？");
+    expect(window.confirm).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "确认" }));
     await screen.findByText("已清除 4 条缓存");
-    expect(window.confirm).toHaveBeenCalledWith("确认清除 4 条缓存吗？");
+    expect(screen.queryByRole("menu")).toBeNull();
     expect(browserMock.runtime.sendMessage).toHaveBeenCalledWith({
       type: "getCacheStats",
     });
@@ -143,44 +152,71 @@ describe("Popup", () => {
       type: "clearCache",
     });
 
+    fireEvent.click(moreBtn);
     fireEvent.click(screen.getByRole("menuitem", { name: "设置" }));
     expect(browserMock.runtime.openOptionsPage).toHaveBeenCalledOnce();
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    fireEvent.click(moreBtn);
     fireEvent.click(screen.getByRole("menuitem", { name: "快捷键" }));
     expect(browserMock.tabs.create).toHaveBeenCalledWith({
       url: "chrome://extensions/shortcuts",
     });
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    fireEvent.click(moreBtn);
     fireEvent.click(screen.getByRole("menuitem", { name: "反馈" }));
     expect(browserMock.tabs.create).toHaveBeenCalledWith({
       url: "https://github.com/RAMU324E/byok-translate/issues",
     });
+
+    fireEvent.click(moreBtn);
     fireEvent.click(screen.getByRole("menuitem", { name: "翻译本地 PDF" }));
     expect(browserMock.tabs.create).toHaveBeenCalledWith({
       url: "chrome-extension://test/src/pdf/index.html",
     });
+
+    fireEvent.click(moreBtn);
     fireEvent.click(screen.getByRole("menuitem", { name: "翻译字幕文件" }));
     expect(browserMock.tabs.create).toHaveBeenCalledWith({
       url: "chrome-extension://test/src/subtitle-file/index.html",
     });
+
+    fireEvent.click(moreBtn);
     fireEvent.click(screen.getByRole("menuitem", { name: "打开侧边栏" }));
     expect(browserMock.runtime.sendMessage).toHaveBeenCalledWith({
       type: "openSidePanel",
       tabId: 42,
     });
+
+    fireEvent.click(moreBtn);
     fireEvent.click(screen.getByRole("menuitem", { name: "导出/导入配置" }));
     expect(browserMock.tabs.create).toHaveBeenCalledWith({
       url: "chrome-extension://test/options.html#data",
     });
+
+    // Outside click and Escape close the menu
+    fireEvent.click(moreBtn);
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    fireEvent.click(moreBtn);
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.mouseDown(document.body);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("does not clear the cache when confirmation is cancelled", async () => {
-    vi.mocked(window.confirm).mockReturnValue(false);
+  it("does not clear the cache when inline confirmation is cancelled", async () => {
     render(<Popup />);
     await screen.findByRole("button", { name: "翻译" });
     fireEvent.click(screen.getByRole("button", { name: "更多" }));
 
     fireEvent.click(screen.getByRole("menuitem", { name: "清除缓存" }));
-    await waitFor(() => expect(window.confirm).toHaveBeenCalled());
+    await screen.findByText("确认清除 4 条缓存吗？");
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
 
+    expect(window.confirm).not.toHaveBeenCalled();
     expect(browserMock.runtime.sendMessage).not.toHaveBeenCalledWith({
       type: "clearCache",
     });
@@ -234,11 +270,13 @@ describe("Popup", () => {
     await screen.findByRole("button", { name: "翻译" });
     expect(screen.queryByRole("button", { name: "文本" })).toBeNull();
 
-    fireEvent.change(screen.getByLabelText("翻译服务"), {
+    const serviceSelect = screen.getByLabelText("翻译服务") as HTMLSelectElement;
+    fireEvent.change(serviceSelect, {
       target: { value: "openai-compatible" },
     });
     await screen.findByText("需先在设置中填写 API Key");
     expect(stored.service).toBe("google");
+    expect(serviceSelect.value).toBe("google");
 
     fireEvent.change(screen.getByLabelText("翻译服务"), {
       target: { value: "claude" },
@@ -312,5 +350,46 @@ describe("Popup", () => {
     expect(screen.getByRole("button", { name: "Text" })).toBeTruthy();
     expect(screen.getByLabelText("Style preset")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Clear 30m cache" })).toBeTruthy();
+  });
+
+  it("reads live shortcuts from browser.commands, guards disabled manga, and passes sourceTabId on fallback", async () => {
+    stored.manga = { ...stored.manga, enabled: false };
+    browserMock.commands.getAll.mockResolvedValue([
+      { name: "toggleTranslatePage", description: "Toggle", shortcut: "Ctrl+Shift+Y" },
+    ]);
+    browserMock.runtime.sendMessage.mockImplementation(
+      async (message: { type?: string }) => {
+        if (message.type === "openSidePanel") return { opened: false };
+        return undefined;
+      },
+    );
+
+    render(<Popup />);
+    await screen.findByText("快捷键：Ctrl+Shift+Y");
+
+    fireEvent.click(screen.getByRole("button", { name: "漫画" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.className).toContain("ui-status-error");
+    expect(browserMock.tabs.sendMessage).not.toHaveBeenCalledWith(42, {
+      type: "byok_manga_toggle_chapter",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "文本" }));
+    await waitFor(() =>
+      expect(browserMock.tabs.create).toHaveBeenCalledWith({
+        url: "chrome-extension://test/src/ui/sidepanel/index.html?sourceTabId=42",
+      }),
+    );
+  });
+
+  it("closes more-menu on pick-image even when activeTab.id is unavailable", async () => {
+    browserMock.tabs.query.mockResolvedValue([{}]);
+    render(<Popup />);
+    await screen.findByRole("button", { name: "翻译" });
+
+    fireEvent.click(screen.getByRole("button", { name: "更多" }));
+    expect(screen.getByRole("menu")).toBeTruthy();
+    fireEvent.click(screen.getByRole("menuitem", { name: "点选翻译图片" }));
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });

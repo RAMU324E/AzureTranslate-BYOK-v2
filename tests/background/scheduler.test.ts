@@ -448,4 +448,172 @@ describe("TranslationScheduler", () => {
       spy.mockRestore();
     }
   });
+
+  it("retries TIMEOUT/retryable errors, skips retrying non-retryable errors, re-chunks fallback, caches under fallback id, and deduplicates batch strings", async () => {
+    const cache = memoryCache();
+    const timeoutService = new FakeService(
+      "primary",
+      10,
+      1000,
+      { rps: 10_000, concurrency: 2 },
+      async () => {
+        throw new TranslateError("timeout", "timed out", {
+          serviceId: "primary",
+          retryable: true,
+        });
+      },
+    );
+    const fallback = new FakeService(
+      "fallback",
+      1, // Smaller maxBatchSize than primary!
+      1000,
+      { rps: 10_000, concurrency: 2 },
+      async ({ texts }) => ({
+        texts: texts.map((t) => `fb:${t}`),
+      }),
+    );
+    const scheduler = new TranslationScheduler({
+      cache,
+      services: [timeoutService, fallback],
+      fallbackServices: { primary: "fallback" },
+    });
+
+    const output: Array<{ id: string; text?: string }> = [];
+    await scheduler.translateParagraphs(
+      request({
+        items: [
+          { id: "1", text: "dup" },
+          { id: "2", text: "dup" },
+          { id: "3", text: "unique" },
+        ],
+        onResult: (batch) => {
+          output.push(...batch);
+        },
+      }),
+    );
+
+    // Primary deduplicated ["dup", "dup", "unique"] -> ["dup", "unique"] and retried once on TIMEOUT
+    expect(timeoutService.calls).toEqual([
+      ["dup", "unique"],
+      ["dup", "unique"],
+    ]);
+    // Fallback re-chunked to maxBatchSize=1
+    expect(fallback.calls.every((chunk) => chunk.length === 1)).toBe(true);
+    expect(output).toEqual([
+      { id: "1", text: "fb:dup" },
+      { id: "2", text: "fb:dup" },
+      { id: "3", text: "fb:unique" },
+    ]);
+    // Cached under fallback.id, NOT primary.id!
+    expect(
+      await cache.get({
+        serviceId: "primary",
+        from: "en",
+        to: "zh-CN",
+        text: "unique",
+      }),
+    ).toBeUndefined();
+    expect(
+      (
+        await cache.get({
+          serviceId: "fallback",
+          from: "en",
+          to: "zh-CN",
+          text: "unique",
+        })
+      )?.text,
+    ).toBe("fb:unique");
+
+    // Non-retryable error (e.g. 400 / invalid_config) must NOT retry
+    const permanentFail = new FakeService(
+      "perm",
+      10,
+      1000,
+      { rps: 10_000, concurrency: 1 },
+      async () => {
+        throw new TranslateError("invalid_config", "Bad request 400", {
+          serviceId: "perm",
+          retryable: false,
+        });
+      },
+    );
+    const scheduler2 = new TranslationScheduler({
+      cache: memoryCache(),
+      services: [permanentFail],
+    });
+    await scheduler2.translateParagraphs(
+      request({
+        serviceId: "perm",
+        items: [{ id: "x", text: "hello" }],
+      }),
+    );
+    expect(permanentFail.calls).toHaveLength(1);
+  });
+
+  it("evicts oldest entries in TranslationCache when maxEntries cap is exceeded", async () => {
+    const cache = new TranslationCache({ indexedDB: null, maxEntries: 2 });
+    const k1 = { serviceId: "s", from: "en" as const, to: "zh-CN" as const, text: "a" };
+    const k2 = { serviceId: "s", from: "en" as const, to: "zh-CN" as const, text: "b" };
+    const k3 = { serviceId: "s", from: "en" as const, to: "zh-CN" as const, text: "c" };
+
+    await cache.set(k1, { text: "甲", ts: 1 });
+    await cache.set(k2, { text: "乙", ts: 2 });
+    // Touch k1 so k2 becomes least-recently-used
+    expect((await cache.get(k1))?.text).toBe("甲");
+    await cache.set(k3, { text: "丙", ts: 3 });
+
+    expect(await cache.count()).toBe(2);
+    expect((await cache.get(k1))?.text).toBe("甲");
+    expect(await cache.get(k2)).toBeUndefined();
+    expect((await cache.get(k3))?.text).toBe("丙");
+  });
+
+  it("creates missing ts index during IndexedDB v2 upgrade on an existing objectStore", async () => {
+    const createIndex = vi.fn();
+    const existingStore = {
+      indexNames: { contains: vi.fn(() => false) },
+      createIndex,
+      count: vi.fn(() => {
+        const req: { result?: number; onsuccess?: () => void } = {};
+        queueMicrotask(() => {
+          req.result = 0;
+          req.onsuccess?.();
+        });
+        return req;
+      }),
+    };
+    const fakeDb = {
+      objectStoreNames: { contains: vi.fn(() => true) },
+      transaction: vi.fn(() => ({
+        objectStore: () => existingStore,
+      })),
+      onclose: null as (() => void) | null,
+      onversionchange: null as (() => void) | null,
+      close: vi.fn(),
+    };
+    const fakeFactory = {
+      open: vi.fn((_name: string, version?: number) => {
+        expect(version).toBe(2);
+        const req: {
+          result?: unknown;
+          transaction?: unknown;
+          onupgradeneeded?: () => void;
+          onsuccess?: () => void;
+        } = {};
+        queueMicrotask(() => {
+          req.result = fakeDb;
+          req.transaction = { objectStore: () => existingStore };
+          req.onupgradeneeded?.();
+          req.onsuccess?.();
+        });
+        return req;
+      }),
+    };
+
+    const cache = new TranslationCache({
+      indexedDB: fakeFactory as unknown as IDBFactory,
+    });
+    expect(await cache.count()).toBe(0);
+    expect(createIndex).toHaveBeenCalledWith("ts", "ts");
+  });
 });

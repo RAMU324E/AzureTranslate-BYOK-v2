@@ -3,8 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 vi.mock("webextension-polyfill", () => ({ default: {} }));
 
 import { DEFAULT_CONFIG } from "../../shared/config";
+import { setUiLocaleOverride } from "./i18n";
 import {
-  parseConfigImport,
+  mergeImportedConfig,
   parseImportedConfig,
   serializeConfig,
 } from "./config-transfer";
@@ -202,10 +203,6 @@ describe("config-transfer parseImportedConfig (v1 & v2)", () => {
 
     expect(() => parseImportedConfig("not-json")).toThrow();
     expect(() => parseImportedConfig(JSON.stringify({ foo: "bar" }))).toThrow();
-    expect(parseConfigImport("not-json")).toEqual({
-      ok: false,
-      reason: "invalid-json",
-    });
     expect(serializeConfig(DEFAULT_CONFIG, true)).toContain('"uiTheme"');
   });
 
@@ -230,5 +227,86 @@ describe("config-transfer parseImportedConfig (v1 & v2)", () => {
     const res = parseImportedConfig(JSON.stringify({ promptPreset: "tech" }));
     expect(res.sourceFormat).toBe("v2");
     expect(res.patch.promptPreset).toBe("tech");
+  });
+
+  it("redacts sensitive headers and query credentials on export and preserves existing credentials on redacted v2 import", () => {
+    const current = structuredClone(DEFAULT_CONFIG);
+    current.services["openai-compatible"] = {
+      ...current.services["openai-compatible"]!,
+      enabled: true,
+      apiKey: "sk-saved-openai-key",
+      secret: "saved-secret-token",
+      baseUrl: "https://relay.example.com/v1?api_key=query-secret&mode=fast",
+      headers: {
+        Authorization: "Bearer super-secret-bearer",
+        "X-Api-Key": "header-secret-1",
+        "x-goog-api-key": "header-secret-2",
+        Cookie: "session=secret-cookie",
+        Token: "raw-token-secret",
+        "X-Title": "KeepMe",
+      },
+    };
+    current.subtitle = {
+      ...current.subtitle,
+      asrApiKey: "gsk-saved-asr-key",
+      asrApiUrl: "https://asr.example.com/v1?key=asr-query-secret",
+    };
+
+    const redactedJson = serializeConfig(current, true);
+    expect(redactedJson).not.toContain("sk-saved-openai-key");
+    expect(redactedJson).not.toContain("saved-secret-token");
+    expect(redactedJson).not.toContain("super-secret-bearer");
+    expect(redactedJson).not.toContain("header-secret-1");
+    expect(redactedJson).not.toContain("header-secret-2");
+    expect(redactedJson).not.toContain("secret-cookie");
+    expect(redactedJson).not.toContain("raw-token-secret");
+    expect(redactedJson).not.toContain("query-secret");
+    expect(redactedJson).not.toContain("gsk-saved-asr-key");
+    expect(redactedJson).not.toContain("asr-query-secret");
+    expect(redactedJson).toContain("KeepMe");
+    expect(redactedJson).toContain("mode=fast");
+
+    // Importing the redacted backup must preserve existing saved credentials
+    const imported = parseImportedConfig(redactedJson);
+    const merged = mergeImportedConfig(current, imported);
+    expect(merged.services?.["openai-compatible"]?.apiKey).toBe(
+      "sk-saved-openai-key",
+    );
+    expect(merged.services?.["openai-compatible"]?.secret).toBe(
+      "saved-secret-token",
+    );
+    expect(merged.services?.["openai-compatible"]?.headers).toMatchObject({
+      Authorization: "Bearer super-secret-bearer",
+      "X-Api-Key": "header-secret-1",
+      "x-goog-api-key": "header-secret-2",
+      Cookie: "session=secret-cookie",
+      Token: "raw-token-secret",
+      "X-Title": "KeepMe",
+    });
+    expect(merged.services?.["openai-compatible"]?.baseUrl).toBe(
+      "https://relay.example.com/v1?api_key=query-secret&mode=fast",
+    );
+    expect(merged.subtitle?.asrApiKey).toBe("gsk-saved-asr-key");
+    expect(merged.subtitle?.asrApiUrl).toBe(
+      "https://asr.example.com/v1?key=asr-query-secret",
+    );
+  });
+
+  it("does not force asrEnabled when a v1 backup only specifies asrLanguage and localizes summaries", () => {
+    setUiLocaleOverride("en");
+    try {
+      const res = parseImportedConfig(
+        JSON.stringify({ asrLanguage: "ja" }),
+      );
+      expect(res.sourceFormat).toBe("v1");
+      expect(res.v1SubtitlePatch).toEqual({ asrLanguage: "ja" });
+      expect(res.v1SubtitlePatch?.asrEnabled).toBeUndefined();
+      expect(res.summary).toContain("Imported v1 configuration");
+      expect(() => parseImportedConfig("bad")).toThrow(
+        "Invalid JSON configuration file",
+      );
+    } finally {
+      setUiLocaleOverride("auto");
+    }
   });
 });
