@@ -819,6 +819,152 @@
   }
 
   /**
+   * 检测并排彩色竖条（如流程图并排红条白字中间夹窄白缝）并拆分为左右独立子框。
+   * 严格要求竖排 + 文本恰好由空白分成两段 + 左右均为高饱和纯色柱 + 中部贯穿纯白竖缝，
+   * 普通黑白/灰底漫画气泡（低饱和度）100% 跳过，零副作用。
+   */
+  function detectAndSplitColoredTwinBars(ctx, box, text, colors, useVertical) {
+    if (!useVertical || !box || box.isExtra || !ctx || typeof ctx.getImageData !== "function") {
+      return null;
+    }
+    const tokens = String(text || "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    if (tokens.length !== 2 || tokens[0].length < 2 || tokens[1].length < 2) {
+      return null;
+    }
+
+    const [rawX, rawY, rawW, rawH] = box.bounding;
+    const cw = ctx.canvas?.width || 0;
+    const ch = ctx.canvas?.height || 0;
+    const bx = Math.max(0, Math.round(rawX));
+    const by = Math.max(0, Math.round(rawY));
+    const bw = Math.min(cw - bx, Math.round(rawW));
+    const bh = Math.min(ch - by, Math.round(rawH));
+    if (bw < 56 || bh < 100 || bh < bw * 1.1 || bw * bh > 400000) return null;
+
+    let data;
+    try {
+      data = ctx.getImageData(bx, by, bw, bh).data;
+    } catch (_) {
+      return null;
+    }
+
+    const whiteCol = new Int32Array(bw);
+    const satCol = new Int32Array(bw);
+    for (let y = 0; y < bh; y++) {
+      const rowOff = y * bw;
+      for (let x = 0; x < bw; x++) {
+        const o = (rowOff + x) * 4;
+        const r = data[o];
+        const g = data[o + 1];
+        const b = data[o + 2];
+        if (r >= 225 && g >= 225 && b >= 225) {
+          whiteCol[x]++;
+        } else if (Math.max(r, g, b) - Math.min(r, g, b) >= 65) {
+          satCol[x]++;
+        }
+      }
+    }
+
+    // 中部 28%~72% 区域寻找贯穿 >= 72% 高度的连续白缝
+    const midL = Math.floor(bw * 0.28);
+    const midR = Math.ceil(bw * 0.72);
+    const slitThr = bh * 0.72;
+    let bestStart = -1;
+    let bestEnd = -1;
+    let curStart = -1;
+    for (let x = midL; x <= midR; x++) {
+      if (whiteCol[x] >= slitThr) {
+        if (curStart < 0) curStart = x;
+        if (x - curStart > bestEnd - bestStart) {
+          bestStart = curStart;
+          bestEnd = x;
+        }
+      } else {
+        curStart = -1;
+      }
+    }
+    if (bestStart < 0 || bestEnd - bestStart + 1 < 3) return null;
+
+    const analyzeBar = (x0, x1) => {
+      const span = x1 - x0 + 1;
+      if (span < 18) return null;
+      const barColThr = bh * 0.55;
+      let satCols = 0;
+      let minX = x1;
+      let maxX = x0;
+      for (let x = x0; x <= x1; x++) {
+        if (satCol[x] >= barColThr) {
+          satCols++;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+        }
+      }
+      if (satCols < Math.max(14, span * 0.55)) return null;
+      const barW = maxX - minX + 1;
+      if (barW < 16) return null;
+
+      let minY = bh;
+      let maxY = 0;
+      let rSum = 0;
+      let gSum = 0;
+      let bSum = 0;
+      let satPx = 0;
+      for (let y = 0; y < bh; y++) {
+        const rowOff = y * bw;
+        let rowSat = 0;
+        for (let x = minX; x <= maxX; x++) {
+          const o = (rowOff + x) * 4;
+          const r = data[o];
+          const g = data[o + 1];
+          const b = data[o + 2];
+          if (Math.max(r, g, b) - Math.min(r, g, b) >= 65) {
+            rowSat++;
+            rSum += r;
+            gSum += g;
+            bSum += b;
+            satPx++;
+          }
+        }
+        if (rowSat >= barW * 0.5) {
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+      if (satPx < 80 || maxY - minY + 1 < bh * 0.55) return null;
+      const ar = Math.round(rSum / satPx);
+      const ag = Math.round(gSum / satPx);
+      const ab = Math.round(bSum / satPx);
+      const primary = `rgb(${ar},${ag},${ab})`;
+      const secondary = rgbLuminance(ar, ag, ab) < 165 ? "rgb(255,255,255)" : "rgb(18,18,18)";
+      return {
+        rect: [bx + minX, by + minY, barW, maxY - minY + 1],
+        colors: { primary, secondary, isComplexBg: false },
+      };
+    };
+
+    const leftBar = analyzeBar(0, bestStart - 1);
+    const rightBar = analyzeBar(bestEnd + 1, bw - 1);
+    if (!leftBar || !rightBar) return null;
+
+    const isRtlVertical = hasJapaneseKana(box.originalText);
+    return {
+      erasePerPart: true,
+      parts: isRtlVertical
+        ? [
+            { rect: rightBar.rect, text: tokens[0], colors: rightBar.colors },
+            { rect: leftBar.rect, text: tokens[1], colors: leftBar.colors },
+          ]
+        : [
+            { rect: leftBar.rect, text: tokens[0], colors: leftBar.colors },
+            { rect: rightBar.rect, text: tokens[1], colors: rightBar.colors },
+          ],
+    };
+  }
+
+  /**
    * 对 VLM 输出的 @EXTRA 框在邻域内做「同底色连通域内嵌笔画」像素吸附，
    * 修正视觉模型估算千分比坐标时的 ±20px 偏移（如徽章/标牌内文字居中对齐）。
    */
@@ -2113,7 +2259,11 @@
     const desc = m.actualBoundingBoxDescent || lineH * 0.2;
     const lead = (lineH - (asc + desc)) / 2;
     const totalH = bestLines.length * lineH;
-    const startY = by + (bh - totalH) / 2 + lead + asc;
+    const vAlign = (opts && opts.valign) || "middle";
+    const startY =
+      vAlign === "top"
+        ? by + V_PADDING + lead + asc
+        : by + (bh - totalH) / 2 + lead + asc;
 
     if (isRtl) align = "right";
     ctx.direction = isRtl ? "rtl" : "ltr";
@@ -2568,14 +2718,17 @@
         e.useVertical = false;
         fit = measureHorizontalFit(ctx, e.text, tw, th, MAX_FONT_SIZE, fontFamily);
       }
-      e.doubleSplit = detectAndSplitDoubleBubble(ctx, e.box, e.text, e.colors, e.useVertical);
+      e.doubleSplit =
+        detectAndSplitDoubleBubble(ctx, e.box, e.text, e.colors, e.useVertical) ||
+        detectAndSplitColoredTwinBars(ctx, e.box, e.text, e.colors, e.useVertical);
       if (e.doubleSplit) {
         const pFits = e.doubleSplit.parts.map((pt) =>
           measureVerticalFit(ctx, pt.text, pt.rect[2], pt.rect[3], MAX_FONT_SIZE, fontFamily)
         );
         const splitMinSz = Math.min(pFits[0].bestSz, pFits[1].bestSz);
+        const minRatio = e.doubleSplit.erasePerPart ? 0.55 : 0.68;
         // 字号防塌陷兜底：若拆分导致任一半字号大幅缩小（< 单框的 68% 或 < 11px），放弃拆分改走单框排版
-        if (splitMinSz < Math.max(11, Math.round(fit.bestSz * 0.68))) {
+        if (splitMinSz < Math.max(11, Math.round(fit.bestSz * minRatio))) {
           e.doubleSplit = null;
           e.naturalSz = fit.bestSz;
         } else {
@@ -2650,15 +2803,32 @@
           : e.textRect;
 
       if (e.doubleSplit) {
-        drawBoxBackground(ctx, e.box, e.colors);
         const sharedCap = Math.min(maxFontSize, e.naturalSz);
-        for (const pt of e.doubleSplit.parts) {
-          renderVerticalText(ctx, pt.text, e.box, e.colors, {
-            textRect: pt.rect,
-            maxFontSize: sharedCap,
-            fontFamily,
-            skipBgErase: true,
-          });
+        if (e.doubleSplit.erasePerPart) {
+          for (const pt of e.doubleSplit.parts) {
+            const ptColors = pt.colors || e.colors;
+            const [px, py, pw, ph] = pt.rect;
+            ctx.save();
+            ctx.fillStyle = ptColors.primary || "#ffffff";
+            ctx.fillRect(px + 1, py + 1, Math.max(1, pw - 2), Math.max(1, ph - 2));
+            ctx.restore();
+            renderVerticalText(ctx, pt.text, { ...e.box, bounding: pt.rect }, ptColors, {
+              textRect: pt.rect,
+              maxFontSize: sharedCap,
+              fontFamily,
+              skipBgErase: true,
+            });
+          }
+        } else {
+          drawBoxBackground(ctx, e.box, e.colors);
+          for (const pt of e.doubleSplit.parts) {
+            renderVerticalText(ctx, pt.text, e.box, e.colors, {
+              textRect: pt.rect,
+              maxFontSize: sharedCap,
+              fontFamily,
+              skipBgErase: true,
+            });
+          }
         }
       } else {
         renderBoxText(ctx, e.text, e.box, e.colors, boxAlign, isRtl, dir, {
@@ -2667,6 +2837,7 @@
           maxFontSize,
           fontFamily,
           lineHeightRatio,
+          valign: e.isWideProse ? "top" : "middle",
         });
       }
     }
@@ -2857,6 +3028,7 @@
     breakTextIntoVerticalColumns,
     breakTextIntoHorizontalLines,
     eraseSolidBubbleContourAware,
+    detectAndSplitColoredTwinBars,
     inpaintBoxBilinearEdge,
     probeSafeBubbleTextRect,
     refineInteriorTextColor,

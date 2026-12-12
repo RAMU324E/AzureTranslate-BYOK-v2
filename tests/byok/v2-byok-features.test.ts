@@ -1046,4 +1046,101 @@ describe("v2 manga-vision cross-page prefix caching and Big-3 wire compatibility
     expect(buf[(20 * W + 80) * 4]).toBeLessThan(40);
     expect(buf[(80 * W + 20) * 4]).toBeLessThan(40);
   });
+
+  it("splits side-by-side saturated vertical bars separated by a white slit while skipping white manga bubbles", () => {
+    const renderer = (
+      globalThis as unknown as {
+        BYOKMangaRenderer: {
+          detectAndSplitColoredTwinBars: (
+            ctx: unknown,
+            box: { bounding: [number, number, number, number] },
+            text: string,
+            colors: { primary: string; secondary: string },
+            useVertical: boolean,
+          ) => {
+            erasePerPart?: boolean;
+            parts: Array<{ rect: [number, number, number, number]; text: string; colors: { primary: string; secondary: string } }>;
+          } | null;
+        };
+      }
+    ).BYOKMangaRenderer;
+
+    const W = 200;
+    const H = 260;
+    const makeCtx = (paintFn: (x: number, y: number) => [number, number, number]) => {
+      const buf = new Uint8ClampedArray(W * H * 4);
+      for (let y = 0; y < H; y++) {
+        for (let x = 0; x < W; x++) {
+          const [r, g, b] = paintFn(x, y);
+          const o = (y * W + x) * 4;
+          buf[o] = r;
+          buf[o + 1] = g;
+          buf[o + 2] = b;
+          buf[o + 3] = 255;
+        }
+      }
+      return {
+        canvas: { width: W, height: H },
+        getImageData(rx: number, ry: number, rw: number, rh: number) {
+          const data = new Uint8ClampedArray(rw * rh * 4);
+          for (let py = 0; py < rh; py++) {
+            for (let px = 0; px < rw; px++) {
+              const so = ((ry + py) * W + (rx + px)) * 4;
+              const doff = (py * rw + px) * 4;
+              data[doff] = buf[so]!;
+              data[doff + 1] = buf[so + 1]!;
+              data[doff + 2] = buf[so + 2]!;
+              data[doff + 3] = 255;
+            }
+          }
+          return { data, width: rw, height: rh };
+        },
+      };
+    };
+
+    // Two red bars: x=20..70 and x=84..134 with a white slit x=71..83 (and a thin blue arrow crossing y=110..122)
+    const redTwinCtx = makeCtx((x, y) => {
+      if (y >= 20 && y <= 230 && ((x >= 20 && x <= 70) || (x >= 84 && x <= 134))) {
+        return [230, 20, 20];
+      }
+      if (y >= 110 && y <= 122 && x >= 71 && x <= 83) {
+        return [60, 110, 200];
+      }
+      return [255, 255, 255];
+    });
+
+    const split = renderer.detectAndSplitColoredTwinBars(
+      redTwinCtx,
+      { bounding: [20, 20, 115, 211], originalText: "シャドウバン判定 センシティブ判定" } as unknown as {
+        bounding: [number, number, number, number];
+      },
+      "影子封禁判定 敏感判定",
+      { primary: "rgb(230,20,20)", secondary: "rgb(255,255,255)" },
+      true,
+    );
+    expect(split).not.toBeNull();
+    expect(split!.erasePerPart).toBe(true);
+    // Vertical Japanese reads right-to-left: tokens[0] goes into right bar (x=84), tokens[1] into left bar (x=20)
+    expect(split!.parts[0]!.text).toBe("影子封禁判定");
+    expect(split!.parts[0]!.rect[0]).toBe(84);
+    expect(split!.parts[0]!.rect[2]).toBe(51);
+    expect(split!.parts[1]!.text).toBe("敏感判定");
+    expect(split!.parts[1]!.rect[0]).toBe(20);
+    expect(split!.parts[1]!.rect[2]).toBe(51);
+    expect(split!.parts[0]!.colors.secondary).toBe("rgb(255,255,255)");
+
+    // Normal white manga bubble with black text MUST return null (zero side effects)
+    const whiteBubbleCtx = makeCtx((x, y) =>
+      x >= 50 && x <= 55 && y >= 40 && y <= 190 ? [20, 20, 20] : [255, 255, 255],
+    );
+    expect(
+      renderer.detectAndSplitColoredTwinBars(
+        whiteBubbleCtx,
+        { bounding: [20, 20, 115, 211] },
+        "你好 世界",
+        { primary: "#ffffff", secondary: "#000000" },
+        true,
+      ),
+    ).toBeNull();
+  });
 });
