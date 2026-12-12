@@ -960,4 +960,90 @@ describe("v2 manga-vision cross-page prefix caching and Big-3 wire compatibility
     const tiny = runInpaintOnPattern(() => [160, 160, 160], [40, 40, 6, 12]);
     expect(tiny.ok).toBe(true);
   });
+
+  it("erases small clipped kanji touching only one edge of a white prose box while still protecting real bubble contours", () => {
+    const renderer = (
+      globalThis as unknown as {
+        BYOKMangaRenderer: {
+          eraseSolidBubbleContourAware: (
+            ctx: unknown,
+            x: number,
+            y: number,
+            w: number,
+            h: number,
+            primaryColor: string,
+          ) => boolean;
+        };
+      }
+    ).BYOKMangaRenderer;
+
+    const W = 400;
+    const H = 260;
+    const buf = new Uint8ClampedArray(W * H * 4).fill(255);
+    const setPx = (x: number, y: number, v: number) => {
+      const o = (y * W + x) * 4;
+      buf[o] = v;
+      buf[o + 1] = v;
+      buf[o + 2] = v;
+      buf[o + 3] = 255;
+    };
+
+    // Box [20, 20, 320, 180] -> padded region [17..343, 17..203]
+    // 1) Draw a clipped kanji glyph (20x20 black + anti-aliased gray rim) touching ONLY the bottom padded edge y=202
+    for (let y = 184; y <= 202; y++) {
+      for (let x = 60; x <= 78; x++) {
+        const isRim = x === 60 || x === 78 || y === 184;
+        setPx(x, y, isRim ? 155 : 20);
+      }
+    }
+
+    // 2) Draw a real continuous dark bubble border along the entire top-left corner (touches top & left edges)
+    for (let x = 17; x <= 140; x++) {
+      for (let y = 17; y <= 23; y++) setPx(x, y, 15);
+    }
+    for (let y = 17; y <= 120; y++) {
+      for (let x = 17; x <= 23; x++) setPx(x, y, 15);
+    }
+
+    const mockCtx = {
+      canvas: { width: W, height: H },
+      getImageData(rx: number, ry: number, rw: number, rh: number) {
+        const data = new Uint8ClampedArray(rw * rh * 4);
+        for (let py = 0; py < rh; py++) {
+          for (let px = 0; px < rw; px++) {
+            const so = ((ry + py) * W + (rx + px)) * 4;
+            const doff = (py * rw + px) * 4;
+            data[doff] = buf[so]!;
+            data[doff + 1] = buf[so + 1]!;
+            data[doff + 2] = buf[so + 2]!;
+            data[doff + 3] = 255;
+          }
+        }
+        return { data, width: rw, height: rh };
+      },
+      putImageData(imgData: { data: Uint8ClampedArray; width: number; height: number }, rx: number, ry: number) {
+        for (let py = 0; py < imgData.height; py++) {
+          for (let px = 0; px < imgData.width; px++) {
+            const so = (py * imgData.width + px) * 4;
+            const doff = ((ry + py) * W + (rx + px)) * 4;
+            buf[doff] = imgData.data[so]!;
+            buf[doff + 1] = imgData.data[so + 1]!;
+            buf[doff + 2] = imgData.data[so + 2]!;
+            buf[doff + 3] = 255;
+          }
+        }
+      },
+    };
+
+    const ok = renderer.eraseSolidBubbleContourAware(mockCtx, 20, 20, 320, 180, "#ffffff");
+    expect(ok).toBe(true);
+
+    // Clipped bottom-edge kanji (including pad rim y=202) MUST be completely erased to white
+    expect(buf[(192 * W + 69) * 4]).toBe(255);
+    expect(buf[(202 * W + 69) * 4]).toBe(255);
+
+    // Real corner-wrapping bubble contour MUST stay protected (dark)
+    expect(buf[(20 * W + 80) * 4]).toBeLessThan(40);
+    expect(buf[(80 * W + 20) * 4]).toBeLessThan(40);
+  });
 });

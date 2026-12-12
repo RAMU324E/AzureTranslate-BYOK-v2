@@ -314,6 +314,7 @@
 
     const visited = new Uint8Array(total);
     const protectedMask = new Uint8Array(total);
+    const clippedGlyphMask = new Uint8Array(total);
     const queue = new Int32Array(total);
     const compBuf = new Int32Array(total);
     const darkDepth = new Uint8Array(total);
@@ -343,6 +344,13 @@
       let tail = 0;
       let compLen = 0;
       let perimHits = 0;
+      let darkCount = 0;
+      let neutralCount = 0;
+      let edgesMask = 0;
+      let minX = rw;
+      let maxX = 0;
+      let minY = rh;
+      let maxY = 0;
       visited[startIdx] = 1;
       darkDepth[startIdx] = isDarkInk[startIdx] && !isSolidDarkCore(startIdx) ? 1 : 0;
       queue[tail++] = startIdx;
@@ -353,6 +361,26 @@
         const cx = cur % rw;
         const cy = (cur - cx) / rw;
         const curD = darkDepth[cur];
+        if (cx < minX) minX = cx;
+        if (cx > maxX) maxX = cx;
+        if (cy < minY) minY = cy;
+        if (cy > maxY) maxY = cy;
+        if (isDarkInk[cur]) {
+          darkCount++;
+          neutralCount++;
+        } else {
+          const co = cur * 4;
+          const cr = data[co];
+          const cg = data[co + 1];
+          const cb = data[co + 2];
+          if (Math.max(cr, cg, cb) - Math.min(cr, cg, cb) < 35) {
+            neutralCount++;
+          }
+        }
+        if (cy === 0) edgesMask |= 1;
+        if (cy === rh - 1) edgesMask |= 2;
+        if (cx === 0) edgesMask |= 4;
+        if (cx === rw - 1) edgesMask |= 8;
         if (isPerimeter(cx, cy)) perimHits++;
 
         const tryPush = (n) => {
@@ -385,7 +413,27 @@
         if (cy + 1 < rh) tryPush(cur + rw);
       }
 
-      if (compLen >= 20 || perimHits >= 3) {
+      const edgeCount =
+        (edgesMask & 1 ? 1 : 0) +
+        (edgesMask & 2 ? 1 : 0) +
+        (edgesMask & 4 ? 1 : 0) +
+        (edgesMask & 8 ? 1 : 0);
+      const compW = maxX - minX + 1;
+      const compH = maxY - minY + 1;
+      // Small achromatic dark-ink character glyphs clipped by a tight text box edge (touching only 1 edge)
+      // must NOT be protected as speech-bubble contours; otherwise stray kanji survive un-erased.
+      const isClippedTextGlyph =
+        edgeCount === 1 &&
+        darkCount >= 4 &&
+        neutralCount >= compLen * 0.75 &&
+        compW <= Math.min(72, Math.round(rw * 0.18)) &&
+        compH <= Math.min(72, Math.round(rh * 0.18));
+
+      if (isClippedTextGlyph) {
+        for (let i = 0; i < compLen; i++) {
+          clippedGlyphMask[compBuf[i]] = 1;
+        }
+      } else if (compLen >= 20 || perimHits >= 3) {
         for (let i = 0; i < compLen; i++) {
           protectedMask[compBuf[i]] = 1;
         }
@@ -416,7 +464,24 @@
     const iy1 = Math.max(0, by - 1 - ry);
     const ix2 = Math.min(rw, bx + bw + 1 - rx);
     const iy2 = Math.min(rh, by + bh + 1 - ry);
-    return { imgData, data, rx, ry, rw, rh, ix1, iy1, ix2, iy2, pr, pg, pb, protectedMask, isBg };
+    return {
+      imgData,
+      data,
+      rx,
+      ry,
+      rw,
+      rh,
+      ix1,
+      iy1,
+      ix2,
+      iy2,
+      pr,
+      pg,
+      pb,
+      protectedMask,
+      clippedGlyphMask,
+      isBg,
+    };
   }
 
   /**
@@ -428,7 +493,23 @@
     if (!ctx || typeof ctx.putImageData !== "function") return false;
     const m = computeBubbleProtectedMask(ctx, x, y, w, h, primaryColor);
     if (!m) return false;
-    const { imgData, data, rx, ry, rw, ix1, iy1, ix2, iy2, pr, pg, pb, protectedMask } = m;
+    const {
+      imgData,
+      data,
+      rx,
+      ry,
+      rw,
+      rh,
+      ix1,
+      iy1,
+      ix2,
+      iy2,
+      pr,
+      pg,
+      pb,
+      protectedMask,
+      clippedGlyphMask,
+    } = m;
 
     let innerTotal = 0;
     let innerProtected = 0;
@@ -443,11 +524,13 @@
       return false;
     }
 
-    for (let py = iy1; py < iy2; py++) {
+    for (let py = 0; py < rh; py++) {
       const rowOff = py * rw;
-      for (let px = ix1; px < ix2; px++) {
+      const insideY = py >= iy1 && py < iy2;
+      for (let px = 0; px < rw; px++) {
         const idx = rowOff + px;
-        if (!protectedMask[idx]) {
+        const inInner = insideY && px >= ix1 && px < ix2;
+        if ((inInner && !protectedMask[idx]) || clippedGlyphMask[idx]) {
           const o = idx * 4;
           data[o] = pr;
           data[o + 1] = pg;

@@ -1230,7 +1230,7 @@
             regionBoxes,
             reqCtx,
             overlapCheck,
-            !isWebtoonSlice && ordered.length <= 3 && start + offset === 0
+            !isWebtoonSlice && ordered.length <= 8 && start + offset === 0
           )
         )
       );
