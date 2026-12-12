@@ -229,7 +229,7 @@ export function Options(): preact.JSX.Element {
   const currentTheme: UiTheme = uiTheme ?? "system";
   const extensionVersion =
     (browser.runtime as { getManifest?: () => { version?: string } })
-      .getManifest?.()?.version || "0.3.0";
+      .getManifest?.()?.version || "0.3.1";
 
   const selectTab = (id: TabId): void => {
     setActiveTab(id);

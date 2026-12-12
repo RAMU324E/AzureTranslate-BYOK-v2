@@ -41,6 +41,100 @@ interface BannerNotice {
   text: string;
 }
 
+export const STUDIO_MOBILE_BREAKPOINT_PX = 960;
+
+/**
+ * Archive & PDF file filter with ZERO image extensions or image MIME types so
+ * Chromium Android's SelectFileDialog opens DocumentsUI directly without attaching
+ * ACTION_IMAGE_CAPTURE / forcing a Camera permission prompt.
+ */
+export const STUDIO_ARCHIVE_ACCEPT =
+  ".zip,.cbz,.pdf,application/zip,application/x-cbz,application/pdf";
+
+/**
+ * Explicit image extensions aligned with loader.ts IMAGE_EXT_MIME (no `image/*` wildcard).
+ */
+export const STUDIO_IMAGE_ACCEPT =
+  ".png,.jpg,.jpeg,.webp,.gif,.bmp,.avif";
+
+export interface ViewportLike {
+  innerWidth?: number;
+  matchMedia?: (query: string) => { matches: boolean };
+}
+
+/**
+ * Keep the Bubble Inspector open by default on desktop (>= 960px) and collapsed
+ * on narrow/mobile viewports (< 960px) so the manga preview canvas is visible first.
+ */
+export function getInitialInspectorOpen(
+  win: ViewportLike | undefined = typeof window !== "undefined"
+    ? window
+    : undefined,
+): boolean {
+  if (!win) return true;
+  if (typeof win.matchMedia === "function") {
+    try {
+      const mql = win.matchMedia(
+        `(max-width: ${STUDIO_MOBILE_BREAKPOINT_PX - 1}px)`,
+      );
+      if (mql && mql.matches) {
+        return false;
+      }
+    } catch {
+      // Fallback to innerWidth check below
+    }
+  }
+  if (
+    typeof win.innerWidth === "number" &&
+    win.innerWidth > 0 &&
+    win.innerWidth < STUDIO_MOBILE_BREAKPOINT_PX
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export interface SinglePageNoticeInput {
+  status: "translated" | "wordless" | "error";
+  bypassCache: boolean;
+  translatedCount?: number;
+  error?: string;
+}
+
+export function formatSinglePageTranslateNotice(
+  input: SinglePageNoticeInput,
+  locale: ReturnType<typeof currentStudioLocale> = currentStudioLocale(),
+): BannerNotice {
+  if (input.status === "error") {
+    return {
+      kind: "error",
+      text: studioT(
+        input.bypassCache
+          ? "singleForceRetranslateFailed"
+          : "singleTranslateFailed",
+        { message: input.error || "" },
+        locale,
+      ),
+    };
+  }
+  if (input.status === "wordless") {
+    return {
+      kind: "info",
+      text: studioT("singleTranslateWordless", {}, locale),
+    };
+  }
+  return {
+    kind: "success",
+    text: studioT(
+      input.bypassCache
+        ? "singleForceRetranslateDone"
+        : "singleTranslateDone",
+      { count: input.translatedCount ?? 0 },
+      locale,
+    ),
+  };
+}
+
 interface ThumbnailItemProps {
   book: StudioBook;
   page: StudioPageDescriptor;
@@ -224,7 +318,9 @@ export function MangaStudioApp(): preact.JSX.Element {
     h: number;
   } | null>(null);
   const [filter, setFilter] = useState<SidebarFilter>("all");
-  const [inspectorOpen, setInspectorOpen] = useState(true);
+  const [inspectorOpen, setInspectorOpen] = useState<boolean>(() =>
+    getInitialInspectorOpen(),
+  );
   const [highlightedBubbleId, setHighlightedBubbleId] = useState<string | null>(
     null,
   );
@@ -435,6 +531,7 @@ export function MangaStudioApp(): preact.JSX.Element {
       const concurrency = options.singlePage
         ? 1
         : Math.max(1, Math.min(4, configuredConcurrency || 3));
+      let singlePageOutcome: SinglePageNoticeInput | null = null;
 
       try {
         const result = await runBatchPageTranslation({
@@ -463,6 +560,13 @@ export function MangaStudioApp(): preact.JSX.Element {
             ) {
               return;
             }
+            if (options.singlePage) {
+              singlePageOutcome = {
+                status: outcome.status,
+                bypassCache: Boolean(options.bypassCache),
+                translatedCount: outcome.translatedCount,
+              };
+            }
             updatePageState(idx, () => ({
               status: outcome.status,
               translatedDataUrl: outcome.dataUrl,
@@ -479,6 +583,13 @@ export function MangaStudioApp(): preact.JSX.Element {
               bookRef.current?.bookId !== targetBookId
             ) {
               return;
+            }
+            if (options.singlePage) {
+              singlePageOutcome = {
+                status: "error",
+                bypassCache: Boolean(options.bypassCache),
+                error,
+              };
             }
             updatePageState(idx, (prev) => ({
               ...prev,
@@ -500,6 +611,14 @@ export function MangaStudioApp(): preact.JSX.Element {
         });
 
         if (
+          options.singlePage &&
+          !controller.signal.aborted &&
+          !result.cancelled &&
+          bookRef.current?.bookId === targetBookId &&
+          singlePageOutcome
+        ) {
+          setNotice(formatSinglePageTranslateNotice(singlePageOutcome, locale));
+        } else if (
           !options.singlePage &&
           bookRef.current?.bookId === targetBookId &&
           batchAbortRef.current === controller
@@ -601,6 +720,7 @@ export function MangaStudioApp(): preact.JSX.Element {
   const handleSinglePageTranslate = useCallback(
     (bypassCache: boolean) => {
       if (!book) return;
+      setNotice(null);
       setViewMode("translated");
       void runTranslationIndices([activeIndex], {
         bypassCache,
@@ -916,7 +1036,10 @@ export function MangaStudioApp(): preact.JSX.Element {
             <h1>{studioT("shortTitle", {}, locale)}</h1>
           </div>
 
-          <label class="studio-file-trigger" htmlFor="studio-open-files">
+          <label
+            class="studio-file-trigger studio-file-trigger-primary"
+            htmlFor="studio-open-files"
+          >
             <svg
               width="14"
               height="14"
@@ -931,13 +1054,44 @@ export function MangaStudioApp(): preact.JSX.Element {
               <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
               <polyline points="14 2 14 8 20 8" />
             </svg>
-            <span>{studioT("openFiles", {}, locale)}</span>
+            <span>{studioT("openArchive", {}, locale)}</span>
             <input
               id="studio-open-files"
               class="studio-sr-input"
               type="file"
               multiple
-              accept=".zip,.cbz,.pdf,image/*"
+              accept={STUDIO_ARCHIVE_ACCEPT}
+              onChange={(e) => {
+                const files = e.currentTarget.files;
+                if (files && files.length > 0) void openBookInputs(files);
+                e.currentTarget.value = "";
+              }}
+            />
+          </label>
+
+          <label class="studio-file-trigger" htmlFor="studio-open-images">
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <circle cx="8.5" cy="8.5" r="1.5" />
+              <path d="m21 15-5-5L5 21" />
+            </svg>
+            <span>{studioT("openImages", {}, locale)}</span>
+            <input
+              id="studio-open-images"
+              class="studio-sr-input"
+              type="file"
+              multiple
+              accept={STUDIO_IMAGE_ACCEPT}
               onChange={(e) => {
                 const files = e.currentTarget.files;
                 if (files && files.length > 0) void openBookInputs(files);
@@ -1129,13 +1283,32 @@ export function MangaStudioApp(): preact.JSX.Element {
                 class="studio-drop-cta studio-drop-cta-primary"
                 htmlFor="studio-drop-files"
               >
-                <span>{studioT("chooseFiles", {}, locale)}</span>
+                <span>{studioT("chooseArchive", {}, locale)}</span>
                 <input
                   id="studio-drop-files"
                   class="studio-sr-input"
                   type="file"
                   multiple
-                  accept=".zip,.cbz,.pdf,image/*"
+                  accept={STUDIO_ARCHIVE_ACCEPT}
+                  onChange={(e) => {
+                    const files = e.currentTarget.files;
+                    if (files && files.length > 0) void openBookInputs(files);
+                    e.currentTarget.value = "";
+                  }}
+                />
+              </label>
+
+              <label
+                class="studio-drop-cta studio-drop-cta-secondary"
+                htmlFor="studio-drop-images"
+              >
+                <span>{studioT("chooseImages", {}, locale)}</span>
+                <input
+                  id="studio-drop-images"
+                  class="studio-sr-input"
+                  type="file"
+                  multiple
+                  accept={STUDIO_IMAGE_ACCEPT}
                   onChange={(e) => {
                     const files = e.currentTarget.files;
                     if (files && files.length > 0) void openBookInputs(files);
@@ -1185,10 +1358,12 @@ export function MangaStudioApp(): preact.JSX.Element {
           <aside class="studio-sidebar">
             <div class="studio-sidebar-header">
               <div class="studio-sidebar-meta">
-                <span>
+                <span class="studio-sidebar-count">
                   {studioT("pagesCount", { count: book.pages.length }, locale)}
                 </span>
-                <span>{book.sourceKind.toUpperCase()}</span>
+                <span class="studio-sidebar-format">
+                  {book.sourceKind.toUpperCase()}
+                </span>
               </div>
               <div class="studio-filter-row" role="group">
                 {(["all", "translated", "failed"] as const).map((f) => (

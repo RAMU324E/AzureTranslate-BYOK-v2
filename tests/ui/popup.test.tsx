@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   cleanup,
   fireEvent,
@@ -391,5 +393,58 @@ describe("Popup", () => {
     expect(screen.getByRole("menu")).toBeTruthy();
     fireEvent.click(screen.getByRole("menuitem", { name: "点选翻译图片" }));
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("renders long more-menu items with popup-more-item wrapping rules and dispatches studio/epub entries", async () => {
+    render(<Popup />);
+    await screen.findByRole("button", { name: "翻译" });
+    const moreBtn = screen.getByRole("button", { name: "更多" });
+
+    fireEvent.click(moreBtn);
+    const items = screen.getAllByRole("menuitem");
+    expect(items.length).toBeGreaterThanOrEqual(10);
+    for (const item of items) {
+      expect(item.classList.contains("popup-more-item")).toBe(true);
+    }
+
+    fireEvent.click(
+      screen.getByRole("menuitem", { name: "本地漫画 / 扫描 PDF 工作台" }),
+    );
+    expect(browserMock.tabs.create).toHaveBeenCalledWith({
+      url: "chrome-extension://test/src/manga-studio/index.html",
+    });
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    fireEvent.click(moreBtn);
+    fireEvent.click(screen.getByRole("menuitem", { name: "翻译本地 EPUB" }));
+    expect(browserMock.tabs.create).toHaveBeenCalledWith({
+      url: "chrome-extension://test/src/epub/index.html",
+    });
+
+    const css = readFileSync(
+      resolve(__dirname, "../../src/ui/popup/popup.css"),
+      "utf8",
+    );
+    const coarseIdx = css.indexOf("@media (pointer: coarse)");
+    expect(coarseIdx).toBeGreaterThan(-1);
+    const baseCss = css.slice(0, coarseIdx);
+    const coarseCss = css.slice(coarseIdx);
+
+    const baseItemBlock = baseCss.match(
+      /\.popup-more-menu\s*>\s*\.popup-more-item\s*\{([^}]*)\}/,
+    )?.[1];
+    expect(baseItemBlock).toBeTruthy();
+    expect(baseItemBlock).toMatch(/flex-shrink:\s*0\s*;/);
+    expect(baseItemBlock).toMatch(/height:\s*auto\s*;/);
+    expect(baseItemBlock).toMatch(/white-space:\s*normal\s*;/);
+    expect(baseItemBlock).toMatch(/line-height:\s*1\.38\s*;/);
+
+    const coarseItemBlock = coarseCss.match(
+      /\.popup-more-menu\s*>\s*\.popup-more-item\s*\{([^}]*)\}/,
+    )?.[1];
+    expect(coarseItemBlock).toBeTruthy();
+    expect(coarseItemBlock).toMatch(/min-height:\s*40px\s*;/);
+    expect(coarseItemBlock).toMatch(/padding:\s*9px\s+12px\s*;/);
+    expect(coarseItemBlock).toMatch(/line-height:\s*1\.4\s*;/);
   });
 });

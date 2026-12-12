@@ -790,7 +790,12 @@ function MenuButton({
   onClick: () => void;
 }): preact.JSX.Element {
   return (
-    <button type="button" role="menuitem" onClick={onClick}>
+    <button
+      type="button"
+      role="menuitem"
+      class="popup-more-item"
+      onClick={onClick}
+    >
       {label}
     </button>
   );

@@ -154,6 +154,17 @@ body,
   background: var(--ui-surface-hover);
 }
 
+.studio-file-trigger-primary {
+  border-color: color-mix(in srgb, var(--ui-accent) 55%, var(--ui-border-strong));
+  background: var(--ui-accent-soft);
+  font-weight: 600;
+}
+
+.studio-file-trigger-primary:hover {
+  border-color: var(--ui-accent);
+  background: color-mix(in srgb, var(--ui-accent) 18%, var(--ui-surface));
+}
+
 .studio-file-trigger svg {
   color: var(--ui-accent);
   flex-shrink: 0;
@@ -474,9 +485,28 @@ body,
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   font-size: 12px;
   font-weight: 600;
   color: var(--ui-text-secondary);
+}
+
+.studio-sidebar-count {
+  white-space: nowrap;
+}
+
+.studio-sidebar-format {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border: 1px solid var(--ui-border);
+  border-radius: 999px;
+  background: var(--ui-surface-subtle);
+  color: var(--ui-text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+  font-family: var(--ui-mono);
+  line-height: 1.4;
+  letter-spacing: 0.02em;
 }
 
 .studio-filter-row {
@@ -1013,10 +1043,16 @@ body,
   }
 }
 
-@media (max-width: 920px) {
+@media (max-width: 959px) {
   .studio-toolbar {
     flex-wrap: wrap;
+    gap: 8px;
     padding: 8px 12px;
+  }
+  .studio-toolbar-left,
+  .studio-toolbar-right {
+    flex-wrap: wrap;
+    gap: 6px;
   }
   .studio-toolbar-center {
     order: 3;
@@ -1042,6 +1078,11 @@ body,
 }
 
 @media (max-width: 680px) {
+  .studio-file-trigger {
+    min-height: 30px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
   .studio-workspace {
     flex-direction: column;
   }

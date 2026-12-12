@@ -1,13 +1,42 @@
+import { h, render } from "preact";
 import { describe, expect, it, vi } from "vitest";
+
+const browserMock = vi.hoisted(() => ({
+  runtime: {
+    sendMessage: vi.fn(async () => undefined),
+  },
+  storage: {
+    local: {
+      get: vi.fn(async () => ({})),
+      set: vi.fn(async () => undefined),
+    },
+    onChanged: {
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+    },
+  },
+}));
+
+vi.mock("webextension-polyfill", () => ({ default: browserMock }));
 
 import { buildZipBlob, readZipEntries } from "../shared/zip";
 import { studioT } from "./i18n";
 import {
+  formatSinglePageTranslateNotice,
+  getInitialInspectorOpen,
+  MangaStudioApp,
+  STUDIO_ARCHIVE_ACCEPT,
+  STUDIO_IMAGE_ACCEPT,
+  STUDIO_MOBILE_BREAKPOINT_PX,
+} from "./index";
+import {
   bytesToDataUrl,
   computePdfRenderScale,
+  isSupportedMangaImagePath,
   loadImageFilesBook,
   loadStudioBookFromFiles,
   loadZipBookFromBytes,
+  mimeTypeForPath,
 } from "./loader";
 import {
   createInitialPageState,
@@ -500,5 +529,392 @@ describe("Local Manga Studio — Translation Bridge & Zero-Cost Bubble Re-render
     expect(studioT("rerenderNow", {}, "zh-TW")).toBe("重新嵌字");
     expect(studioT("rerenderNow", {}, "ja")).toBe("再写植");
     expect(studioT("retryFailed", { count: 3 }, "en")).toBe("Retry Failed (3)");
+  });
+});
+
+describe("Local Manga Studio — Desktop & Mobile UX Polish", () => {
+  it("separates archive/PDF inputs (zero image types) from image inputs (no image/*) to avoid Android camera prompt", () => {
+    const archiveTokens = STUDIO_ARCHIVE_ACCEPT.split(",");
+    const imageTokens = STUDIO_IMAGE_ACCEPT.split(",");
+
+    // Archive/PDF accept must contain ONLY archive/PDF types and ZERO image/* or image extensions
+    expect(archiveTokens).toEqual([
+      ".zip",
+      ".cbz",
+      ".pdf",
+      "application/zip",
+      "application/x-cbz",
+      "application/pdf",
+    ]);
+    expect(STUDIO_ARCHIVE_ACCEPT).not.toContain("image/");
+    for (const imgExt of [
+      ".png",
+      ".jpg",
+      ".jpeg",
+      ".webp",
+      ".gif",
+      ".bmp",
+      ".avif",
+    ]) {
+      expect(archiveTokens).not.toContain(imgExt);
+    }
+
+    // Image accept must contain all loader.ts image extensions and NO image/* wildcard
+    expect(STUDIO_IMAGE_ACCEPT).not.toContain("image/*");
+    for (const ext of [
+      ".png",
+      ".jpg",
+      ".jpeg",
+      ".webp",
+      ".gif",
+      ".bmp",
+      ".avif",
+    ]) {
+      expect(imageTokens).toContain(ext);
+      expect(isSupportedMangaImagePath(`ch01/page${ext}`)).toBe(true);
+      expect(mimeTypeForPath(`ch01/page${ext}`)).toMatch(/^image\//);
+    }
+    expect(mimeTypeForPath("ch01/page.bmp")).toBe("image/bmp");
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    try {
+      render(h(MangaStudioApp, null), host);
+      const openArchive = host.querySelector<HTMLInputElement>("#studio-open-files");
+      const dropArchive = host.querySelector<HTMLInputElement>("#studio-drop-files");
+      const openImages = host.querySelector<HTMLInputElement>("#studio-open-images");
+      const dropImages = host.querySelector<HTMLInputElement>("#studio-drop-images");
+      const openFolder = host.querySelector<HTMLInputElement>("#studio-open-folder");
+      const dropFolder = host.querySelector<HTMLInputElement>("#studio-drop-folder");
+
+      expect(openArchive?.getAttribute("accept")).toBe(STUDIO_ARCHIVE_ACCEPT);
+      expect(dropArchive?.getAttribute("accept")).toBe(STUDIO_ARCHIVE_ACCEPT);
+      expect(openImages?.getAttribute("accept")).toBe(STUDIO_IMAGE_ACCEPT);
+      expect(dropImages?.getAttribute("accept")).toBe(STUDIO_IMAGE_ACCEPT);
+
+      for (const archiveInput of [openArchive, dropArchive]) {
+        const accept = archiveInput?.getAttribute("accept") ?? "";
+        expect(accept).not.toContain("image/");
+        for (const imgExt of imageTokens) {
+          expect(accept).not.toContain(imgExt);
+        }
+      }
+      for (const imageInput of [openImages, dropImages]) {
+        const accept = imageInput?.getAttribute("accept") ?? "";
+        expect(accept).not.toContain("image/*");
+      }
+
+      // Directory pickers keep folder attributes intact without accept filtering
+      expect(openFolder?.hasAttribute("webkitdirectory")).toBe(true);
+      expect(dropFolder?.hasAttribute("webkitdirectory")).toBe(true);
+      expect(openFolder?.getAttribute("accept")).toBeNull();
+      expect(dropFolder?.getAttribute("accept")).toBeNull();
+    } finally {
+      render(null, host);
+      host.remove();
+    }
+  });
+
+  it("defaults Bubble Inspector to closed on narrow/mobile viewports (< 960px) and open on desktop (>= 960px)", () => {
+    expect(STUDIO_MOBILE_BREAKPOINT_PX).toBe(960);
+
+    // Mobile / narrow viewports -> closed
+    expect(getInitialInspectorOpen({ innerWidth: 360 })).toBe(false);
+    expect(getInitialInspectorOpen({ innerWidth: 959 })).toBe(false);
+    expect(
+      getInitialInspectorOpen({
+        innerWidth: 1024,
+        matchMedia: (q) => ({ matches: q === "(max-width: 959px)" }),
+      }),
+    ).toBe(false);
+
+    // Desktop viewports -> open
+    expect(getInitialInspectorOpen({ innerWidth: 960 })).toBe(true);
+    expect(getInitialInspectorOpen({ innerWidth: 1280 })).toBe(true);
+    expect(
+      getInitialInspectorOpen({
+        innerWidth: 1280,
+        matchMedia: () => ({ matches: false }),
+      }),
+    ).toBe(true);
+
+    // Non-DOM fallback -> open
+    expect(getInitialInspectorOpen(undefined)).toBe(true);
+  });
+
+  it("renders inspector collapsed on 360px mobile viewport and allows toggling open/closed", async () => {
+    const prevInnerWidth = window.innerWidth;
+    const prevMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 360,
+    });
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query === "(max-width: 959px)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(() => false),
+    }));
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    try {
+      render(h(MangaStudioApp, null), host);
+      const input = host.querySelector<HTMLInputElement>("#studio-open-images");
+      expect(input).not.toBeNull();
+
+      const imgBytes = makeMinimalBaselineJpeg(400, 600, 0x11);
+      const { file } = makeFileWithBytes(imgBytes, "p1.jpg", "image/jpeg");
+      Object.defineProperty(input!, "files", {
+        configurable: true,
+        value: [file],
+      });
+      input!.dispatchEvent(new Event("change", { bubbles: true }));
+
+      // Wait for async loadStudioBookFromFiles + re-render
+      await vi.waitFor(() => {
+        expect(host.querySelector(".studio-workspace")).not.toBeNull();
+      });
+
+      // Inspector should default to CLOSED on 360px viewport
+      expect(host.querySelector(".studio-inspector")).toBeNull();
+
+      // Sidebar meta displays count and format badge with dedicated spaced elements
+      expect(host.querySelector(".studio-sidebar-count")).not.toBeNull();
+      expect(host.querySelector(".studio-sidebar-format")?.textContent).toBe(
+        "IMAGES",
+      );
+
+      // Toggling toolbar button opens inspector; clicking close button collapses it again
+      const toggleBtn = host.querySelector<HTMLButtonElement>(
+        '.studio-toolbar-right button[aria-pressed="false"]',
+      );
+      expect(toggleBtn).not.toBeNull();
+      toggleBtn!.click();
+      await vi.waitFor(() => {
+        expect(host.querySelector(".studio-inspector")).not.toBeNull();
+      });
+
+      const closeBtn = host.querySelector<HTMLButtonElement>(
+        ".studio-inspector-header button",
+      );
+      expect(closeBtn).not.toBeNull();
+      closeBtn!.click();
+      await vi.waitFor(() => {
+        expect(host.querySelector(".studio-inspector")).toBeNull();
+      });
+    } finally {
+      render(null, host);
+      host.remove();
+      Object.defineProperty(window, "innerWidth", {
+        configurable: true,
+        writable: true,
+        value: prevInnerWidth,
+      });
+      window.matchMedia = prevMatchMedia;
+    }
+  });
+
+  it("formats localized single-page translate and force re-translate notices for zh-CN, en, zh-TW, and ja", () => {
+    expect(
+      formatSinglePageTranslateNotice(
+        { status: "translated", bypassCache: true, translatedCount: 5 },
+        "zh-CN",
+      ),
+    ).toEqual({
+      kind: "success",
+      text: "单页强制重翻完成（5 处气泡）",
+    });
+
+    expect(
+      formatSinglePageTranslateNotice(
+        { status: "translated", bypassCache: true, translatedCount: 5 },
+        "en",
+      ),
+    ).toEqual({
+      kind: "success",
+      text: "Single-page force re-translate done (5 bubbles)",
+    });
+
+    expect(
+      formatSinglePageTranslateNotice(
+        { status: "translated", bypassCache: false, translatedCount: 3 },
+        "zh-CN",
+      ),
+    ).toEqual({
+      kind: "success",
+      text: "单页翻译完成（3 处气泡）",
+    });
+
+    expect(
+      formatSinglePageTranslateNotice(
+        { status: "translated", bypassCache: false, translatedCount: 3 },
+        "en",
+      ),
+    ).toEqual({
+      kind: "success",
+      text: "Page translation complete (3 bubbles)",
+    });
+
+    expect(
+      formatSinglePageTranslateNotice(
+        { status: "wordless", bypassCache: true },
+        "zh-CN",
+      ),
+    ).toEqual({
+      kind: "info",
+      text: "本页未检测到需要翻译的文字",
+    });
+
+    expect(
+      formatSinglePageTranslateNotice(
+        { status: "wordless", bypassCache: false },
+        "en",
+      ),
+    ).toEqual({
+      kind: "info",
+      text: "No translatable text detected on this page",
+    });
+
+    expect(
+      formatSinglePageTranslateNotice(
+        { status: "error", bypassCache: true, error: "Quota exceeded" },
+        "en",
+      ),
+    ).toEqual({
+      kind: "error",
+      text: "Single-page force re-translate failed: Quota exceeded",
+    });
+
+    expect(
+      formatSinglePageTranslateNotice(
+        { status: "error", bypassCache: false, error: "网络超时" },
+        "zh-CN",
+      ),
+    ).toEqual({
+      kind: "error",
+      text: "单页翻译失败：网络超时",
+    });
+
+    expect(
+      formatSinglePageTranslateNotice(
+        { status: "translated", bypassCache: true, translatedCount: 2 },
+        "zh-TW",
+      ).text,
+    ).toBe("單頁強制重翻完成（2 處氣泡）");
+
+    expect(
+      formatSinglePageTranslateNotice(
+        { status: "translated", bypassCache: false, translatedCount: 2 },
+        "ja",
+      ).text,
+    ).toBe("単ページ翻訳完了（吹き出し 2 箇所）");
+  });
+
+  it("clears stale banner on start and updates status banner after single-page translate and force re-translate", async () => {
+    const prevChrome = (globalThis as { chrome?: unknown }).chrome;
+    let resolveSecondCall: ((value: unknown) => void) | null = null;
+    const sendMessage = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        dataUrl: "data:image/webp;base64,AAAA",
+        translatedCount: 2,
+        editableBoxes: [
+          { x: 10, y: 10, w: 80, h: 40, text: "第一句", originalText: "one" },
+          { x: 10, y: 60, w: 80, h: 40, text: "第二句", originalText: "two" },
+        ],
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveSecondCall = resolve;
+          }),
+      );
+
+    (globalThis as { chrome?: unknown }).chrome = {
+      runtime: { sendMessage },
+    };
+
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    try {
+      render(h(MangaStudioApp, null), host);
+      const input = host.querySelector<HTMLInputElement>("#studio-open-files");
+      const imgBytes = makeMinimalBaselineJpeg(400, 600, 0x11);
+      const { file } = makeFileWithBytes(imgBytes, "p1.jpg", "image/jpeg");
+      Object.defineProperty(input!, "files", {
+        configurable: true,
+        value: [file],
+      });
+      input!.dispatchEvent(new Event("change", { bubbles: true }));
+
+      await vi.waitFor(() => {
+        expect(host.querySelector(".studio-workspace")).not.toBeNull();
+      });
+
+      // Trigger normal single-page translate
+      const getSingleBtn = () =>
+        host.querySelector<HTMLButtonElement>(
+          ".studio-stage-bar .studio-stage-group:last-child > button.ui-button",
+        );
+
+      const translateBtn = getSingleBtn();
+      expect(translateBtn).not.toBeNull();
+      translateBtn!.click();
+
+      await vi.waitFor(() => {
+        const banner = host.querySelector(".studio-banner");
+        expect(banner).not.toBeNull();
+        expect(banner?.textContent).toMatch(/2/);
+      });
+      expect(sendMessage).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          type: "byok_translate_manga_image",
+          bypassCache: false,
+        }),
+      );
+
+      // Trigger force re-translate -> stale notice must clear immediately while in-flight
+      const forceBtn = getSingleBtn();
+      expect(forceBtn).not.toBeNull();
+      forceBtn!.click();
+
+      await vi.waitFor(() => {
+        expect(host.querySelector(".studio-banner")).toBeNull();
+      });
+      expect(resolveSecondCall).not.toBeNull();
+
+      // Resolve force re-translate with 4 bubbles -> updated completion notice shown
+      resolveSecondCall!({
+        ok: true,
+        dataUrl: "data:image/webp;base64,BBBB",
+        translatedCount: 4,
+        editableBoxes: [],
+      });
+
+      await vi.waitFor(() => {
+        const banner = host.querySelector(".studio-banner");
+        expect(banner).not.toBeNull();
+        expect(banner?.textContent).toMatch(/4/);
+      });
+      expect(sendMessage).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          type: "byok_translate_manga_image",
+          bypassCache: true,
+        }),
+      );
+    } finally {
+      render(null, host);
+      host.remove();
+      (globalThis as { chrome?: unknown }).chrome = prevChrome;
+    }
   });
 });
